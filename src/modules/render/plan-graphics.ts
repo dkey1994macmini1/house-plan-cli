@@ -18,6 +18,24 @@ export const escapeXml = (value: string): string =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
+export type RenderEntityKind =
+  | "room"
+  | "wall"
+  | "opening"
+  | "object"
+  | "stair"
+  | "void"
+  | "site";
+
+/** Semantic data attributes that let the HTML viewer map SVG hit-targets back to plan domain entities. */
+export const elementAttrs = (
+  kind: RenderEntityKind,
+  id: string,
+  name: string,
+  levelId: string,
+): string =>
+  ` data-kind="${escapeXml(kind)}" data-id="${escapeXml(id)}" data-name="${escapeXml(name)}" data-level-id="${escapeXml(levelId)}"`;
+
 export const technicalGraphicsPalette: GraphicsPalette = {
   openingCut: "white",
   door: "#246",
@@ -37,10 +55,19 @@ export type GraphicsPalette = Readonly<{
 export const renderWall = (
   wall: Storey["walls"][number],
   color = "black",
-): string =>
-  wall.kind === "virtual"
-    ? `<line class="wall-virtual" x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="2" stroke-dasharray="10 8" stroke-opacity="0.45"/>`
-    : `<line x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="${wall.thickness}" stroke-linecap="square"/>`;
+  interactive = false,
+  levelId = "",
+): string => {
+  const attrs = interactive
+    ? elementAttrs("wall", wall.id, wall.name, levelId)
+    : "";
+  if (wall.kind === "virtual") {
+    const line = `<line class="wall-virtual" x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="2" stroke-dasharray="10 8" stroke-opacity="0.45"${attrs}/>`;
+    if (!interactive) return line;
+    return `${line}<line class="hit-stroke" x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="transparent" stroke-width="18" pointer-events="stroke"${attrs}/>`;
+  }
+  return `<line x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="${wall.thickness}" stroke-linecap="square"${attrs}/>`;
+};
 
 export const terraceGridDefinition =
   '<pattern id="terrace-grid" width="35" height="35" patternUnits="userSpaceOnUse"><rect width="35" height="35" fill="#f5f3ee"/><path d="M 35 0 L 0 0 0 35" fill="none" stroke="#9a958b" stroke-width="1.5"/></pattern>';
@@ -97,11 +124,11 @@ const renderDrivewayCanopy = (
   return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9" stroke="#6e6a63" stroke-width="2"/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${ridgeX1}" y1="${svgY(ridgeY)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/></g>`;
 };
 
-export const renderSiteElement = (site: SiteElement): string => {
-  const feature = new SiteFeature(site);
-  const points = feature.polygonPoints;
-  const bounds = feature.bounds;
-  if (points.length < 3 || !bounds) return "";
+const renderSiteShape = (
+  site: SiteElement,
+  bounds: Bounds,
+  points: readonly Point[],
+): string => {
   switch (site.variant) {
     case "terrace":
     case "porch":
@@ -117,9 +144,29 @@ export const renderSiteElement = (site: SiteElement): string => {
   }
 };
 
+export const renderSiteElement = (
+  site: SiteElement,
+  interactive = false,
+  levelId = "",
+): string => {
+  const feature = new SiteFeature(site);
+  const points = feature.polygonPoints;
+  const bounds = feature.bounds;
+  if (points.length < 3 || !bounds) return "";
+  const inner = renderSiteShape(site, bounds, points);
+  return interactive
+    ? `<g${elementAttrs("site", site.id, site.name, levelId)}>${inner}</g>`
+    : inner;
+};
+
 export const renderSiteElementsLayer = (
   sites: readonly SiteElement[] | undefined,
-): string => (sites ?? []).map(renderSiteElement).join("");
+  interactive = false,
+  levelId = "",
+): string =>
+  (sites ?? [])
+    .map((site) => renderSiteElement(site, interactive, levelId))
+    .join("");
 
 /** Two panels offset to either side of the wall axis, overlapping in the middle like a slider track. */
 const renderSlidingDoor = (
@@ -205,13 +252,17 @@ export const renderOpening = (
   opening: Opening,
   storey: Storey,
   palette = technicalGraphicsPalette,
+  interactive = false,
 ): string => {
   const host = openingHost(opening, storey);
   if (!host) return "";
   const wall = new WallSegment(host);
   const { start, end } = wall.openingEndpoints(opening);
   const cutout = openingCutout(start, end, host.thickness, palette);
-  return `${cutout}${opening.type === "door" ? renderDoor(opening, wall, palette.door) : renderWindow(opening, wall, palette.window)}`;
+  const inner = `${cutout}${opening.type === "door" ? renderDoor(opening, wall, palette.door) : renderWindow(opening, wall, palette.window)}`;
+  if (!interactive) return inner;
+  const hitStroke = `<line class="hit-stroke" x1="${start.x}" y1="${svgY(start.y)}" x2="${end.x}" y2="${svgY(end.y)}" stroke="transparent" stroke-width="18" pointer-events="stroke"/>`;
+  return `<g class="opening"${elementAttrs("opening", opening.id, opening.name, storey.levelId)}>${inner}${hitStroke}</g>`;
 };
 
 const dimensionLength = (dimension: Dimension): number =>

@@ -1,5 +1,5 @@
 export type RenderStyle = "technical" | "presentation";
-export type RenderFormat = "svg" | "png";
+export type RenderFormat = "svg" | "png" | "html";
 export type AreaMode = "axis" | "net";
 
 export type RenderSettings = Readonly<{
@@ -27,7 +27,7 @@ export const maxPngHeight = 16384;
 export const maxPngPixels = maxPngWidth * maxPngWidth;
 
 const renderStyles: readonly RenderStyle[] = ["technical", "presentation"];
-const renderFormats: readonly RenderFormat[] = ["svg", "png"];
+const renderFormats: readonly RenderFormat[] = ["svg", "png", "html"];
 const areaModes: readonly AreaMode[] = ["axis", "net"];
 
 const styleRejection = (style: string): RenderConfigRejection => ({
@@ -37,7 +37,7 @@ const styleRejection = (style: string): RenderConfigRejection => ({
 
 const formatRejection = (format: string): RenderConfigRejection => ({
   message: `Unknown render format '${format}'`,
-  hint: "Pass --format svg or --format png.",
+  hint: "Pass --format svg, --format png or --format html.",
 });
 
 const areaModeRejection = (areaMode: string): RenderConfigRejection => ({
@@ -51,6 +51,10 @@ export const parseRenderSettings = (input: {
   readonly format?: string;
   readonly areaMode?: string;
   readonly width?: number;
+  readonly allLevels?: boolean;
+  readonly visualizeOut?: boolean;
+  readonly outProvided?: boolean;
+  readonly commentsProvided?: boolean;
 }):
   | Readonly<{ ok: true; settings: RenderSettings }>
   | Readonly<{ ok: false; rejection: RenderConfigRejection }> => {
@@ -66,17 +70,54 @@ export const parseRenderSettings = (input: {
     if (!areaModes.includes(input.areaMode as AreaMode))
       return { ok: false, rejection: areaModeRejection(input.areaMode) };
   }
+  const format: RenderFormat =
+    input.format === "png" ? "png" : input.format === "html" ? "html" : "svg";
   const style: RenderStyle =
-    input.style === "presentation" ? "presentation" : "technical";
-  const format: RenderFormat = input.format === "png" ? "png" : "svg";
+    input.style === "presentation" ||
+    (format === "html" && input.style === undefined)
+      ? "presentation"
+      : "technical";
   const areaMode: AreaMode = input.areaMode === "net" ? "net" : "axis";
+  if (format === "html") {
+    if (input.allLevels === true)
+      return {
+        ok: false,
+        rejection: {
+          message: "--all-levels is not supported with --format html",
+          hint: "Use `render --plan FILE --format html --out FILE` without --level to render all storeys in one HTML document.",
+        },
+      };
+    if (input.visualizeOut === true)
+      return {
+        ok: false,
+        rejection: {
+          message: "--visualize-out is not supported with --format html",
+          hint: "HTML output is already interactive; drop --visualize-out.",
+        },
+      };
+    if (input.outProvided === false)
+      return {
+        ok: false,
+        rejection: {
+          message: "render --format html requires --out FILE",
+          hint: "Pass --out FILE (and optional --level LEVEL for a single storey).",
+        },
+      };
+  } else if (input.commentsProvided === true)
+    return {
+      ok: false,
+      rejection: {
+        message: "--comments applies only to --format html",
+        hint: "Drop --comments for SVG/PNG rendering.",
+      },
+    };
   if (input.width !== undefined) {
     if (format !== "png")
       return {
         ok: false,
         rejection: {
           message: "--width applies only to --format png",
-          hint: "Drop --width for SVG rendering or select --format png.",
+          hint: "Drop --width for SVG/HTML rendering or select --format png.",
         },
       };
     if (!Number.isInteger(input.width))

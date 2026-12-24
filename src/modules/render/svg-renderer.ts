@@ -1,7 +1,13 @@
-import { SiteFeature } from "../plan/domain-objects.js";
-import type { HousePlan, ResolvedRoom, Storey } from "../plan/model.js";
-import { resolvePlan } from "../plan/resolution.js";
-import { validate } from "../plan/validation.js";
+import {
+  DerivedTopology,
+  type HousePlan,
+  pointStrictlyInsideFace,
+  type ResolvedRoom,
+  resolvePlan,
+  SiteFeature,
+  type Storey,
+  validate,
+} from "../plan/index.js";
 import {
   renderStairsLayer,
   renderVoidsLayer,
@@ -14,6 +20,7 @@ import {
 } from "./label-placement.js";
 import { renderObjectsLayer } from "./objects-layer.js";
 import {
+  elementAttrs,
   escapeXml,
   renderDimension,
   renderOpening,
@@ -42,14 +49,44 @@ const renderRoomLabel = (
   return `<text class="room-label" x="${point.x}" y="${svgY(point.y)}" font-size="${labelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="#111" stroke="white" stroke-width="5" paint-order="stroke">${escapeXml(label)}</text>`;
 };
 
+export type RenderSvgOptions = Readonly<{ interactive?: boolean }>;
+
+const technicalInteractiveFloors = (
+  storey: Storey,
+  rooms: readonly ResolvedRoom[],
+): string => {
+  const topology = new DerivedTopology(storey.walls);
+  return topology.faces
+    .flatMap((face) => {
+      const roomsOnFace = rooms.filter((room) =>
+        pointStrictlyInsideFace(face, room.seed),
+      );
+      if (roomsOnFace.length === 0) return [];
+      const points = face.vertices
+        .map((point) => `${point.x},${svgY(point.y)}`)
+        .join(" ");
+      const first = roomsOnFace[0];
+      if (!first) return [];
+      const names = roomsOnFace.map((room) => room.name).join(" · ");
+      const roomIds = roomsOnFace.map((room) => room.id).join(",");
+      return [
+        `<polygon class="face-floor" points="${points}" fill="transparent"${elementAttrs("room", first.id, names, storey.levelId)} data-room-ids="${escapeXml(roomIds)}"/>`,
+      ];
+    })
+    .join("");
+};
+
 const renderValidSvg = (
   plan: HousePlan,
   storey: Storey,
   style: RenderStyle = "technical",
   areaMode: AreaMode = "axis",
+  options: RenderSvgOptions = {},
 ): string => {
   if (style === "presentation")
-    return renderPresentationSvg(plan, storey, areaMode);
+    return renderPresentationSvg(plan, storey, areaMode, options);
+  const interactive = options.interactive === true;
+  const levelId = storey.levelId;
   const resolved = resolvePlan(plan).storeys.find(
     (candidate) => candidate.id === storey.id,
   );
@@ -62,8 +99,11 @@ const renderValidSvg = (
     siteBounds.length > 0
       ? unionBounds([resolved.bounds, ...siteBounds])
       : resolved.bounds;
-  const siteSvg = renderSiteElementsLayer(storey.sites);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x - 100} ${svgY(y + height + 100)} ${width + 200} ${height + 200}"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="walls">${storey.walls.map((wall) => renderWall(wall)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey)).join("")}</g><g id="rooms"></g><g id="objects">${renderObjectsLayer(storey.objects)}</g><g id="room-labels">${resolved.rooms.map((room) => renderRoomLabel(room, storey, areaMode)).join("")}</g><g id="stairs">${renderStairsLayer(storey.stairs)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs)}</g><g id="dimensions">${storey.dimensions.map(renderDimension).join("")}</g><g id="annotations">${storey.annotations.map((annotation) => `<text x="${annotation.at.x}" y="${svgY(annotation.at.y)}">${escapeXml(annotation.text)}</text>`).join("")}</g></svg>`;
+  const siteSvg = renderSiteElementsLayer(storey.sites, interactive, levelId);
+  const roomsSvg = interactive
+    ? technicalInteractiveFloors(storey, resolved.rooms)
+    : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x - 100} ${svgY(y + height + 100)} ${width + 200} ${height + 200}"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="walls">${storey.walls.map((wall) => renderWall(wall, "black", interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, undefined, interactive)).join("")}</g><g id="rooms">${roomsSvg}</g><g id="objects">${renderObjectsLayer(storey.objects, interactive, levelId)}</g><g id="room-labels">${resolved.rooms.map((room) => renderRoomLabel(room, storey, areaMode)).join("")}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${storey.dimensions.map(renderDimension).join("")}</g><g id="annotations">${storey.annotations.map((annotation) => `<text x="${annotation.at.x}" y="${svgY(annotation.at.y)}">${escapeXml(annotation.text)}</text>`).join("")}</g></svg>`;
 };
 
 /** Invalid drafts retain their geometry but cannot be mistaken for a validated export. */
@@ -72,8 +112,9 @@ export const renderSvg = (
   storey: Storey,
   style: RenderStyle = "technical",
   areaMode: AreaMode = "axis",
+  options: RenderSvgOptions = {},
 ): string => {
-  const svg = renderValidSvg(plan, storey, style, areaMode);
+  const svg = renderValidSvg(plan, storey, style, areaMode, options);
   if (!validate(plan).some((diagnostic) => diagnostic.severity === "error"))
     return svg;
   const viewport = svg.match(

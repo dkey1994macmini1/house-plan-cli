@@ -25,6 +25,7 @@ import {
 } from "./label-placement.js";
 import { renderObjectSymbol } from "./objects-layer.js";
 import {
+  elementAttrs,
   escapeXml,
   type GraphicsPalette,
   renderOpening,
@@ -40,6 +41,7 @@ import {
   presentationPalette,
 } from "./presentation-palette.js";
 import type { AreaMode } from "./render-options.js";
+import type { RenderSvgOptions } from "./svg-renderer.js";
 
 /** Deterministic layout metrics: every band is derived from the plan, never from plan names. */
 const paperMargin = 80;
@@ -172,10 +174,15 @@ const presentationGraphics: GraphicsPalette = {
 const renderFurnitureLayer = (
   storey: Storey,
   palette: PresentationPalette,
+  interactive = false,
+  levelId = "",
 ): Readonly<{ svg: string; notes: readonly string[] }> => {
   const notes: string[] = [];
   const svg = storey.objects
     .map((object, index) => {
+      const attrs = interactive
+        ? elementAttrs("object", object.id, object.name, levelId)
+        : "";
       const symbol = renderObjectSymbol(
         object,
         palette.furniture.outline,
@@ -185,7 +192,7 @@ const renderFurnitureLayer = (
         symbol ??
         `<rect class="object-fill" x="${object.center.x - object.width / 2}" y="${svgY(object.center.y + object.depth / 2)}" width="${object.width}" height="${object.depth}" fill="${palette.furniture.fill}" stroke="${palette.furniture.outline}" stroke-width="2"/>`;
       if (object.kind && object.label.trim() === "") {
-        return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})">${shapeSvg}</g>`;
+        return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g>`;
       }
       const bounds = new PlanObject(object).bounds;
       const lines = wrapText(
@@ -209,7 +216,7 @@ const renderFurnitureLayer = (
             `<text x="${object.center.x}" y="${svgY(object.center.y) + (index - (all.length - 1) / 2) * furnitureLabelFontSize * 1.25}" font-size="${furnitureLabelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${palette.furniture.label}">${escapeXml(line)}</text>`,
         )
         .join("");
-      return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})">${shapeSvg}</g><g class="${fits ? "furniture-label" : "furniture-key"}">${labels}</g>`;
+      return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g><g class="${fits ? "furniture-label" : "furniture-key"}"${attrs}>${labels}</g>`;
     })
     .join("");
   return { svg, notes };
@@ -219,6 +226,8 @@ const renderFloorsLayer = (
   faces: readonly DerivedFace[],
   rooms: readonly ResolvedRoom[],
   palette: PresentationPalette,
+  interactive = false,
+  levelId = "",
 ): string =>
   faces
     .flatMap((face) => {
@@ -229,8 +238,13 @@ const renderFloorsLayer = (
         roomsOnFace.map((room) => room.type),
         palette,
       );
+      const firstRoom = roomsOnFace[0];
+      const attrs =
+        interactive && firstRoom
+          ? `${elementAttrs("room", firstRoom.id, roomsOnFace.map((room) => room.name).join(" · "), levelId)} data-room-ids="${escapeXml(roomsOnFace.map((room) => room.id).join(","))}"`
+          : "";
       return [
-        `<polygon class="face-floor" points="${polygonPoints(face.vertices)}" fill="${fill}"/>`,
+        `<polygon class="face-floor" points="${polygonPoints(face.vertices)}" fill="${fill}"${attrs}/>`,
       ];
     })
     .join("");
@@ -362,7 +376,10 @@ export const renderPresentationSvg = (
   plan: HousePlan,
   storey: Storey,
   areaMode: AreaMode = "axis",
+  options: RenderSvgOptions = {},
 ): string => {
+  const interactive = options.interactive === true;
+  const levelId = storey.levelId;
   const resolved = resolvePlan(plan).storeys.find(
     (candidate) => candidate.id === storey.id,
   );
@@ -393,7 +410,12 @@ export const renderPresentationSvg = (
     ...geometryPaper,
     width: Math.max(840, geometryPaper.width),
   };
-  const furnitureLayer = renderFurnitureLayer(storey, palette);
+  const furnitureLayer = renderFurnitureLayer(
+    storey,
+    palette,
+    interactive,
+    levelId,
+  );
   const dimensionLayer = renderDimensionLayer(storey.dimensions, contentPaper);
   const notes = [
     ...(storey.annotations.length > 0
@@ -417,6 +439,6 @@ export const renderPresentationSvg = (
     palette,
     areaMode,
   );
-  const siteSvg = renderSiteElementsLayer(storey.sites);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${contentPaper.x - paperMargin} ${contentPaper.y - headerGap - headerHeight} ${width} ${height}" font-family="DejaVu Sans, sans-serif"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs><rect x="${contentPaper.x - paperMargin}" y="${contentPaper.y - headerGap - headerHeight}" width="${width}" height="${height}" fill="${palette.background}"/>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="floors">${renderFloorsLayer(topology.faces, resolved.rooms, palette)}</g><g id="walls">${storey.walls.map((wall) => renderWall(wall, palette.wall)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, presentationGraphics)).join("")}</g><g id="objects">${furnitureLayer.svg}</g><g id="room-labels">${renderFaceLabels(labelGroups, storey, palette, areaMode)}</g><g id="stairs">${renderStairsLayer(storey.stairs)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs)}</g><g id="dimensions">${dimensionLayer.svg}</g>${header}${notesPanel.svg}</svg>`;
+  const siteSvg = renderSiteElementsLayer(storey.sites, interactive, levelId);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${contentPaper.x - paperMargin} ${contentPaper.y - headerGap - headerHeight} ${width} ${height}" font-family="DejaVu Sans, sans-serif"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs><rect x="${contentPaper.x - paperMargin}" y="${contentPaper.y - headerGap - headerHeight}" width="${width}" height="${height}" fill="${palette.background}"/>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="floors">${renderFloorsLayer(topology.faces, resolved.rooms, palette, interactive, levelId)}</g><g id="walls">${storey.walls.map((wall) => renderWall(wall, palette.wall, interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, presentationGraphics, interactive)).join("")}</g><g id="objects">${furnitureLayer.svg}</g><g id="room-labels">${renderFaceLabels(labelGroups, storey, palette, areaMode)}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${dimensionLayer.svg}</g>${header}${notesPanel.svg}</svg>`;
 };

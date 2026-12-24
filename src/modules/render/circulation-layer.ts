@@ -1,5 +1,6 @@
 import { StairOccurrence } from "../plan/domain-objects.js";
 import type { Stair, Void } from "../plan/model.js";
+import { elementAttrs } from "./plan-graphics.js";
 
 const svgY = (value: number): number => -value;
 const escapeXml = (value: string): string =>
@@ -23,15 +24,28 @@ const stairTreads = (stair: Stair): string => {
   }).join("");
 };
 
-const renderStair = (stair: Stair): string => {
+const renderStair = (
+  stair: Stair,
+  interactive = false,
+  levelId = "",
+): string => {
   const { x, y, width, height } = stair.bounds;
   const midpoint = center(stair.bounds);
   const arrow = stair.direction === "up" ? "↑" : "↓";
-  return `<rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="none" stroke="#444"/>${stairTreads(stair)}<text x="${midpoint.x}" y="${svgY(midpoint.y)}" text-anchor="middle">${arrow} ${stair.run}</text>`;
+  const label = interactive ? escapeXml(stair.run) : stair.run;
+  const inner = `<rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="none" stroke="#444"/>${stairTreads(stair)}<text x="${midpoint.x}" y="${svgY(midpoint.y)}" text-anchor="middle">${arrow} ${label}</text>`;
+  return interactive
+    ? `<g class="stair"${elementAttrs("stair", stair.id, stair.name, levelId)}>${inner}</g>`
+    : inner;
 };
 
 /** A void around a stair keeps its name as a tooltip; printing it would overwrite the stair label. */
-const renderVoid = (voidItem: Void, stairs: readonly Stair[]): string => {
+const renderVoid = (
+  voidItem: Void,
+  stairs: readonly Stair[],
+  interactive = false,
+  levelId = "",
+): string => {
   const { x, y, width, height } = voidItem.bounds;
   const midpoint = center(voidItem.bounds);
   const name = escapeXml(voidItem.name);
@@ -41,14 +55,26 @@ const renderVoid = (voidItem: Void, stairs: readonly Stair[]): string => {
   const label = holdsStair
     ? ""
     : `<text x="${midpoint.x}" y="${svgY(midpoint.y)}" text-anchor="middle">${name}</text>`;
-  return `<g class="void"><title>${name}</title><rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="url(#void-hatch)" stroke="#555" stroke-dasharray="16 8"/>${label}</g>`;
+  const attrs = interactive
+    ? elementAttrs("void", voidItem.id, voidItem.name, levelId)
+    : "";
+  return `<g class="void"${attrs}><title>${name}</title><rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="url(#void-hatch)" stroke="#555" stroke-dasharray="16 8"/>${label}</g>`;
 };
 
-export const renderStairsLayer = (stairs: readonly Stair[]): string =>
-  stairs.map(renderStair).join("");
+export const renderStairsLayer = (
+  stairs: readonly Stair[],
+  interactive = false,
+  levelId = "",
+): string =>
+  stairs.map((stair) => renderStair(stair, interactive, levelId)).join("");
 export const renderVoidsLayer = (
   voids: readonly Void[],
   stairs: readonly Stair[],
-): string => voids.map((voidItem) => renderVoid(voidItem, stairs)).join("");
+  interactive = false,
+  levelId = "",
+): string =>
+  voids
+    .map((voidItem) => renderVoid(voidItem, stairs, interactive, levelId))
+    .join("");
 export const voidHatchDefinition =
   '<pattern id="void-hatch" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 12L12 0" stroke="#999" stroke-width="1"/></pattern>';

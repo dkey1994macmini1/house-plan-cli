@@ -1,0 +1,1220 @@
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { groundOperations, twoStoreyOperations } from "./comments-fixture.js";
+
+const execFileAsync = promisify(execFile);
+
+const tempDirectories: string[] = [];
+
+const makeTempDirectory = async (prefix: string): Promise<string> => {
+  const directory = await mkdtemp(join(tmpdir(), prefix));
+  tempDirectories.push(directory);
+  return directory;
+};
+
+afterEach(async () => {
+  await Promise.all(
+    tempDirectories
+      .splice(0)
+      .map((directory) => rm(directory, { recursive: true, force: true })),
+  );
+});
+const root = resolve(import.meta.dirname, "..");
+const bin = resolve(root, "dist/bin.js");
+
+const runCli = async (...args: string[]) => {
+  try {
+    const result = await execFileAsync(process.execPath, [bin, ...args], {
+      cwd: root,
+    });
+    return { status: 0, stdout: result.stdout, stderr: result.stderr };
+  } catch (cause) {
+    const error = cause as { code?: number; stdout?: string; stderr?: string };
+    return {
+      status: error.code ?? 1,
+      stdout: error.stdout ?? "",
+      stderr: error.stderr ?? "",
+    };
+  }
+};
+
+const parseOk = <T>(
+  result: { status: number; stdout: string; stderr: string },
+  label: string,
+): T => {
+  expect(result.status, `${label}: ${result.stderr}`).toBe(0);
+  expect(result.stderr, label).toBe("");
+  const envelope = JSON.parse(result.stdout) as { ok: boolean; data: T };
+  expect(envelope.ok, label).toBe(true);
+  return envelope.data;
+};
+
+const parseError = (
+  result: { status: number; stdout: string; stderr: string },
+  label: string,
+): {
+  status: number;
+  error: { type: string; message: string; hint: string };
+} => {
+  expect(result.stdout, `${label} stdout`).toBe("");
+  expect(result.status, label).toBeGreaterThan(0);
+  const envelope = JSON.parse(result.stderr) as {
+    ok: boolean;
+    error: { type: string; message: string; hint: string };
+  };
+  expect(envelope.ok).toBe(false);
+  return { status: result.status, error: envelope.error };
+};
+
+const waitForCondition = async (
+  condition: () => boolean | Promise<boolean>,
+  timeoutMs = 5000,
+): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await condition()) return;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 10));
+  }
+  throw new Error("Timed out waiting for test condition");
+};
+
+const makePlan = async (
+  operations: unknown[],
+  directory: string,
+): Promise<{
+  planPath: string;
+  levelIds: Record<string, string>;
+  roomId: string;
+}> => {
+  const planPath = join(directory, "plan.houseplan.json");
+  const opsPath = join(directory, "ops.json");
+  await writeFile(opsPath, JSON.stringify(operations), "utf8");
+  expect((await runCli("init", "--out", planPath)).status).toBe(0);
+  const applied = await runCli(
+    "apply",
+    "--plan",
+    planPath,
+    "--input",
+    opsPath,
+    "--expected-revision",
+    "0",
+  );
+  expect(applied.status, applied.stderr).toBe(0);
+  const plan = JSON.parse(await readFile(planPath, "utf8")) as {
+    revision: number;
+    levels: Array<{ id: string; name: string }>;
+    storeys: Array<{ levelId: string; rooms: Array<{ id: string }> }>;
+  };
+  const levelIds: Record<string, string> = {};
+  for (const level of plan.levels) levelIds[level.name] = level.id;
+  const groundStorey = plan.storeys.find(
+    (storey) => storey.levelId === levelIds.ground,
+  );
+  return { planPath, levelIds, roomId: groundStorey?.rooms[0]?.id ?? "" };
+};
+
+const exportAreaThread = async (
+  directory: string,
+  planPath: string,
+  levelId: string,
+  roomId: string,
+): Promise<string> => {
+  const plan = JSON.parse(await readFile(planPath, "utf8")) as {
+    revision: number;
+  };
+  const exportPath = join(directory, "export.json");
+  await writeFile(
+    exportPath,
+    JSON.stringify({
+      schemaVersion: 1,
+      threads: [
+        {
+          id: "thread-1",
+          status: "open",
+          target: {
+            kind: "area",
+            levelId,
+            boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+            elements: [
+              { kind: "room", id: roomId, lastSeenName: "Old living" },
+            ],
+          },
+          messages: [
+            {
+              id: "msg-1",
+              author: "owner",
+              createdAt: "2026-01-01T00:00:00.000Z",
+              text: "Please change the sofa",
+            },
+          ],
+          proposals: [],
+          planRevision: plan.revision,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    }),
+    "utf8",
+  );
+  return exportPath;
+};
+
+const sofaOpsPath = async (
+  directory: string,
+  label: string,
+): Promise<string> => {
+  const path = join(directory, `ops-${label.replace(/\W+/g, "-")}.json`);
+  await writeFile(
+    path,
+    JSON.stringify([
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "sofa",
+          label,
+          center: { x: 300, y: 180 },
+          width: 220,
+          depth: 90,
+          rotation: 0,
+        },
+      },
+    ]),
+    "utf8",
+  );
+  return path;
+};
+
+const pngDimensions = (bytes: Buffer) => ({
+  magic: bytes.subarray(0, 8).toString("hex"),
+  width: bytes.readUInt32BE(16),
+  height: bytes.readUInt32BE(20),
+});
+
+beforeAll(async () => {
+  await execFileAsync("pnpm", ["build"], { cwd: root });
+});
+
+describe("render --format html CLI", () => {
+  it("renders multi-storey HTML by default, single-level with --level and protects inputs", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-html-");
+    const { planPath } = await makePlan(twoStoreyOperations(), directory);
+    const outPath = join(directory, "plan.html");
+    const rendered = await runCli(
+      "render",
+      "--plan",
+      planPath,
+      "--format",
+      "html",
+      "--out",
+      outPath,
+    );
+    const data = parseOk<{
+      path: string;
+      format: string;
+      levels: string[];
+      sidecar: string;
+    }>(rendered, "render html");
+    expect(data).toMatchObject({
+      path: outPath,
+      format: "html",
+      levels: ["ground", "upper"],
+    });
+    const html = await readFile(outPath, "utf8");
+    expect(html).toContain('<html lang="en" data-house-plan-viewer="1">');
+    expect(html).toContain("<svg");
+    expect(html).toContain('id="level-pill"');
+    expect(html).toContain("Rewizja 1");
+    expect(html).toContain("--page:#F1EEE9");
+    expect(html.match(/class="level-view"/g)).toHaveLength(2);
+
+    const singlePath = join(directory, "upper.html");
+    const single = await runCli(
+      "render",
+      "--plan",
+      planPath,
+      "--format",
+      "html",
+      "--level",
+      "upper",
+      "--out",
+      singlePath,
+    );
+    const singleData = parseOk<{ levels: string[]; level: string }>(
+      single,
+      "render html single",
+    );
+    expect(singleData).toMatchObject({ levels: ["upper"], level: "upper" });
+    const singleHtml = await readFile(singlePath, "utf8");
+    expect(singleHtml.match(/class="level-view"/g)).toHaveLength(1);
+
+    const planBefore = await readFile(planPath, "utf8");
+    const badArgs: Array<[string, string[]]> = [
+      ["width", ["--width", "1200"]],
+      ["all-levels", ["--all-levels"]],
+      ["visualize-out", ["--visualize-out", join(directory, "viz.svg")]],
+    ];
+    for (const [label, flags] of badArgs) {
+      const result = await runCli(
+        "render",
+        "--plan",
+        planPath,
+        "--format",
+        "html",
+        "--out",
+        join(directory, `never-${label}.html`),
+        ...flags,
+      );
+      expect(parseError(result, label).status, label).toBe(2);
+      expect(existsSync(join(directory, `never-${label}.html`)), label).toBe(
+        false,
+      );
+    }
+
+    const overPlan = await runCli(
+      "render",
+      "--plan",
+      planPath,
+      "--format",
+      "html",
+      "--out",
+      planPath,
+      "--overwrite",
+    );
+    expect(parseError(overPlan, "protect plan").status).toBe(2);
+    expect(await readFile(planPath, "utf8")).toBe(planBefore);
+
+    const overSidecar = await runCli(
+      "render",
+      "--plan",
+      planPath,
+      "--format",
+      "html",
+      "--out",
+      `${planPath}.comments.json`,
+      "--overwrite",
+    );
+    expect(parseError(overSidecar, "protect sidecar").status).toBe(2);
+
+    const existingAgain = await runCli(
+      "render",
+      "--plan",
+      planPath,
+      "--format",
+      "html",
+      "--out",
+      outPath,
+    );
+    expect(parseError(existingAgain, "existing output").status).toBe(2);
+    const overwritten = await runCli(
+      "render",
+      "--plan",
+      planPath,
+      "--format",
+      "html",
+      "--out",
+      outPath,
+      "--overwrite",
+    );
+    expect(parseOk<{ path: string }>(overwritten, "overwrite").path).toBe(
+      outPath,
+    );
+  }, 20000);
+
+  it("loads existing sidecar comments into rendered HTML automatically", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-html-sidecar-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    expect(
+      (
+        await runCli(
+          "comments",
+          "import",
+          "--plan",
+          planPath,
+          "--input",
+          exportPath,
+        )
+      ).status,
+    ).toBe(0);
+    const outPath = join(directory, "with-comments.html");
+    const result = await runCli(
+      "render",
+      "--plan",
+      planPath,
+      "--format",
+      "html",
+      "--out",
+      outPath,
+    );
+    const data = parseOk<{ threads: number; sidecar: string }>(
+      result,
+      "render with sidecar",
+    );
+    expect(data.threads).toBe(1);
+    expect(data.sidecar).toBe(`${planPath}.comments.json`);
+    const html = await readFile(outPath, "utf8");
+    expect(html).toContain("Please change the sofa");
+    expect(html).toContain('id="house-plan-state"');
+  });
+});
+
+describe("comments CLI end-to-end", () => {
+  it("import → context → reply → propose → approve → apply-proposal → resolve", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-comments-e2e-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const imported = parseOk<{
+      summary: { threadsAdded: number; messagesAdded: number };
+      eventSeq: number;
+    }>(
+      await runCli(
+        "comments",
+        "import",
+        "--plan",
+        planPath,
+        "--input",
+        exportPath,
+      ),
+      "import",
+    );
+    expect(imported.summary).toMatchObject({
+      threadsAdded: 1,
+      messagesAdded: 1,
+    });
+    expect(imported.eventSeq).toBe(1);
+    const reimported = parseOk<{
+      summary: { threadsAdded: number; messagesAdded: number };
+    }>(
+      await runCli(
+        "comments",
+        "import",
+        "--plan",
+        planPath,
+        "--input",
+        exportPath,
+      ),
+      "reimport",
+    );
+    expect(reimported.summary).toMatchObject({
+      threadsAdded: 0,
+      messagesAdded: 0,
+    });
+
+    const listed = parseOk<{
+      threads: Array<{
+        id: string;
+        status: string;
+        target: {
+          kind: string;
+          elements?: Array<{
+            lastSeenName: string;
+            currentName: string | null;
+            orphaned: boolean;
+          }>;
+          currentElements?: Array<{ kind: string; name: string }>;
+        };
+      }>;
+    }>(await runCli("comments", "list", "--plan", planPath), "list");
+    expect(listed.threads[0]?.id).toBe("thread-1");
+    const target = listed.threads[0]?.target;
+    expect(target?.kind).toBe("area");
+    if (target?.kind === "area") {
+      expect(target.elements?.[0]).toMatchObject({
+        lastSeenName: "Old living",
+        currentName: "living",
+        orphaned: false,
+      });
+      expect(
+        target.currentElements?.some((element) => element.name === "living"),
+      ).toBe(true);
+    }
+
+    const context = parseOk<{
+      pngPath: string;
+      pngFile: string;
+      pngWidth: number;
+      pngHeight: number;
+      elements: unknown[];
+      currentElements: unknown[];
+      messages: Array<{ text: string }>;
+    }>(
+      await runCli(
+        "comments",
+        "context",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "context",
+    );
+    expect(context.pngWidth).toBe(1200);
+    expect(context.pngHeight).toBeGreaterThan(0);
+    expect(context.pngFile).toMatch(/^context-thread-1-[a-f0-9]{8}\.png$/);
+    expect(existsSync(context.pngPath)).toBe(true);
+    expect(context.elements.length).toBeGreaterThan(0);
+    expect(context.currentElements.length).toBeGreaterThan(0);
+    expect(context.messages[0]?.text).toBe("Please change the sofa");
+    const contextPng = pngDimensions(await readFile(context.pngPath));
+    expect(contextPng).toMatchObject({
+      magic: "89504e470d0a1a0a",
+      width: 1200,
+    });
+
+    const replied = parseOk<{
+      thread: { messages: Array<{ text: string; author: string }> };
+      event: { type: string };
+    }>(
+      await runCli(
+        "comments",
+        "reply",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+        "--message",
+        "Sure, here is a proposal",
+      ),
+      "reply",
+    );
+    expect(replied.event.type).toBe("thread.replied");
+    expect(replied.thread.messages.at(-1)).toMatchObject({
+      author: "agent",
+      text: "Sure, here is a proposal",
+    });
+
+    const opsPath = await sofaOpsPath(directory, "Sofa v2");
+    const planBeforePropose = await readFile(planPath, "utf8");
+    const proposed = parseOk<{
+      proposal: { id: string; status: string; baseRevision: number };
+      previewPaths: string[];
+      previewFiles: string[];
+      thread: { status: string };
+    }>(
+      await runCli(
+        "comments",
+        "propose",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+        "--input",
+        opsPath,
+        "--expected-revision",
+        "1",
+        "--message",
+        "Propose a bigger sofa",
+      ),
+      "propose",
+    );
+    expect(proposed.proposal).toMatchObject({
+      status: "pending",
+      baseRevision: 1,
+    });
+    expect(proposed.thread.status).toBe("waiting_approval");
+    expect(proposed.previewPaths).toHaveLength(2);
+    for (const file of proposed.previewFiles) {
+      expect(existsSync(file)).toBe(true);
+      expect(pngDimensions(await readFile(file)).magic).toBe(
+        "89504e470d0a1a0a",
+      );
+    }
+    expect(await readFile(planPath, "utf8")).toBe(planBeforePropose);
+
+    const beforeApproval = await runCli(
+      "comments",
+      "apply-proposal",
+      "--plan",
+      planPath,
+      "--thread",
+      "thread-1",
+      "--expected-revision",
+      "1",
+    );
+    expect(parseError(beforeApproval, "apply before approval").error.type).toBe(
+      "invalid_input",
+    );
+    expect(parseError(beforeApproval, "apply before approval").status).toBe(2);
+
+    const approved = parseOk<{
+      proposal: { status: string };
+      idempotent: boolean;
+    }>(
+      await runCli(
+        "comments",
+        "approve",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "approve",
+    );
+    expect(approved.proposal.status).toBe("approved");
+    expect(approved.idempotent).toBe(false);
+    const duplicateApprove = parseOk<{
+      idempotent: boolean;
+      proposal: { status: string };
+    }>(
+      await runCli(
+        "comments",
+        "approve",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "approve duplicate",
+    );
+    expect(duplicateApprove).toMatchObject({ idempotent: true });
+    expect(duplicateApprove.proposal.status).toBe("approved");
+
+    const applied = parseOk<{
+      planRevision: number;
+      proposal: { status: string; appliedRevision: number };
+    }>(
+      await runCli(
+        "comments",
+        "apply-proposal",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+        "--expected-revision",
+        "1",
+      ),
+      "apply-proposal",
+    );
+    expect(applied.planRevision).toBe(2);
+    expect(applied.proposal).toMatchObject({
+      status: "applied",
+      appliedRevision: 2,
+    });
+    const planAfter = JSON.parse(await readFile(planPath, "utf8")) as {
+      revision: number;
+      storeys: Array<{ objects: Array<{ name: string; label: string }> }>;
+    };
+    expect(planAfter.revision).toBe(2);
+    expect(
+      planAfter.storeys[0]?.objects.find((object) => object.name === "sofa")
+        ?.label,
+    ).toBe("Sofa v2");
+
+    const resolved = parseOk<{ thread: { status: string } }>(
+      await runCli(
+        "comments",
+        "resolve",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "resolve",
+    );
+    expect(resolved.thread.status).toBe("resolved");
+
+    const proposeResolved = await runCli(
+      "comments",
+      "propose",
+      "--plan",
+      planPath,
+      "--thread",
+      "thread-1",
+      "--input",
+      opsPath,
+      "--expected-revision",
+      "2",
+      "--message",
+      "Should fail",
+    );
+    const resolvedError = parseError(proposeResolved, "propose resolved");
+    expect(resolvedError.status).toBe(2);
+    expect(resolvedError.error.type).toBe("invalid_input");
+
+    const reopened = parseOk<{ thread: { status: string } }>(
+      await runCli(
+        "comments",
+        "reopen",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "reopen",
+    );
+    expect(reopened.thread.status).toBe("open");
+  }, 30000);
+
+  it("emits structured error envelopes with the documented exit codes", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-cli-comments-errors-",
+    );
+    const { planPath } = await makePlan(groundOperations(), directory);
+    const opsPath = await sofaOpsPath(directory, "Sofa v3");
+
+    const unknownThread = await runCli(
+      "comments",
+      "context",
+      "--plan",
+      planPath,
+      "--thread",
+      "missing-thread",
+    );
+    expect(parseError(unknownThread, "unknown thread")).toMatchObject({
+      status: 5,
+      error: { type: "not_found" },
+    });
+    const unknownReply = await runCli(
+      "comments",
+      "reply",
+      "--plan",
+      planPath,
+      "--thread",
+      "missing-thread",
+      "--message",
+      "hello",
+    );
+    expect(parseError(unknownReply, "unknown reply").status).toBe(5);
+
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      "nonexistent-level",
+      "room-x",
+    );
+    expect(
+      (
+        await runCli(
+          "comments",
+          "import",
+          "--plan",
+          planPath,
+          "--input",
+          exportPath,
+        )
+      ).status,
+    ).toBe(0);
+    const stalePropose = await runCli(
+      "comments",
+      "propose",
+      "--plan",
+      planPath,
+      "--thread",
+      "thread-1",
+      "--input",
+      opsPath,
+      "--expected-revision",
+      "99",
+      "--message",
+      "stale",
+    );
+    expect(parseError(stalePropose, "stale propose")).toMatchObject({
+      status: 5,
+      error: { type: "revision_conflict" },
+    });
+    const invalidOps = join(directory, "invalid-ops.json");
+    await writeFile(
+      invalidOps,
+      JSON.stringify([{ kind: "unknown.op" }]),
+      "utf8",
+    );
+    const badPropose = await runCli(
+      "comments",
+      "propose",
+      "--plan",
+      planPath,
+      "--thread",
+      "thread-1",
+      "--input",
+      invalidOps,
+      "--expected-revision",
+      "1",
+      "--message",
+      "invalid",
+    );
+    expect(parseError(badPropose, "invalid ops")).toMatchObject({
+      status: 2,
+      error: { type: "invalid_input" },
+    });
+    expect(
+      parseError(
+        await runCli(
+          "comments",
+          "resolve",
+          "--plan",
+          planPath,
+          "--thread",
+          "missing-thread",
+        ),
+        "resolve missing",
+      ).status,
+    ).toBe(5);
+  }, 20000);
+
+  it("manages webhook registration via CLI with loopback/remote validation", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-webhook-");
+    const { planPath } = await makePlan(groundOperations(), directory);
+    const remoteRejected = await runCli(
+      "comments",
+      "webhook",
+      "set",
+      "--plan",
+      planPath,
+      "--url",
+      "https://example.com/hook",
+    );
+    expect(parseError(remoteRejected, "remote webhook")).toMatchObject({
+      status: 2,
+      error: { type: "invalid_input" },
+    });
+    const set = parseOk<{ webhook: { url: string; allowRemote: boolean } }>(
+      await runCli(
+        "comments",
+        "webhook",
+        "set",
+        "--plan",
+        planPath,
+        "--url",
+        "http://127.0.0.1:9999/hook",
+      ),
+      "webhook set",
+    );
+    expect(set.webhook.url).toBe("http://127.0.0.1:9999/hook");
+    const shown = parseOk<{ webhook: { url: string } | null }>(
+      await runCli("comments", "webhook", "show", "--plan", planPath),
+      "webhook show",
+    );
+    expect(shown.webhook?.url).toBe("http://127.0.0.1:9999/hook");
+    const cleared = parseOk<{ webhook: null }>(
+      await runCli("comments", "webhook", "clear", "--plan", planPath),
+      "webhook clear",
+    );
+    expect(cleared.webhook).toBeNull();
+    const afterClear = parseOk<{ webhook: string | null }>(
+      await runCli("comments", "webhook", "show", "--plan", planPath),
+      "webhook show cleared",
+    );
+    expect(afterClear.webhook).toBeNull();
+
+    const remoteAllowed = parseOk<{
+      webhook: { url: string; allowRemote: boolean };
+    }>(
+      await runCli(
+        "comments",
+        "webhook",
+        "set",
+        "--plan",
+        planPath,
+        "--url",
+        "https://example.com/hook",
+        "--allow-remote",
+      ),
+      "webhook allow-remote",
+    );
+    expect(remoteAllowed.webhook.allowRemote).toBe(true);
+  });
+});
+
+describe("comments CLI watch and serve", () => {
+  it("supports --once immediate events and waiting wakeup via watch", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-watch-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    expect(
+      (
+        await runCli(
+          "comments",
+          "import",
+          "--plan",
+          planPath,
+          "--input",
+          exportPath,
+        )
+      ).status,
+    ).toBe(0);
+
+    const immediate = parseOk<{
+      cursor: number;
+      events: Array<{ seq: number; type: string }>;
+      truncated: boolean;
+      timedOut: boolean;
+    }>(
+      await runCli(
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--since",
+        "0",
+        "--once",
+      ),
+      "watch immediate",
+    );
+    expect(immediate).toMatchObject({
+      cursor: 1,
+      truncated: false,
+      timedOut: false,
+    });
+    expect(immediate.events.map((event) => event.type)).toEqual([
+      "thread.created",
+    ]);
+
+    const timedOut = parseOk<{
+      cursor: number;
+      events: unknown[];
+      timedOut: boolean;
+    }>(
+      await runCli(
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--since",
+        "1",
+        "--timeout-ms",
+        "80",
+        "--once",
+      ),
+      "watch once timeout",
+    );
+    expect(timedOut).toMatchObject({ cursor: 1, events: [], timedOut: true });
+
+    const child = spawn(
+      process.execPath,
+      [
+        bin,
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--since",
+        "1",
+        "--timeout-ms",
+        "5000",
+      ],
+      { cwd: root },
+    );
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    const exit = new Promise<number>((resolveExit) =>
+      child.on("close", (code) => resolveExit(code ?? 1)),
+    );
+    await waitForCondition(
+      () => child.pid !== undefined && child.exitCode === null,
+    );
+    const reply = await runCli(
+      "comments",
+      "reply",
+      "--plan",
+      planPath,
+      "--thread",
+      "thread-1",
+      "--message",
+      "wake the watcher",
+    );
+    expect(reply.status, reply.stderr).toBe(0);
+    const code = await exit;
+    expect(code, Buffer.concat(stderrChunks).toString("utf8")).toBe(0);
+    const watchEnvelope = JSON.parse(
+      Buffer.concat(stdoutChunks).toString("utf8"),
+    ) as {
+      ok: boolean;
+      data: {
+        cursor: number;
+        events: Array<{ type: string }>;
+        timedOut: boolean;
+      };
+    };
+    expect(watchEnvelope.ok).toBe(true);
+    expect(watchEnvelope.data.timedOut).toBe(false);
+    expect(watchEnvelope.data.events.map((event) => event.type)).toContain(
+      "thread.replied",
+    );
+    expect(watchEnvelope.data.cursor).toBe(2);
+  }, 15000);
+
+  it("serves the loopback viewer from `comments serve` and shuts down cleanly on SIGTERM", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-serve-");
+    const { planPath, levelIds } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const child = spawn(
+      process.execPath,
+      [bin, "comments", "serve", "--plan", planPath, "--port", "0"],
+      { cwd: root },
+    );
+    const stderrChunks: Buffer[] = [];
+    child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    const envelope = await new Promise<{
+      ok: boolean;
+      data: { url: string; host: string; port: number };
+    }>((resolveEnvelope, rejectEnvelope) => {
+      let buffer = "";
+      const timer = setTimeout(
+        () => rejectEnvelope(new Error("serve readiness timeout")),
+        5000,
+      );
+      child.stdout.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString("utf8");
+        const newline = buffer.indexOf("\n");
+        if (newline >= 0) {
+          clearTimeout(timer);
+          resolveEnvelope(
+            JSON.parse(buffer.slice(0, newline)) as {
+              ok: boolean;
+              data: { url: string; host: string; port: number };
+            },
+          );
+        }
+      });
+      child.on("exit", (code) =>
+        rejectEnvelope(
+          new Error(
+            `serve exited early with ${code}: ${Buffer.concat(stderrChunks).toString("utf8")}`,
+          ),
+        ),
+      );
+    });
+    expect(envelope.ok).toBe(true);
+    expect(envelope.data.host).toBe("127.0.0.1");
+    expect(envelope.data.url).toBe(`http://127.0.0.1:${envelope.data.port}/`);
+
+    const page = await fetch(envelope.data.url);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("<svg");
+    expect(html).toContain('data-house-plan-viewer="1"');
+
+    const created = await fetch(`${envelope.data.url}api/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "create",
+        target: {
+          kind: "area",
+          levelId: levelIds.ground ?? "",
+          boundsCm: { x: 100, y: 100, width: 200, height: 150 },
+        },
+        text: "from CLI-served browser API",
+        author: "owner",
+      }),
+    });
+    expect(created.status).toBe(201);
+    const sidecar = JSON.parse(
+      await readFile(`${planPath}.comments.json`, "utf8"),
+    ) as {
+      threads: Array<{ messages: Array<{ text: string }> }>;
+    };
+    expect(sidecar.threads[0]?.messages[0]?.text).toBe(
+      "from CLI-served browser API",
+    );
+
+    child.kill("SIGTERM");
+    const exitCode = await new Promise<number>((resolveExit) =>
+      child.on("close", (code) => resolveExit(code ?? 1)),
+    );
+    expect(exitCode, Buffer.concat(stderrChunks).toString("utf8")).toBe(0);
+  }, 15000);
+
+  it("supports custom --comments sidecar paths and asset directories", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-cli-custom-comments-",
+    );
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const customSidecar = join(directory, "review.comments.json");
+    const imported = parseOk<{ eventSeq: number }>(
+      await runCli(
+        "comments",
+        "import",
+        "--plan",
+        planPath,
+        "--comments",
+        customSidecar,
+        "--input",
+        exportPath,
+      ),
+      "import custom sidecar",
+    );
+    expect(imported.eventSeq).toBe(1);
+    expect(existsSync(customSidecar)).toBe(true);
+    const context = parseOk<{ pngPath: string }>(
+      await runCli(
+        "comments",
+        "context",
+        "--plan",
+        planPath,
+        "--comments",
+        customSidecar,
+        "--thread",
+        "thread-1",
+      ),
+      "context custom sidecar",
+    );
+    expect(
+      context.pngPath.startsWith(join(directory, "review.comments-assets")),
+    ).toBe(true);
+    expect(existsSync(context.pngPath)).toBe(true);
+    const htmlPath = join(directory, "custom.html");
+    const rendered = parseOk<{ sidecar: string; threads: number }>(
+      await runCli(
+        "render",
+        "--plan",
+        planPath,
+        "--format",
+        "html",
+        "--out",
+        htmlPath,
+        "--comments",
+        customSidecar,
+      ),
+      "render custom sidecar",
+    );
+    expect(rendered).toMatchObject({ sidecar: customSidecar, threads: 1 });
+  });
+
+  it("bounds and projects comments list with --limit and --fields", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-comments-list-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const exported = JSON.parse(await readFile(exportPath, "utf8")) as {
+      schemaVersion: number;
+      threads: Array<{
+        id: string;
+        messages: Array<{ id: string }>;
+      }>;
+    };
+    const firstThread = exported.threads[0];
+    if (firstThread) {
+      exported.threads.push({
+        ...firstThread,
+        id: "thread-2",
+        messages: firstThread.messages.map((message) => ({
+          ...message,
+          id: "msg-2",
+        })),
+      });
+    }
+    await writeFile(exportPath, JSON.stringify(exported), "utf8");
+    expect(
+      (
+        await runCli(
+          "comments",
+          "import",
+          "--plan",
+          planPath,
+          "--input",
+          exportPath,
+        )
+      ).status,
+    ).toBe(0);
+
+    const bounded = parseOk<{
+      threads: Array<{ id: string; status: string }>;
+    }>(
+      await runCli(
+        "comments",
+        "list",
+        "--plan",
+        planPath,
+        "--limit",
+        "1",
+        "--fields",
+        "id,status",
+      ),
+      "list limit",
+    );
+    expect(bounded.threads).toEqual([{ id: "thread-1", status: "open" }]);
+    const invalid = parseError(
+      await runCli(
+        "comments",
+        "list",
+        "--plan",
+        planPath,
+        "--fields",
+        "id,bogus",
+      ),
+      "list invalid field",
+    );
+    expect(invalid.status).toBe(2);
+    expect(invalid.error.type).toBe("invalid_input");
+  });
+
+  it("lists render --format html and all comments subcommands in command discovery", async () => {
+    const envelope = JSON.parse((await runCli("commands")).stdout) as {
+      data: { commands: string[]; exitCodes: Record<string, string> };
+    };
+    const commands = envelope.data.commands;
+    expect(commands).toContain(
+      "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
+    );
+    for (const expected of [
+      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST]",
+      "comments context --plan FILE --thread ID [--comments FILE]",
+      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE]",
+      "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE]",
+      "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE]",
+      "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE]",
+      "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE]",
+      "comments resolve --plan FILE --thread ID [--comments FILE]",
+      "comments reopen --plan FILE --thread ID [--comments FILE]",
+      "comments import --plan FILE --input FILE [--comments FILE]",
+      "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
+      "comments serve --plan FILE [--port N] [--comments FILE]",
+      "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
+      "comments webhook show --plan FILE [--comments FILE]",
+      "comments webhook clear --plan FILE [--comments FILE]",
+    ])
+      expect(commands).toContain(expected);
+    expect(envelope.data.exitCodes["5"]).toContain("revision conflict");
+  });
+});

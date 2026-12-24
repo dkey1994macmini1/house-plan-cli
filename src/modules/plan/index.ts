@@ -5,6 +5,7 @@ export {
   StairOccurrence,
   WallSegment,
 } from "./domain-objects.js";
+export { boundsOverlap, isGridCentimetre } from "./geometry.js";
 export type {
   Annotation,
   Bounds,
@@ -34,6 +35,12 @@ export type {
 export { apply } from "./mutation.js";
 export { resolvePlan } from "./resolution.js";
 export { emptyPlan, failure, success } from "./result.js";
+export {
+  decodeHousePlan,
+  decodeOperations,
+  OperationSchema,
+  validateOpeningVariants,
+} from "./schema.js";
 export type {
   PlanSurvey,
   SurveyConnection,
@@ -47,7 +54,12 @@ export type {
   SurveyVoid,
 } from "./survey.js";
 export { surveyPlan } from "./survey.js";
-export { netFacePolygon, netPolygonAreaCm2 } from "./topology.js";
+export {
+  DerivedTopology,
+  netFacePolygon,
+  netPolygonAreaCm2,
+  pointStrictlyInsideFace,
+} from "./topology.js";
 export type { TransformMode, TransformOptions } from "./transform.js";
 export { transformModes, transformPlan } from "./transform.js";
 export { validate } from "./validation.js";

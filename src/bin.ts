@@ -15,7 +15,35 @@ import { NodeFileSystem, NodePath, NodeTerminal } from "@effect/platform-node";
 import { Console, Effect, Layer, pipe } from "effect";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
+import * as Either from "effect/Either";
 import * as Option from "effect/Option";
+import {
+  applyProposalOnDisk,
+  approveCommentOnDisk,
+  type CommentAuthor,
+  type CommentEventType,
+  CommentsError,
+  type CommentsErrorType,
+  type CommentThreadField,
+  changeThreadStatusOnDisk,
+  clearWebhookOnDisk,
+  commentEventTypes,
+  commentsPathsFor,
+  contextCommentOnDisk,
+  importCommentsOnDisk,
+  listComments,
+  listCommentsView,
+  parseCommentThreadFields,
+  proposeCommentOnDisk,
+  rejectCommentOnDisk,
+  renderHtmlOnDisk,
+  replyToCommentOnDisk,
+  setWebhookOnDisk,
+  showWebhookOnDisk,
+  startCommentsServer,
+  watchComments,
+} from "./modules/comments/index.js";
 import { loadPlan, savePlan } from "./modules/filesystem/plan-file.js";
 import {
   apply,
@@ -425,6 +453,7 @@ const renderHandler = ({
   width,
   overwrite,
   visualizeOut,
+  comments,
 }: {
   readonly plan: string;
   readonly level: Option.Option<string>;
@@ -432,19 +461,24 @@ const renderHandler = ({
   readonly allLevels: boolean;
   readonly outDir: Option.Option<string>;
   readonly allowInvalid: boolean;
-  readonly style: string;
+  readonly style: Option.Option<string>;
   readonly format: string;
   readonly areaMode: string;
   readonly width: Option.Option<number>;
   readonly overwrite: boolean;
   readonly visualizeOut: Option.Option<string>;
+  readonly comments: Option.Option<string>;
 }) =>
   Effect.gen(function* () {
     const parseFailure = parseRenderSettings({
-      ...(style === "technical" ? {} : { style }),
+      ...(Option.isSome(style) ? { style: style.value } : {}),
       ...(format === "svg" ? {} : { format }),
       ...(areaMode === "axis" ? {} : { areaMode }),
       ...(Option.isSome(width) ? { width: width.value } : {}),
+      allLevels,
+      visualizeOut: Option.isSome(visualizeOut),
+      outProvided: Option.isSome(out),
+      commentsProvided: Option.isSome(comments),
     });
     if (!parseFailure.ok) {
       yield* fail(
@@ -469,6 +503,32 @@ const renderHandler = ({
         exit: 2,
         cause,
       });
+    const settings = parseFailure.settings;
+    if (settings.format === "html") {
+      const result = yield* Effect.tryPromise({
+        try: () =>
+          renderHtmlOnDisk({
+            planPath,
+            ...(Option.isSome(comments)
+              ? { commentsFlag: comments.value }
+              : {}),
+            ...(Option.isSome(level) ? { levelName: level.value } : {}),
+            style: settings.style,
+            areaMode: settings.areaMode ?? "axis",
+            outPath: Option.getOrUndefined(out),
+            allowInvalid,
+            overwrite,
+          }),
+        catch: commandErrorFromComments,
+      });
+      yield* writeSuccess(
+        "plan.rendered",
+        result.rendered,
+        result.planRevision,
+        result.diagnostics,
+      );
+      return;
+    }
     const plan = yield* loadPlanFromDisk(planPath);
     const diagnostics = allowInvalid ? validate(plan) : undefined;
     if (allLevels) {
@@ -582,6 +642,738 @@ const renderHandler = ({
     yield* writeSuccess("plan.rendered", rendered, plan.revision, diagnostics);
   });
 
+const commentsFlag = Options.text("comments").pipe(Options.optional);
+
+const isCommentAuthor = (value: string): value is CommentAuthor =>
+  value === "owner" || value === "agent";
+
+const isCommentEventType = (value: string): value is CommentEventType =>
+  (commentEventTypes as readonly string[]).includes(value);
+
+const exitCodeForCommentsErrorType = (type: CommentsErrorType): 1 | 2 | 5 => {
+  switch (type) {
+    case "revision_conflict":
+    case "not_found":
+      return 5;
+    case "internal":
+      return 1;
+    case "invalid_input":
+      return 2;
+  }
+};
+
+const commandErrorFromComments = (cause: unknown): CommandError => {
+  if (cause instanceof CommentsError) {
+    return new CommandError({
+      type: cause.type,
+      message: cause.message,
+      hint: cause.hint,
+      ...(cause.diagnostics !== undefined
+        ? { diagnostics: cause.diagnostics }
+        : {}),
+      exit: exitCodeForCommentsErrorType(cause.type),
+      cause,
+    });
+  }
+  if (cause instanceof ArtifactSafetyError)
+    return new CommandError({
+      type: "invalid_input",
+      message: cause.rejection.message,
+      hint: cause.rejection.hint,
+      exit: 2,
+      cause,
+    });
+  if (cause instanceof UnknownLevelError)
+    return new CommandError({
+      type: "not_found",
+      message: cause.message,
+      hint: "Create the level or fix the argument.",
+      exit: 5,
+      cause,
+    });
+  return new CommandError({
+    type: "internal",
+    message: String(cause),
+    hint: "Check paths, permissions and retry.",
+    exit: 1,
+    cause,
+  });
+};
+
+const commentsEffect = <A>(task: () => Promise<A>) =>
+  Effect.tryPromise({ try: task, catch: commandErrorFromComments });
+
+const pathsOf = (plan: string, comments: Option.Option<string>) =>
+  commentsPathsFor(plan, Option.getOrUndefined(comments));
+
+const commentsListHandler = Effect.fn("Comments.list")(function* ({
+  plan,
+  comments,
+  limit,
+  fields,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly limit: Option.Option<number>;
+  readonly fields: Option.Option<string>;
+}) {
+  const paths = pathsOf(plan, comments);
+  let selectedFields: readonly CommentThreadField[] | undefined;
+  if (Option.isSome(fields)) {
+    const parsed = parseCommentThreadFields(fields.value);
+    if (Either.isLeft(parsed))
+      return yield* fail(commandErrorFromComments(parsed.left));
+    selectedFields = parsed.right;
+  }
+  const listed = yield* commentsEffect(() =>
+    listCommentsView(paths, {
+      ...(Option.isSome(limit) ? { limit: limit.value } : {}),
+      ...(selectedFields !== undefined ? { fields: selectedFields } : {}),
+    }),
+  );
+  yield* writeSuccess(
+    "comments.list",
+    {
+      planRevision: listed.plan.revision,
+      eventSeq: listed.sidecar.eventSeq,
+      sidecar: paths.sidecarPath,
+      webhook: listed.sidecar.webhook ?? null,
+      threads: listed.threads,
+    },
+    listed.plan.revision,
+  );
+});
+
+const commentsContextHandler = Effect.fn("Comments.context")(function* ({
+  plan,
+  comments,
+  thread,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly thread: string;
+}) {
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    contextCommentOnDisk(paths, { threadId: thread }),
+  );
+  yield* writeSuccess("comments.context", result);
+});
+
+const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
+  plan,
+  comments,
+  thread,
+  message,
+  author,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly thread: string;
+  readonly message: string;
+  readonly author: string;
+}) {
+  if (!isCommentAuthor(author)) {
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: `Unknown comment author '${author}'`,
+        hint: "Pass --author owner or --author agent.",
+        exit: 2,
+      }),
+    );
+  }
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    replyToCommentOnDisk(paths, {
+      threadId: thread,
+      text: message,
+      author,
+    }),
+  );
+  yield* writeSuccess("comments.replied", result);
+});
+
+const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
+  plan,
+  comments,
+  thread,
+  input,
+  expectedRevision,
+  message,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly thread: string;
+  readonly input: string;
+  readonly expectedRevision: Option.Option<number>;
+  readonly message: string;
+}) {
+  if (Option.isNone(expectedRevision)) {
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: "comments propose requires --expected-revision",
+        hint: "Pass the current plan revision; proposals are tied to the revision they were prepared against.",
+        exit: 2,
+      }),
+    );
+  }
+  const rawOperations = yield* readOperations(input);
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    proposeCommentOnDisk(paths, {
+      threadId: thread,
+      rawOperations,
+      expectedRevision: expectedRevision.value,
+      message,
+    }),
+  );
+  yield* writeSuccess("comments.proposed", result);
+});
+
+const commentsApproveHandler = Effect.fn("Comments.approve")(function* ({
+  plan,
+  comments,
+  thread,
+  proposal,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly thread: string;
+  readonly proposal: Option.Option<string>;
+}) {
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    approveCommentOnDisk(paths, {
+      threadId: thread,
+      ...(Option.isSome(proposal) ? { proposalId: proposal.value } : {}),
+      actor: "owner",
+    }),
+  );
+  yield* writeSuccess("comments.approved", result);
+});
+
+const commentsRejectHandler = Effect.fn("Comments.reject")(function* ({
+  plan,
+  comments,
+  thread,
+  proposal,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly thread: string;
+  readonly proposal: Option.Option<string>;
+}) {
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    rejectCommentOnDisk(paths, {
+      threadId: thread,
+      ...(Option.isSome(proposal) ? { proposalId: proposal.value } : {}),
+      actor: "owner",
+    }),
+  );
+  yield* writeSuccess("comments.rejected", result);
+});
+
+const commentsApplyProposalHandler = Effect.fn("Comments.applyProposal")(
+  function* ({
+    plan,
+    comments,
+    thread,
+    proposal,
+    expectedRevision,
+  }: {
+    readonly plan: string;
+    readonly comments: Option.Option<string>;
+    readonly thread: string;
+    readonly proposal: Option.Option<string>;
+    readonly expectedRevision: Option.Option<number>;
+  }) {
+    if (Option.isNone(expectedRevision)) {
+      return yield* fail(
+        new CommandError({
+          type: "invalid_input",
+          message: "comments apply-proposal requires --expected-revision",
+          hint: "Pass the current plan revision.",
+          exit: 2,
+        }),
+      );
+    }
+    const paths = pathsOf(plan, comments);
+    const result = yield* commentsEffect(() =>
+      applyProposalOnDisk(paths, {
+        threadId: thread,
+        ...(Option.isSome(proposal) ? { proposalId: proposal.value } : {}),
+        expectedRevision: expectedRevision.value,
+      }),
+    );
+    yield* writeSuccess(
+      "comments.proposal_applied",
+      {
+        planRevision: result.planRevision,
+        thread: result.thread,
+        proposal: result.proposal,
+        event: result.event,
+        webhookDelivery: result.webhookDelivery,
+      },
+      result.planRevision,
+    );
+  },
+);
+
+const commentsStatusHandler = (action: "resolve" | "reopen") =>
+  Effect.fn("Comments.status")(function* ({
+    plan,
+    comments,
+    thread,
+  }: {
+    readonly plan: string;
+    readonly comments: Option.Option<string>;
+    readonly thread: string;
+  }) {
+    const paths = pathsOf(plan, comments);
+    const result = yield* commentsEffect(() =>
+      changeThreadStatusOnDisk(paths, {
+        threadId: thread,
+        action,
+        actor: "owner",
+      }),
+    );
+    yield* writeSuccess(
+      action === "resolve" ? "comments.resolved" : "comments.reopened",
+      result,
+    );
+  });
+
+const commentsImportHandler = Effect.fn("Comments.import")(function* ({
+  plan,
+  comments,
+  input,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly input: string;
+}) {
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    importCommentsOnDisk(paths, input),
+  );
+  yield* writeSuccess("comments.imported", result);
+});
+
+const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
+  plan,
+  comments,
+  since,
+  timeoutMs,
+  once,
+  types,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly since: number;
+  readonly timeoutMs: number;
+  readonly once: boolean;
+  readonly types: Option.Option<string>;
+}) {
+  if (since < 0 || timeoutMs < 0) {
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: "--since and --timeout-ms must be non-negative integers",
+        hint: "Pass --since 0 and a positive --timeout-ms.",
+        exit: 2,
+      }),
+    );
+  }
+  let parsedTypes: CommentEventType[] | undefined;
+  if (Option.isSome(types)) {
+    const requested = types.value
+      .split(",")
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0);
+    const unknown = requested.filter((value) => !isCommentEventType(value));
+    if (unknown.length > 0) {
+      return yield* fail(
+        new CommandError({
+          type: "invalid_input",
+          message: `Unknown comment event type '${unknown.join(", ")}'`,
+          hint: `Pass --types with a comma-separated subset of: ${commentEventTypes.join(", ")}.`,
+          exit: 2,
+        }),
+      );
+    }
+    parsedTypes = requested.filter(isCommentEventType);
+  }
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    watchComments(paths, {
+      since,
+      timeoutMs,
+      once,
+      ...(parsedTypes !== undefined && parsedTypes.length > 0
+        ? { types: parsedTypes }
+        : {}),
+    }),
+  );
+  yield* writeSuccess("comments.watch", result);
+});
+
+const commentsServeHandler = Effect.fn("Comments.serve")(function* ({
+  plan,
+  comments,
+  port,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly port: number;
+}) {
+  if (port < 0 || port > 65535) {
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: `--port ${port} is outside the valid range`,
+        hint: "Pass --port 0 for an ephemeral loopback port, or 1-65535.",
+        exit: 2,
+      }),
+    );
+  }
+  const runServer = Effect.gen(function* () {
+    const paths = pathsOf(plan, comments);
+    const listed = yield* commentsEffect(() => listComments(paths));
+    const server = yield* Effect.acquireRelease(
+      commentsEffect(() => startCommentsServer({ paths, port })),
+      (running) => Effect.promise(() => running.close()),
+    );
+    yield* writeSuccess(
+      "comments.serve",
+      {
+        url: server.url,
+        host: server.host,
+        port: server.port,
+        plan: paths.planPath,
+        sidecar: paths.sidecarPath,
+        assetsDir: paths.assetsDir,
+      },
+      listed.plan.revision,
+    );
+    const shutdown = yield* Deferred.make<void>();
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const stop = () => Deferred.unsafeDone(shutdown, Effect.void);
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+        return () => {
+          process.off("SIGINT", stop);
+          process.off("SIGTERM", stop);
+        };
+      }),
+      (removeListeners) => Effect.sync(removeListeners),
+    );
+    yield* Deferred.await(shutdown);
+  });
+  return yield* Effect.scoped(runServer);
+});
+
+const commentsWebhookSetHandler = Effect.fn("Comments.webhookSet")(function* ({
+  plan,
+  comments,
+  url,
+  allowRemote,
+}: {
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly url: string;
+  readonly allowRemote: boolean;
+}) {
+  const paths = pathsOf(plan, comments);
+  const result = yield* commentsEffect(() =>
+    setWebhookOnDisk(paths, { url, allowRemote }),
+  );
+  yield* writeSuccess("comments.webhook_set", result, result.planRevision);
+});
+
+const commentsWebhookShowHandler = Effect.fn("Comments.webhookShow")(
+  function* ({
+    plan,
+    comments,
+  }: {
+    readonly plan: string;
+    readonly comments: Option.Option<string>;
+  }) {
+    const paths = pathsOf(plan, comments);
+    const result = yield* commentsEffect(() => showWebhookOnDisk(paths));
+    yield* writeSuccess("comments.webhook_show", result, result.planRevision);
+  },
+);
+
+const commentsWebhookClearHandler = Effect.fn("Comments.webhookClear")(
+  function* ({
+    plan,
+    comments,
+  }: {
+    readonly plan: string;
+    readonly comments: Option.Option<string>;
+  }) {
+    const paths = pathsOf(plan, comments);
+    const result = yield* commentsEffect(() => clearWebhookOnDisk(paths));
+    yield* writeSuccess(
+      "comments.webhook_cleared",
+      result,
+      result.planRevision,
+    );
+  },
+);
+
+const commentsListCommand = Command.make(
+  "list",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    limit: Options.integer("limit").pipe(Options.optional),
+    fields: Options.text("fields").pipe(Options.optional),
+  },
+  commentsListHandler,
+).pipe(
+  Command.withDescription(
+    "List comment threads with live-resolved Names and orphan flags. Use --limit N for bounded retrieval and --fields id,status,target for projection.\n\nExamples:\n  house-plan comments list --plan plan.houseplan.json\n  house-plan comments list --plan plan.houseplan.json --limit 5 --fields id,status,target",
+  ),
+);
+
+const commentsContextCommand = Command.make(
+  "context",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+  },
+  commentsContextHandler,
+).pipe(
+  Command.withDescription(
+    "Render a deterministic cropped presentation PNG for a thread's target area and return its elements, messages and PNG path.\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
+  ),
+);
+
+const commentsReplyCommand = Command.make(
+  "reply",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+    message: Options.text("message"),
+    author: Options.text("author").pipe(Options.withDefault("agent")),
+  },
+  commentsReplyHandler,
+).pipe(
+  Command.withDescription(
+    'Append a reply to a comment thread (--author agent|owner, default agent).\n\nExamples:\n  house-plan comments reply --plan plan.houseplan.json --thread THREAD_ID --message "Please widen the door"',
+  ),
+);
+
+const commentsProposeCommand = Command.make(
+  "propose",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+    input: operationsFile,
+    expectedRevision: revisionFlag,
+    message: Options.text("message"),
+  },
+  commentsProposeHandler,
+).pipe(
+  Command.withDescription(
+    'Dry-run an operations document on a thread without mutating the plan; renders after-change preview PNGs and stores a pending proposal.\n\nExamples:\n  house-plan comments propose --plan plan.houseplan.json --thread THREAD_ID --input ops.json --expected-revision 3 --message "Widen the door"',
+  ),
+);
+
+const commentsApproveCommand = Command.make(
+  "approve",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+    proposal: Options.text("proposal").pipe(Options.optional),
+  },
+  commentsApproveHandler,
+).pipe(
+  Command.withDescription(
+    "Approve the latest (or --proposal) pending proposal on a thread. Duplicate approve is idempotent.\n\nExamples:\n  house-plan comments approve --plan plan.houseplan.json --thread THREAD_ID",
+  ),
+);
+
+const commentsRejectCommand = Command.make(
+  "reject",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+    proposal: Options.text("proposal").pipe(Options.optional),
+  },
+  commentsRejectHandler,
+).pipe(
+  Command.withDescription(
+    "Reject the latest (or --proposal) pending proposal on a thread. Duplicate reject is idempotent.\n\nExamples:\n  house-plan comments reject --plan plan.houseplan.json --thread THREAD_ID",
+  ),
+);
+
+const commentsApplyProposalCommand = Command.make(
+  "apply-proposal",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+    proposal: Options.text("proposal").pipe(Options.optional),
+    expectedRevision: revisionFlag,
+  },
+  commentsApplyProposalHandler,
+).pipe(
+  Command.withDescription(
+    "Apply an approved proposal to the plan atomically (requires --expected-revision matching the plan and proposal baseRevision).\n\nExamples:\n  house-plan comments apply-proposal --plan plan.houseplan.json --thread THREAD_ID --expected-revision 3",
+  ),
+);
+
+const commentsResolveCommand = Command.make(
+  "resolve",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+  },
+  commentsStatusHandler("resolve"),
+).pipe(
+  Command.withDescription(
+    "Mark a comment thread resolved.\n\nExamples:\n  house-plan comments resolve --plan plan.houseplan.json --thread THREAD_ID",
+  ),
+);
+
+const commentsReopenCommand = Command.make(
+  "reopen",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    thread: Options.text("thread"),
+  },
+  commentsStatusHandler("reopen"),
+).pipe(
+  Command.withDescription(
+    "Reopen a resolved comment thread.\n\nExamples:\n  house-plan comments reopen --plan plan.houseplan.json --thread THREAD_ID",
+  ),
+);
+
+const commentsImportCommand = Command.make(
+  "import",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    input: Options.file("input"),
+  },
+  commentsImportHandler,
+).pipe(
+  Command.withDescription(
+    "Merge exported browser comment JSON into the sidecar idempotently (no duplicate message IDs).\n\nExamples:\n  house-plan comments import --plan plan.houseplan.json --input comments.json",
+  ),
+);
+
+const commentsWatchCommand = Command.make(
+  "watch",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    since: Options.integer("since"),
+    timeoutMs: Options.integer("timeout-ms").pipe(Options.withDefault(30000)),
+    once: Options.boolean("once").pipe(Options.withDefault(false)),
+    types: Options.text("types").pipe(Options.optional),
+  },
+  commentsWatchHandler,
+).pipe(
+  Command.withDescription(
+    "Wait for comment/reply/proposal/approval events with seq > --since; exits immediately when events exist, on --timeout-ms, or with --once.\n\nExamples:\n  house-plan comments watch --plan plan.houseplan.json --since 0 --once",
+  ),
+);
+
+const commentsServeCommand = Command.make(
+  "serve",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    port: Options.integer("port").pipe(Options.withDefault(0)),
+  },
+  commentsServeHandler,
+).pipe(
+  Command.withDescription(
+    "Start a 127.0.0.1-only loopback server for the interactive HTML viewer, auto-saving browser comments to the sidecar.\n\nExamples:\n  house-plan comments serve --plan plan.houseplan.json --port 0",
+  ),
+);
+
+const commentsWebhookSetCommand = Command.make(
+  "set",
+  {
+    plan: Options.file("plan"),
+    comments: commentsFlag,
+    url: Options.text("url"),
+    allowRemote: Options.boolean("allow-remote").pipe(
+      Options.withDefault(false),
+    ),
+  },
+  commentsWebhookSetHandler,
+).pipe(
+  Command.withDescription(
+    "Register a webhook URL for comment events (http/https; loopback-only unless --allow-remote).\n\nExamples:\n  house-plan comments webhook set --plan plan.houseplan.json --url http://127.0.0.1:8787/hook",
+  ),
+);
+
+const commentsWebhookShowCommand = Command.make(
+  "show",
+  { plan: Options.file("plan"), comments: commentsFlag },
+  commentsWebhookShowHandler,
+).pipe(
+  Command.withDescription(
+    "Show the registered comment webhook.\n\nExamples:\n  house-plan comments webhook show --plan plan.houseplan.json",
+  ),
+);
+
+const commentsWebhookClearCommand = Command.make(
+  "clear",
+  { plan: Options.file("plan"), comments: commentsFlag },
+  commentsWebhookClearHandler,
+).pipe(
+  Command.withDescription(
+    "Clear the registered comment webhook.\n\nExamples:\n  house-plan comments webhook clear --plan plan.houseplan.json",
+  ),
+);
+
+const commentsWebhookCommand = Command.make("webhook").pipe(
+  Command.withDescription("Manage the comment event webhook registration."),
+  Command.withSubcommands([
+    commentsWebhookSetCommand,
+    commentsWebhookShowCommand,
+    commentsWebhookClearCommand,
+  ]),
+);
+
+const commentsCommand = Command.make("comments").pipe(
+  Command.withDescription(
+    "Comment sidecar workflow: list threads, render PNG context, reply, propose/approve/reject/apply changes, import browser exports, watch events, serve the loopback viewer and manage webhooks.",
+  ),
+  Command.withSubcommands([
+    commentsListCommand,
+    commentsContextCommand,
+    commentsReplyCommand,
+    commentsProposeCommand,
+    commentsApproveCommand,
+    commentsRejectCommand,
+    commentsApplyProposalCommand,
+    commentsResolveCommand,
+    commentsReopenCommand,
+    commentsImportCommand,
+    commentsWatchCommand,
+    commentsServeCommand,
+    commentsWebhookCommand,
+  ]),
+);
+
 const cliVersion = "0.1.0";
 
 const commandsHandler = () =>
@@ -593,8 +1385,24 @@ const commandsHandler = () =>
       "apply --plan FILE --input FILE --expected-revision N [--dry-run]",
       "transform --plan FILE --expected-revision N --mode reflect-x|reflect-y|reflect-diagonal|rotate-90|rotate-180|rotate-270|translate [--dx X] [--dy Y] [--out FILE] [--dry-run]",
       "validate --plan FILE",
-      "render --plan FILE --level LEVEL --out FILE [--style technical|presentation] [--format svg|png] [--area-mode axis|net] [--width N] [--visualize-out FILE] [--allow-invalid] [--overwrite]",
+      "render --plan FILE --level LEVEL --out FILE [--style technical|presentation] [--format svg|png|html] [--area-mode axis|net] [--width N] [--visualize-out FILE] [--comments FILE] [--allow-invalid] [--overwrite]",
       "render --plan FILE --all-levels --out-dir DIR [--style technical|presentation] [--format svg|png] [--area-mode axis|net] [--width N] [--allow-invalid] [--overwrite]",
+      "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
+      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST]",
+      "comments context --plan FILE --thread ID [--comments FILE]",
+      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE]",
+      "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE]",
+      "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE]",
+      "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE]",
+      "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE]",
+      "comments resolve --plan FILE --thread ID [--comments FILE]",
+      "comments reopen --plan FILE --thread ID [--comments FILE]",
+      "comments import --plan FILE --input FILE [--comments FILE]",
+      "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
+      "comments serve --plan FILE [--port N] [--comments FILE]",
+      "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
+      "comments webhook show --plan FILE [--comments FILE]",
+      "comments webhook clear --plan FILE [--comments FILE]",
       "report --plan FILE",
       "survey --plan FILE",
       "commands",
@@ -604,7 +1412,7 @@ const commandsHandler = () =>
       "0": "success",
       "1": "internal error",
       "2": "invalid input or plan has validation errors",
-      "5": "revision conflict or unknown level",
+      "5": "revision conflict or unknown level, thread, proposal or asset",
     },
   });
 
@@ -679,11 +1487,12 @@ const renderCommand = Command.make(
       Options.withDefault(false),
     ),
     overwrite: Options.boolean("overwrite").pipe(Options.withDefault(false)),
-    style: Options.text("style").pipe(Options.withDefault("technical")),
+    style: Options.text("style").pipe(Options.optional),
     format: Options.text("format").pipe(Options.withDefault("svg")),
     areaMode: Options.text("area-mode").pipe(Options.withDefault("axis")),
     width: Options.integer("width").pipe(Options.optional),
     visualizeOut: Options.text("visualize-out").pipe(Options.optional),
+    comments: Options.text("comments").pipe(Options.optional),
   },
   renderHandler,
 ).pipe(
@@ -730,6 +1539,7 @@ const housePlanCommand = Command.make("house-plan").pipe(
     transformCommand,
     validateCommand,
     renderCommand,
+    commentsCommand,
     reportCommand,
     surveyCommand,
     commandsCommand,

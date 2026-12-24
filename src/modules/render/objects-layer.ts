@@ -1,4 +1,5 @@
 import type { ObjectBox } from "../plan/model.js";
+import { elementAttrs } from "./plan-graphics.js";
 
 const svgY = (value: number): number => -value;
 const escapeXml = (value: string): string =>
@@ -127,10 +128,16 @@ export const renderObjectSymbol = (
   }
 };
 
-export const renderObjectsLayer = (objects: readonly ObjectBox[]): string =>
+export const renderObjectsLayer = (
+  objects: readonly ObjectBox[],
+  interactive = false,
+  levelId = "",
+): string =>
   objects
-    .map(
-      (object) =>
-        `<g transform="${rotationTransform(object)}">${clearanceFrame(object)}${renderObjectSymbol(object) ?? `${objectFrame(object)}${objectCross(object)}`}${object.label ? `<text x="${object.center.x}" y="${svgY(object.center.y)}" text-anchor="middle" fill="#222" stroke="white" stroke-width="4" paint-order="stroke">${escapeXml(object.label)}</text>` : ""}</g>`,
-    )
+    .map((object) => {
+      const attrs = interactive
+        ? elementAttrs("object", object.id, object.name, levelId)
+        : "";
+      return `<g transform="${rotationTransform(object)}"${attrs}>${clearanceFrame(object)}${renderObjectSymbol(object) ?? `${objectFrame(object)}${objectCross(object)}`}${object.label ? `<text x="${object.center.x}" y="${svgY(object.center.y)}" text-anchor="middle" fill="#222" stroke="white" stroke-width="4" paint-order="stroke">${escapeXml(object.label)}</text>` : ""}</g>`;
+    })
     .join("");

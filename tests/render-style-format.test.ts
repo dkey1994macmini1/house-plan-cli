@@ -649,7 +649,10 @@ describe("render style / format / width slice", () => {
     expect(renderGrammars.length).toBeGreaterThan(0);
     for (const grammar of renderGrammars) {
       expect(grammar).toContain("[--style technical|presentation]");
-      expect(grammar).toContain("[--format svg|png]");
+      expect(grammar).toMatch(/\[--format svg\|png(\|html)?\]|--format html/);
     }
+    expect(envelope.data.commands).toContain(
+      "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
+    );
   });
 });
