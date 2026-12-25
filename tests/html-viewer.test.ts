@@ -1309,6 +1309,48 @@ describe("renderHtmlToFile write safety", () => {
   });
 });
 
+const LANDSCAPE_MEDIA_QUERY =
+  "@media (max-height: 500px) and (orientation: landscape)";
+// Capsule height with 44px touch pills: 7px*2 padding + 2px border + (44px pill + 2px*2 pills padding).
+const TITLE_CAPSULE_HEIGHT_WITH_PILLS = 64;
+
+type CssRule = { selector: string; body: string };
+
+const findMatchingBrace = (source: string, openIndex: number): number => {
+  let depth = 0;
+  for (let index = openIndex; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1;
+    if (source[index] === "}") depth -= 1;
+    if (depth === 0) return index;
+  }
+  return -1;
+};
+
+const extractMediaRules = (html: string, mediaQuery: string): CssRule[] => {
+  const markerIndex = html.indexOf(mediaQuery);
+  if (markerIndex < 0) return [];
+  const blockStart = html.indexOf("{", markerIndex);
+  if (blockStart < 0) return [];
+  const blockEnd = findMatchingBrace(html, blockStart);
+  if (blockEnd < 0) return [];
+  return [
+    ...html.slice(blockStart + 1, blockEnd).matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ].map(([, selector = "", body = ""]) => ({
+    selector: selector.trim(),
+    body,
+  }));
+};
+
+const ruleSelectors = (rule: CssRule): string[] =>
+  rule.selector.split(",").map((selector) => selector.trim());
+
+const cssTopOffsetPx = (html: string, className: string): number =>
+  Number(
+    new RegExp(
+      `\\.${className}\\{[^}]*?top:calc\\((\\d+)px \\+ env\\(safe-area-inset-top`,
+    ).exec(html)?.[1],
+  );
+
 describe("mobile interactive HTML viewer", () => {
   const mobileOptions = { innerWidth: 390, innerHeight: 844 } as const;
 
@@ -1363,6 +1405,32 @@ describe("mobile interactive HTML viewer", () => {
     expect(html).not.toContain("localStorage");
     expect(html).not.toContain("https://");
     expect(html.match(/<script/g)).toHaveLength(2);
+  });
+
+  it("keeps the landscape side sheet full height with pills and places the hint below the title capsule", () => {
+    const html = renderTwo();
+    const landscapeRules = extractMediaRules(html, LANDSCAPE_MEDIA_QUERY);
+    expect(landscapeRules.length).toBeGreaterThan(0);
+    const sideSheetRules = landscapeRules.filter((rule) =>
+      rule.body.includes("height:auto"),
+    );
+    const sideSheetSelectors = sideSheetRules.flatMap(ruleSelectors);
+    expect(sideSheetSelectors).toContain(".inspector");
+    expect(sideSheetSelectors).toContain('.inspector[data-detent="half"]');
+    expect(sideSheetSelectors).toContain('.inspector[data-detent="full"]');
+    const inspectorOverride = sideSheetRules.find((rule) =>
+      ruleSelectors(rule).includes(".inspector"),
+    );
+    expect(inspectorOverride?.body).toContain("top:0");
+    expect(inspectorOverride?.body).toContain(
+      "bottom:var(--keyboard-offset,0px)",
+    );
+
+    const titleBottomWithPills =
+      cssTopOffsetPx(html, "float-title") + TITLE_CAPSULE_HEIGHT_WITH_PILLS;
+    expect(cssTopOffsetPx(html, "gesture-hint")).toBeGreaterThanOrEqual(
+      titleBottomWithPills,
+    );
   });
 
   it("keeps single-storey mobile documents without a level pill row", () => {
