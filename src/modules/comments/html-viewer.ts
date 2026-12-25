@@ -78,6 +78,7 @@ body{background:var(--page);color:var(--ink);font-family:ui-sans-serif,-apple-sy
 .plan-svg .hit-stroke{pointer-events:stroke}
 .plan-svg .area-selection{fill:rgba(21,83,232,0.12);stroke:#1553E8;stroke-dasharray:8 5;pointer-events:none}
 .plan-svg .selection-overlay{pointer-events:none}
+.plan-svg #room-labels,.plan-svg #dimensions,.plan-svg #annotations,.plan-svg #header,.plan-svg #notes{pointer-events:none}
 .drawer{width:370px;max-width:45vw;border-left:1px solid var(--line);background:var(--page);display:flex;flex-direction:column;min-height:0}
 .drawer.collapsed{display:none}
 .drawer-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
@@ -236,6 +237,12 @@ const viewerCoreScript = `
       zoomBy(factor, svgPoint(svg, event));
     }, { passive: false });
 
+    function capturePointer(dragState){
+      if (dragState.captured) return;
+      dragState.captured = true;
+      try { svg.setPointerCapture(dragState.pointerId); } catch (error) { warnIgnored("pointer capture", error); }
+    }
+
     svg.addEventListener("pointerdown", function(event){
       if (event.button !== 0) return;
       var start = svgPoint(svg, event);
@@ -245,11 +252,11 @@ const viewerCoreScript = `
         rect.setAttribute("class", "area-selection");
         rect.setAttribute("stroke-width", String(currentStrokeWidth(levelId)));
         overlay.appendChild(rect);
-        drag = { type: "area", start: start, rect: rect, levelId: levelId, svg: svg };
+        drag = { type: "area", start: start, rect: rect, levelId: levelId, svg: svg, pointerId: event.pointerId, captured: false };
+        capturePointer(drag);
       } else {
-        drag = { type: "pan", startClientX: event.clientX, startClientY: event.clientY, box: { x: st.box.x, y: st.box.y, width: st.box.width, height: st.box.height }, moved: false, svg: svg, levelId: levelId };
+        drag = { type: "pan", startClientX: event.clientX, startClientY: event.clientY, box: { x: st.box.x, y: st.box.y, width: st.box.width, height: st.box.height }, moved: false, svg: svg, levelId: levelId, pointerId: event.pointerId, captured: false };
       }
-      try { svg.setPointerCapture(event.pointerId); } catch (error) { warnIgnored("pointer capture", error); }
     });
 
     svg.addEventListener("pointermove", function(event){
@@ -258,6 +265,8 @@ const viewerCoreScript = `
         var dx = event.clientX - drag.startClientX;
         var dy = event.clientY - drag.startClientY;
         if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+        if (!drag.moved) return;
+        capturePointer(drag);
         var rect0 = svg.getBoundingClientRect();
         if (rect0.width > 0 && rect0.height > 0) {
           st.box.x = drag.box.x - (dx / rect0.width) * drag.box.width;
@@ -281,7 +290,9 @@ const viewerCoreScript = `
       if (!drag) return;
       var active = drag;
       drag = null;
-      try { svg.releasePointerCapture(event.pointerId); } catch (error) { warnIgnored("pointer release", error); }
+      if (active.captured) {
+        try { svg.releasePointerCapture(active.pointerId); } catch (error) { warnIgnored("pointer release", error); }
+      }
       if (active.type === "pan") {
         if (active.moved) suppressClick = true;
         return;

@@ -194,6 +194,32 @@ const renderSlidingDoor = (
   return `<g class="door-sliding">${panel(start, along(start, end), 1)}${panel(along(end, start), end, -1)}</g>`;
 };
 
+type DoorSwingGeometry = Readonly<{
+  hinge: Point;
+  openLeaf: Point;
+  closedLeafAt: string;
+  openLeafAt: string;
+  arcToOpenLeaf: string;
+}>;
+
+const doorSwing = (
+  opening: Opening,
+  wall: WallSegment,
+): DoorSwingGeometry | undefined => {
+  const geometry = wall.doorGeometry(opening);
+  if (!geometry) return undefined;
+  const sweep = opening.hinge === "left" ? 1 : 0;
+  const closedLeafAt = `${geometry.closedLeaf.x} ${svgY(geometry.closedLeaf.y)}`;
+  const openLeafAt = `${geometry.openLeaf.x} ${svgY(geometry.openLeaf.y)}`;
+  return {
+    hinge: geometry.hinge,
+    openLeaf: geometry.openLeaf,
+    closedLeafAt,
+    openLeafAt,
+    arcToOpenLeaf: `A${opening.width} ${opening.width} 0 0 ${sweep} ${openLeafAt}`,
+  };
+};
+
 export const renderDoor = (
   opening: Opening,
   wall: WallSegment,
@@ -201,11 +227,9 @@ export const renderDoor = (
 ): string => {
   if (opening.variant === "sliding")
     return renderSlidingDoor(opening, wall, color);
-  const geometry = wall.doorGeometry(opening);
-  if (!geometry) return "";
-  const { hinge, closedLeaf, openLeaf } = geometry;
-  const sweep = opening.hinge === "left" ? 1 : 0;
-  return `<line class="door-leaf" x1="${hinge.x}" y1="${svgY(hinge.y)}" x2="${openLeaf.x}" y2="${svgY(openLeaf.y)}" stroke="${color}" stroke-width="4"/><circle class="door-hinge" cx="${hinge.x}" cy="${svgY(hinge.y)}" r="5" fill="${color}"/><path class="door-swing" d="M${closedLeaf.x} ${svgY(closedLeaf.y)} A${opening.width} ${opening.width} 0 0 ${sweep} ${openLeaf.x} ${svgY(openLeaf.y)}" fill="none" stroke="${color}" stroke-dasharray="8 5"/>`;
+  const swing = doorSwing(opening, wall);
+  if (!swing) return "";
+  return `<line class="door-leaf" x1="${swing.hinge.x}" y1="${svgY(swing.hinge.y)}" x2="${swing.openLeaf.x}" y2="${svgY(swing.openLeaf.y)}" stroke="${color}" stroke-width="4"/><circle class="door-hinge" cx="${swing.hinge.x}" cy="${svgY(swing.hinge.y)}" r="5" fill="${color}"/><path class="door-swing" d="M${swing.closedLeafAt} ${swing.arcToOpenLeaf}" fill="none" stroke="${color}" stroke-dasharray="8 5"/>`;
 };
 
 export const renderWindow = (
@@ -248,6 +272,26 @@ const openingCutout = (
 ): string =>
   `<line x1="${start.x}" y1="${svgY(start.y)}" x2="${end.x}" y2="${svgY(end.y)}" stroke="${palette.openingCut}" stroke-width="${thickness + 4}"/>`;
 
+const openingHitFootprint = (
+  start: Point,
+  end: Point,
+  thickness: number,
+): string => {
+  const half = Math.max(thickness / 2, 1);
+  const left = Math.min(start.x, end.x) - half;
+  const top = svgY(Math.max(start.y, end.y) + half);
+  const width = Math.abs(end.x - start.x) + 2 * half;
+  const height = Math.abs(end.y - start.y) + 2 * half;
+  return `<rect class="opening-hit" x="${left}" y="${top}" width="${width}" height="${height}" fill="transparent" pointer-events="all"/>`;
+};
+
+const doorSwingHitSector = (opening: Opening, wall: WallSegment): string => {
+  const swing = doorSwing(opening, wall);
+  if (!swing) return "";
+  const path = `M${swing.hinge.x} ${svgY(swing.hinge.y)} L${swing.closedLeafAt} ${swing.arcToOpenLeaf} Z`;
+  return `<path class="opening-hit" d="${path}" fill="transparent" pointer-events="all"/>`;
+};
+
 export const renderOpening = (
   opening: Opening,
   storey: Storey,
@@ -262,7 +306,9 @@ export const renderOpening = (
   const inner = `${cutout}${opening.type === "door" ? renderDoor(opening, wall, palette.door) : renderWindow(opening, wall, palette.window)}`;
   if (!interactive) return inner;
   const hitStroke = `<line class="hit-stroke" x1="${start.x}" y1="${svgY(start.y)}" x2="${end.x}" y2="${svgY(end.y)}" stroke="transparent" stroke-width="18" pointer-events="stroke"/>`;
-  return `<g class="opening"${elementAttrs("opening", opening.id, opening.name, storey.levelId)}>${inner}${hitStroke}</g>`;
+  const hitFootprint = openingHitFootprint(start, end, host.thickness);
+  const hitSwing = doorSwingHitSector(opening, wall);
+  return `<g class="opening"${elementAttrs("opening", opening.id, opening.name, storey.levelId)}>${inner}${hitStroke}${hitFootprint}${hitSwing}</g>`;
 };
 
 const dimensionLength = (dimension: Dimension): number =>

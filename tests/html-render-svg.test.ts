@@ -369,6 +369,37 @@ describe("interactive SVG mode", () => {
     expect(presentation).toContain('class="wall-virtual"');
   });
 
+  it("emits transparent opening hit targets and door-swing sectors above site fills", () => {
+    const presentation = renderSvg(
+      interactivePlan,
+      interactiveStorey,
+      "presentation",
+      "axis",
+      { interactive: true },
+    );
+    const sitesIndex = presentation.indexOf('<g id="sites">');
+    expect(sitesIndex).toBeGreaterThan(-1);
+    expect(sitesIndex).toBeLessThan(presentation.indexOf('<g id="openings">'));
+    expect(sitesIndex).toBeLessThan(presentation.indexOf('<g id="walls">'));
+    expect(sitesIndex).toBeLessThan(presentation.indexOf('<g id="objects">'));
+    const openingSegments = presentation.split('<g class="opening"').slice(1);
+    const segmentFor = (id: string): string =>
+      openingSegments.find((segment) => segment.includes(`data-id="${id}"`)) ??
+      "";
+    const door = segmentFor("o-door");
+    const window = segmentFor("o-window");
+    expect(door).toContain(
+      '<rect class="opening-hit" x="140" y="-10" width="110" height="20" fill="transparent" pointer-events="all"/>',
+    );
+    expect(door).toContain(
+      '<path class="opening-hit" d="M150 0 L240 0 A90 90 0 0 1 150 -90 Z" fill="transparent" pointer-events="all"/>',
+    );
+    expect(window.match(/class="opening-hit"/g)).toHaveLength(1);
+    expect(window).toContain(
+      '<rect class="opening-hit" x="270" y="-410" width="140" height="20" fill="transparent" pointer-events="all"/>',
+    );
+  });
+
   it("emits transparent clickable face-floor polygons in technical mode when interactive", () => {
     const technical = renderSvg(
       interactivePlan,

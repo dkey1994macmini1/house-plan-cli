@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import * as Either from "effect/Either";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -36,6 +37,203 @@ afterEach(async () => {
       .map((directory) => rm(directory, { recursive: true, force: true })),
   );
 });
+
+type ViewerListener = (event: Record<string, unknown>) => void;
+
+class FakeSvgElement {
+  readonly attributes = new Map<string, string>();
+  readonly children: FakeSvgElement[] = [];
+  readonly listeners = new Map<string, ViewerListener[]>();
+  readonly capturedPointers: number[] = [];
+  readonly releasedPointers: number[] = [];
+  readonly classList = { add() {}, remove() {}, toggle() {} };
+  textContent = "";
+  value = "";
+  disabled = false;
+  type = "";
+  className = "";
+  style: Record<string, string> = {};
+  parentNode: FakeSvgElement | null = null;
+  levelView: FakeSvgElement | null = null;
+  clickNode: FakeSvgElement | null = null;
+  containsResult = false;
+  queryResult: FakeSvgElement | null = null;
+  popoverOpen = false;
+  constructor(readonly tagName: string) {}
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+  removeAttribute(name: string) {
+    this.attributes.delete(name);
+  }
+  addEventListener(type: string, listener: ViewerListener) {
+    const bucket = this.listeners.get(type) ?? [];
+    bucket.push(listener);
+    this.listeners.set(type, bucket);
+  }
+  appendChild(child: FakeSvgElement) {
+    this.children.push(child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child: FakeSvgElement) {
+    const index = this.children.indexOf(child);
+    if (index >= 0) this.children.splice(index, 1);
+    return child;
+  }
+  dispatch(type: string, event: Record<string, unknown> = {}) {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener({ preventDefault() {}, ...event });
+    }
+  }
+  closest(selector: string) {
+    return selector === ".level-view" ? this.levelView : this.clickNode;
+  }
+  contains(node: unknown) {
+    return this.containsResult || node === this;
+  }
+  querySelector(selector: string) {
+    return selector === "svg.plan-svg" ? this.queryResult : null;
+  }
+  getBoundingClientRect() {
+    return { x: 0, y: 0, width: 700, height: 500 };
+  }
+  createSVGPoint() {
+    const point = {
+      x: 0,
+      y: 0,
+      matrixTransform: () => ({ x: point.x, y: point.y }),
+    };
+    return point;
+  }
+  getScreenCTM() {
+    return { inverse: () => ({}) };
+  }
+  setPointerCapture(pointerId: number) {
+    this.capturedPointers.push(pointerId);
+  }
+  releasePointerCapture(pointerId: number) {
+    this.releasedPointers.push(pointerId);
+  }
+  showPopover() {
+    this.popoverOpen = true;
+  }
+  hidePopover() {
+    this.popoverOpen = false;
+  }
+  focus() {}
+  select() {}
+  click() {
+    this.dispatch("click");
+  }
+}
+
+const runViewerScript = () => {
+  const plan = groundPlan();
+  const html = renderHtmlDocument({
+    plan,
+    sidecar: emptySidecar(plan.revision),
+    style: "presentation",
+    served: false,
+    assetsBase: "./",
+  });
+  const script = html.slice(
+    html.indexOf("<script>") + "<script>".length,
+    html.lastIndexOf("</script>"),
+  );
+  const levelId = plan.levels[0]?.id ?? "";
+  const state = {
+    planRevision: plan.revision,
+    served: false,
+    assetsBase: "./",
+    webhookUrl: null,
+    levels: plan.levels.map((level) => ({
+      id: level.id,
+      name: level.name,
+      order: level.order,
+    })),
+    entities: {},
+    threads: [],
+    eventSeq: 0,
+  };
+  const svg = new FakeSvgElement("svg");
+  svg.setAttribute("class", "plan-svg");
+  svg.setAttribute("viewBox", "0 0 700 500");
+  const view = new FakeSvgElement("div");
+  view.setAttribute("data-level-id", levelId);
+  view.queryResult = svg;
+  svg.levelView = view;
+  const elements = new Map<string, FakeSvgElement>();
+  for (const id of [
+    "zoom-readout",
+    "mode-element",
+    "mode-area",
+    "zoom-in",
+    "zoom-out",
+    "zoom-reset",
+    "notes-toggle",
+    "notes-drawer",
+    "drawer-filters",
+    "drawer-body",
+    "notes-count",
+    "copy-json",
+    "download-json",
+    "webhook-status",
+    "popover-close",
+    "popover-cancel",
+    "popover-submit",
+    "note-popover",
+    "popover-title",
+    "popover-chips",
+    "popover-text",
+  ]) {
+    const element = new FakeSvgElement("div");
+    element.setAttribute("id", id);
+    elements.set(id, element);
+  }
+  const stateNode = new FakeSvgElement("script");
+  stateNode.textContent = JSON.stringify(state);
+  elements.set("house-plan-state", stateNode);
+  const document = {
+    readyState: "complete",
+    getElementById: (id: string) => elements.get(id) ?? null,
+    createElement: (tagName: string) => new FakeSvgElement(tagName),
+    createElementNS: (_namespace: string, tagName: string) =>
+      new FakeSvgElement(tagName),
+    querySelector: (selector: string) =>
+      selector.startsWith(".level-view") ? view : null,
+    querySelectorAll: (selector: string) =>
+      selector === ".plan-svg" ? [svg] : [],
+    addEventListener: () => {},
+  };
+  const windowStub = {
+    CSS: undefined,
+    console,
+    innerWidth: 1000,
+    innerHeight: 800,
+  };
+  runInNewContext(script, {
+    document,
+    window: windowStub,
+    console,
+    JSON,
+    Object,
+    Array,
+    Math,
+    String,
+    Number,
+    isFinite,
+    Date,
+    RegExp,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    navigator: {},
+  });
+  return { svg, levelId, elements };
+};
 
 const renderTwo = () => {
   const plan = twoStoreyPlan();
@@ -162,6 +360,108 @@ describe("self-contained baukit HTML document", () => {
     expect(html).toContain("textContent");
     expect(html).not.toContain("innerHTML");
     expect(html).toContain("data-room-ids=");
+  });
+
+  it("disables pointer events on SVG label and annotation overlays", () => {
+    const html = renderTwo();
+    for (const id of [
+      "room-labels",
+      "dimensions",
+      "annotations",
+      "header",
+      "notes",
+    ]) {
+      expect(html).toMatch(
+        new RegExp(`#${id}[^{}]*\\{[^}]*pointer-events:none`),
+      );
+    }
+  });
+
+  it("keeps element click targets intact and defers pointer capture until pan movement exceeds 4px", () => {
+    const { svg, levelId, elements } = runViewerScript();
+    const popover = elements.get("note-popover");
+    const title = elements.get("popover-title");
+    const modeArea = elements.get("mode-area");
+    expect(popover && title && modeArea).toBeTruthy();
+    if (!popover || !title || !modeArea) return;
+    const node = new FakeSvgElement("g");
+    node.setAttribute("data-kind", "room");
+    node.setAttribute("data-id", "r-living");
+    node.setAttribute("data-level-id", levelId);
+    const clickEvent = {
+      clientX: 100,
+      clientY: 100,
+      target: {
+        closest: (selector: string) =>
+          selector === "[data-kind]" ? node : null,
+      },
+    };
+    svg.containsResult = true;
+
+    svg.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 7,
+      clientX: 100,
+      clientY: 100,
+    });
+    expect(svg.capturedPointers).toEqual([]);
+    svg.dispatch("pointerup", {
+      pointerId: 7,
+      clientX: 100,
+      clientY: 100,
+    });
+    svg.dispatch("click", clickEvent);
+    expect(popover.popoverOpen).toBe(true);
+    expect(title.textContent).toBe("room note");
+
+    popover.popoverOpen = false;
+    svg.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 8,
+      clientX: 100,
+      clientY: 100,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 8,
+      clientX: 104,
+      clientY: 100,
+    });
+    expect(svg.capturedPointers).toEqual([]);
+    svg.dispatch("pointermove", {
+      pointerId: 8,
+      clientX: 105,
+      clientY: 100,
+    });
+    expect(svg.capturedPointers).toEqual([8]);
+    svg.dispatch("pointermove", {
+      pointerId: 8,
+      clientX: 106,
+      clientY: 100,
+    });
+    expect(svg.capturedPointers).toEqual([8]);
+    svg.dispatch("pointerup", {
+      pointerId: 8,
+      clientX: 105,
+      clientY: 100,
+    });
+    expect(svg.releasedPointers).toEqual([8]);
+    svg.dispatch("click", clickEvent);
+    expect(popover.popoverOpen).toBe(false);
+
+    modeArea.dispatch("click");
+    svg.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 9,
+      clientX: 100,
+      clientY: 100,
+    });
+    expect(svg.capturedPointers).toEqual([8, 9]);
+    svg.dispatch("pointerup", {
+      pointerId: 9,
+      clientX: 100,
+      clientY: 100,
+    });
+    expect(svg.releasedPointers).toEqual([8, 9]);
   });
 
   it("escapes hostile room names, script-closing comment text and line separators", () => {
