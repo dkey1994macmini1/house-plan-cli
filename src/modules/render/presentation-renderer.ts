@@ -265,18 +265,21 @@ const renderScaleBar = (
   y: number,
   contentWidth: number,
   palette: PresentationPalette,
+  interactive: boolean,
 ): string => {
   const length = scaleBarLength(contentWidth);
   const half = length / 2;
-  return `<g class="scale-bar"><rect x="${x}" y="${y}" width="${half}" height="8" fill="${palette.heading}"/><rect x="${x + half}" y="${y}" width="${half}" height="8" fill="${palette.background}" stroke="${palette.heading}" stroke-width="2"/><text x="${x}" y="${y - 6}" font-size="18" text-anchor="middle" fill="${palette.heading}">0</text><text x="${x + length}" y="${y - 6}" font-size="18" text-anchor="middle" fill="${palette.heading}">${escapeXml(formatMetres(length))}</text></g>`;
+  const fontSize = interactive ? areaLabelFontSize : 18;
+  return `<g class="scale-bar"><rect x="${x}" y="${y}" width="${half}" height="8" fill="${palette.heading}"/><rect x="${x + half}" y="${y}" width="${half}" height="8" fill="${palette.background}" stroke="${palette.heading}" stroke-width="2"/><text x="${x}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}">0</text><text x="${x + length}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}">${escapeXml(formatMetres(length))}</text></g>`;
 };
 
 const renderNorthMarker = (
   x: number,
   y: number,
   palette: PresentationPalette,
+  interactive: boolean,
 ): string =>
-  `<g class="north"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 55}" stroke="${palette.heading}" stroke-width="5"/><polygon points="${x},${y - 75} ${x - 12},${y - 45} ${x + 12},${y - 45}" fill="${palette.heading}"/><text x="${x}" y="${y - 90}" font-size="24" font-weight="bold" text-anchor="middle" fill="${palette.heading}">N</text><text x="${x}" y="${y + 24}" font-size="14" text-anchor="middle" fill="${palette.headingMuted}">+Y (przyjęte)</text></g>`;
+  `<g class="north"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 55}" stroke="${palette.heading}" stroke-width="5"/><polygon points="${x},${y - 75} ${x - 12},${y - 45} ${x + 12},${y - 45}" fill="${palette.heading}"/><text x="${x}" y="${y - 90}" font-size="24" font-weight="bold" text-anchor="middle" fill="${palette.heading}">N</text>${interactive ? "" : `<text x="${x}" y="${y + 24}" font-size="14" text-anchor="middle" fill="${palette.headingMuted}">+Y (przyjęte)</text>`}</g>`;
 
 const renderHeader = (
   title: string,
@@ -311,7 +314,7 @@ const renderHeader = (
     : `${renderLines(titleLines, top + 50, 32)}${renderLines(wrapText(subtitle, 18, available), top + 110, 18)}${renderLines(wrapText("Rysunek roboczy — nie projekt budowlany; bez potwierdzenia WT/MPZP i kosztu.", 16, available), top + 178, 16)}`;
   const scaleBarY = interactive ? top + 112 : top + 270;
   const northY = interactive ? top + 100 : top + 200;
-  return `<g id="header" font-family="DejaVu Sans, sans-serif">${heading}${renderScaleBar(left + 12, scaleBarY, contentPaperBounds.width - 220, palette)}${renderNorthMarker(left + contentPaperBounds.width - 40, northY, palette)}</g>`;
+  return `<g id="header" font-family="DejaVu Sans, sans-serif">${heading}${renderScaleBar(left + 12, scaleBarY, contentPaperBounds.width - 220, palette, interactive)}${renderNorthMarker(left + contentPaperBounds.width - 40, northY, palette, interactive)}</g>`;
 };
 
 const renderNotesPanel = (
@@ -450,6 +453,11 @@ export const renderPresentationSvg = (
     interactive,
     headerBandHeight,
   );
-  const siteSvg = renderSiteElementsLayer(storey.sites, interactive, levelId);
+  const siteSvg = renderSiteElementsLayer(
+    storey.sites,
+    interactive,
+    levelId,
+    storey.walls,
+  );
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${contentPaper.x - paperMargin} ${contentPaper.y - headerOffset} ${width} ${height}" font-family="DejaVu Sans, sans-serif"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs><rect x="${contentPaper.x - paperMargin}" y="${contentPaper.y - headerOffset}" width="${width}" height="${height}" fill="${palette.background}"/>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="floors">${renderFloorsLayer(topology.faces, resolved.rooms, palette, interactive, levelId)}</g><g id="walls">${storey.walls.map((wall) => renderWall(wall, palette.wall, interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, presentationGraphics, interactive)).join("")}</g><g id="objects">${furnitureLayer.svg}</g><g id="room-labels">${renderFaceLabels(labelGroups, storey, palette, areaMode)}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${dimensionLayer.svg}</g>${header}${notesPanel.svg}</svg>`;
 };

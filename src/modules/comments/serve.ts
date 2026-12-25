@@ -18,7 +18,11 @@ import {
   commentFailure,
   commentSuccess,
 } from "./model.js";
-import { CommentAuthorSchema, CommentEntityKindSchema } from "./schema.js";
+import {
+  CommentAuthorSchema,
+  CommentEntityKindSchema,
+  PlanCommentTargetSchema,
+} from "./schema.js";
 import {
   approveCommentOnDisk,
   changeThreadStatusOnDisk,
@@ -32,6 +36,13 @@ import {
   type CommentsPaths,
   commentAssetPath,
 } from "./store.js";
+import {
+  WatcherPresence,
+  WatcherUnavailable,
+  watcherRoute,
+  watcherScopeHeader,
+  watcherTimeoutMs,
+} from "./watcher-presence.js";
 import { isLoopbackHostname } from "./webhook.js";
 
 export type CommentsServerOptions = Readonly<{
@@ -58,6 +69,7 @@ const BoundsInputSchema = Schema.Struct({
 });
 
 const TargetInputSchema = Schema.Union(
+  PlanCommentTargetSchema,
   Schema.Struct({
     kind: Schema.Literal("area"),
     levelId: NonEmptyString,
@@ -258,25 +270,26 @@ const httpStatusFor = (type: CommentsErrorType): number => {
   }
 };
 
-const respondCommentsError = (res: ServerResponse, cause: unknown): void => {
-  if (cause instanceof CommentsError) {
-    jsonResponse(
-      res,
-      httpStatusFor(cause.type),
-      errorEnvelope(cause.type, cause.message, cause.hint),
-    );
-    return;
-  }
-  jsonResponse(
-    res,
-    500,
-    errorEnvelope(
-      "internal",
-      String(cause),
-      "Report this unexpected loopback server failure.",
-    ),
-  );
+const respondCommentsError = (
+  res: ServerResponse,
+  paths: CommentsPaths,
+  cause: unknown,
+): void => {
+  const outcome = commentsErrorOutcome(paths, cause);
+  jsonResponse(res, outcome.status, outcome.payload);
 };
+
+const browserDelivery = ({
+  attempted,
+  ok,
+  attempts,
+  status,
+}: Awaited<ReturnType<typeof createCommentOnDisk>>["webhookDelivery"]) => ({
+  attempted,
+  ok,
+  attempts,
+  status,
+});
 
 const authorProperty = (
   author: CommentAuthor | undefined,
@@ -314,50 +327,64 @@ const stateEnvelopeData = async (
 const createCommentResponse = async (
   paths: CommentsPaths,
   body: Schema.Schema.Type<typeof CreateRequestSchema>,
+  requireWatcher: () => void,
 ): Promise<Readonly<{ status: number; payload: unknown }>> => {
   try {
-    const result = await createCommentOnDisk(paths, {
-      target: body.target,
-      text: body.text,
-      ...authorProperty(body.author),
-    });
+    requireWatcher();
+    const result = await createCommentOnDisk(
+      paths,
+      {
+        target: body.target,
+        text: body.text,
+        ...authorProperty(body.author),
+      },
+      undefined,
+      requireWatcher,
+    );
     const state = await stateEnvelopeData(paths);
     return {
       status: 201,
       payload: success("comments.created", {
         thread: result.thread,
         event: result.event,
-        webhookDelivery: result.webhookDelivery,
+        webhookDelivery: browserDelivery(result.webhookDelivery),
         ...state,
       }),
     };
   } catch (cause) {
-    return commentsErrorOutcome(cause);
+    return commentsErrorOutcome(paths, cause);
   }
 };
 
 const replyToCommentResponse = async (
   paths: CommentsPaths,
   body: Schema.Schema.Type<typeof ReplyRequestSchema>,
+  requireWatcher: () => void,
 ): Promise<Readonly<{ status: number; payload: unknown }>> => {
   try {
-    const result = await replyToCommentOnDisk(paths, {
-      threadId: body.threadId,
-      text: body.text,
-      ...authorProperty(body.author),
-    });
+    requireWatcher();
+    const result = await replyToCommentOnDisk(
+      paths,
+      {
+        threadId: body.threadId,
+        text: body.text,
+        ...authorProperty(body.author),
+      },
+      undefined,
+      requireWatcher,
+    );
     const state = await stateEnvelopeData(paths);
     return {
       status: 200,
       payload: success("comments.replied", {
         thread: result.thread,
         event: result.event,
-        webhookDelivery: result.webhookDelivery,
+        webhookDelivery: browserDelivery(result.webhookDelivery),
         ...state,
       }),
     };
   } catch (cause) {
-    return commentsErrorOutcome(cause);
+    return commentsErrorOutcome(paths, cause);
   }
 };
 
@@ -389,13 +416,13 @@ const decideProposalResponse = async (
           thread: result.thread,
           proposal: result.proposal,
           idempotent: result.idempotent,
-          webhookDelivery: result.webhookDelivery,
+          webhookDelivery: browserDelivery(result.webhookDelivery),
           ...state,
         },
       ),
     };
   } catch (cause) {
-    return commentsErrorOutcome(cause);
+    return commentsErrorOutcome(paths, cause);
   }
 };
 
@@ -419,39 +446,64 @@ const changeThreadStatusResponse = async (
         {
           thread: result.thread,
           idempotent: result.idempotent,
-          webhookDelivery: result.webhookDelivery,
+          webhookDelivery: browserDelivery(result.webhookDelivery),
           ...state,
         },
       ),
     };
   } catch (cause) {
-    return commentsErrorOutcome(cause);
+    return commentsErrorOutcome(paths, cause);
   }
 };
 
 const commentsErrorOutcome = (
+  paths: CommentsPaths,
   cause: unknown,
 ): Readonly<{ status: number; payload: unknown }> => {
-  if (cause instanceof CommentsError)
+  if (cause instanceof WatcherUnavailable)
+    return {
+      status: 503,
+      payload: {
+        ...failure(
+          "invalid_input",
+          cause.message,
+          "Start a registered comments watcher and retry.",
+        ),
+        code: "watcher_unavailable",
+      },
+    };
+  if (cause instanceof CommentsError && cause.type !== "internal") {
+    const message = cause.message
+      .replaceAll(paths.sidecarPath, "the comments sidecar")
+      .replaceAll(paths.planPath, "the plan");
     return {
       status: httpStatusFor(cause.type),
-      payload: errorEnvelope(cause.type, cause.message, cause.hint),
+      payload: errorEnvelope(cause.type, message, cause.hint),
     };
-  throw cause;
+  }
+  return {
+    status: 500,
+    payload: errorEnvelope(
+      "internal",
+      "The loopback viewer could not complete this request",
+      "Check the plan and sidecar using the comments CLI.",
+    ),
+  };
 };
 
 const postBodyOutcome = (
   paths: CommentsPaths,
   body: Schema.Schema.Type<typeof RequestBodySchema>,
+  requireWatcher: () => void,
 ): Promise<Readonly<{ status: number; payload: unknown }>> =>
   pipe(
     body,
     Match.value,
     Match.discriminator("action")("create", (request) =>
-      createCommentResponse(paths, request),
+      createCommentResponse(paths, request, requireWatcher),
     ),
     Match.discriminator("action")("reply", (request) =>
-      replyToCommentResponse(paths, request),
+      replyToCommentResponse(paths, request, requireWatcher),
     ),
     Match.discriminator("action")("approve", (request) =>
       decideProposalResponse(paths, request),
@@ -472,6 +524,11 @@ export const startCommentsServer = async (
   options: CommentsServerOptions,
 ): Promise<CommentsServer> => {
   const { paths } = options;
+  const presence = new WatcherPresence(paths);
+  const watcherConnected = () => presence.isConnected(performance.now());
+  const requireWatcher = () => {
+    if (!watcherConnected()) throw new WatcherUnavailable();
+  };
   // Concurrent sidecar read-modify-write requests would otherwise overwrite each other's changes.
   let queue: Promise<unknown> = Promise.resolve();
   const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
@@ -511,11 +568,11 @@ export const startCommentsServer = async (
     }
     try {
       const outcome = await enqueue(() =>
-        postBodyOutcome(paths, decoded.right),
+        postBodyOutcome(paths, decoded.right, requireWatcher),
       );
       jsonResponse(res, outcome.status, outcome.payload);
     } catch (cause) {
-      respondCommentsError(res, cause);
+      respondCommentsError(res, paths, cause);
     }
   };
 
@@ -535,7 +592,7 @@ export const startCommentsServer = async (
         });
         textResponse(res, 200, html, "text/html; charset=utf-8");
       } catch (cause) {
-        respondCommentsError(res, cause);
+        respondCommentsError(res, paths, cause);
       }
       return;
     }
@@ -549,11 +606,11 @@ export const startCommentsServer = async (
             planRevision: listed.plan.revision,
             eventSeq: listed.sidecar.eventSeq,
             threads: listed.sidecar.threads,
-            webhook: listed.sidecar.webhook ?? null,
+            watcherConnected: watcherConnected(),
           }),
         );
       } catch (cause) {
-        respondCommentsError(res, cause);
+        respondCommentsError(res, paths, cause);
       }
       return;
     }
@@ -663,6 +720,27 @@ export const startCommentsServer = async (
         return;
       }
       const url = new URL(req.url ?? "/", `http://${hostHeader}`);
+      if (req.method === "POST" && url.pathname === watcherRoute) {
+        const scope = req.headers[watcherScopeHeader];
+        if (
+          originHeader !== undefined ||
+          typeof scope !== "string" ||
+          !presence.heartbeat(scope, req.socket, performance.now())
+        ) {
+          jsonResponse(
+            res,
+            403,
+            errorEnvelope(
+              "invalid_input",
+              "Watcher registration was rejected",
+              "Run comments watch with the same plan and sidecar and the loopback viewer port.",
+            ),
+          );
+          return;
+        }
+        res.writeHead(204, { "cache-control": "no-store" }).end();
+        return;
+      }
       if (req.method === "GET") {
         await getCommentsResponse(url, res);
         return;
@@ -681,11 +759,12 @@ export const startCommentsServer = async (
         ),
       );
     })().catch((cause) => {
-      if (!res.headersSent) respondCommentsError(res, cause);
+      if (!res.headersSent) respondCommentsError(res, paths, cause);
       else res.end();
     });
   });
 
+  server.keepAliveTimeout = watcherTimeoutMs;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port ?? 0, "127.0.0.1", () => resolve());

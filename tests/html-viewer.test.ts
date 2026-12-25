@@ -59,6 +59,7 @@ class FakeSvgElement {
   src = "";
   placeholder = "";
   disabled = false;
+  hidden = true;
   type = "";
   className = "";
   style: Record<string, string> = {};
@@ -115,7 +116,7 @@ class FakeSvgElement {
     return selector === "svg.plan-svg" ? this.queryResult : null;
   }
   getBoundingClientRect() {
-    return { x: 0, y: 0, width: 700, height: 500 };
+    return { left: 0, top: 0, bottom: 500, width: 700, height: 500 };
   }
   createSVGPoint() {
     const point = {
@@ -151,6 +152,10 @@ const runViewerScript = (
   options: Readonly<{
     threads?: readonly CommentThread[];
     entities?: Record<string, unknown>;
+    served?: boolean;
+    fetch?: typeof fetch;
+    copyPrompt?: (text: string) => Promise<void>;
+    schedule?: (callback: () => void) => void;
   }> = {},
 ) => {
   const plan = groundPlan();
@@ -158,7 +163,7 @@ const runViewerScript = (
     plan,
     sidecar: emptySidecar(plan.revision),
     style: "presentation",
-    served: false,
+    served: options.served ?? false,
     assetsBase: "./",
   });
   const script = html.slice(
@@ -168,9 +173,8 @@ const runViewerScript = (
   const levelId = plan.levels[0]?.id ?? "";
   const state = {
     planRevision: plan.revision,
-    served: false,
+    served: options.served ?? false,
     assetsBase: "./",
-    webhookUrl: null,
     levels: plan.levels.map((level) => ({
       id: level.id,
       name: level.name,
@@ -190,8 +194,7 @@ const runViewerScript = (
   const elements = new Map<string, FakeSvgElement>();
   for (const id of [
     "zoom-readout",
-    "mode-element",
-    "mode-area",
+    "new-note",
     "zoom-in",
     "zoom-out",
     "zoom-reset",
@@ -218,6 +221,13 @@ const runViewerScript = (
     "popover-title",
     "popover-chips",
     "popover-text",
+    "note-watcher-popup",
+    "reply-watcher-popup",
+    "watcher-status",
+    "note-copy-prompt",
+    "note-prompt-status",
+    "reply-copy-prompt",
+    "reply-prompt-status",
   ]) {
     const element = new FakeSvgElement("div");
     element.setAttribute("id", id);
@@ -226,6 +236,7 @@ const runViewerScript = (
   const stateNode = new FakeSvgElement("script");
   stateNode.textContent = JSON.stringify(state);
   elements.set("house-plan-state", stateNode);
+  const documentEvents = new FakeSvgElement("document");
   const document = {
     readyState: "complete",
     getElementById: (id: string) => elements.get(id) ?? null,
@@ -237,7 +248,7 @@ const runViewerScript = (
     querySelectorAll: (selector: string) =>
       selector === ".plan-svg" ? [svg] : [],
     execCommand: () => true,
-    addEventListener: () => {},
+    addEventListener: documentEvents.addEventListener.bind(documentEvents),
   };
   const windowStub = {
     CSS: undefined,
@@ -258,11 +269,18 @@ const runViewerScript = (
     isFinite,
     Date,
     RegExp,
-    setTimeout: () => 0,
+    setTimeout: (callback: () => void) => options.schedule?.(callback),
     clearTimeout: () => {},
-    navigator: {},
+    AbortSignal,
+    fetch: options.fetch,
+    navigator: { clipboard: { writeText: options.copyPrompt } },
   });
-  return { svg, levelId, elements };
+  function getElement(id: string): FakeSvgElement {
+    const element = elements.get(id);
+    if (!element) throw new Error(`Missing viewer element: ${id}`);
+    return element;
+  }
+  return { svg, levelId, elements, getElement, documentEvents };
 };
 
 const collectText = (node: FakeSvgElement): string => {
@@ -293,6 +311,17 @@ const findTag = (
     if (found) return found;
   }
   return undefined;
+};
+
+const findAllClass = (
+  node: FakeSvgElement,
+  className: string,
+): FakeSvgElement[] => {
+  const found: FakeSvgElement[] = [];
+  if (node.className.split(/\s+/).includes(className)) found.push(node);
+  for (const child of node.children)
+    found.push(...findAllClass(child, className));
+  return found;
 };
 
 const streamFixture = (plan: HousePlan) => {
@@ -494,8 +523,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
   it("includes selection tools, zoom, popover, floating inspector, composer and export menu controls", () => {
     const html = renderTwo();
     for (const id of [
-      "mode-element",
-      "mode-area",
+      "new-note",
       "zoom-pill",
       "zoom-in",
       "zoom-out",
@@ -515,12 +543,138 @@ describe("self-contained Apple HIG Deference HTML document", () => {
       "webhook-status",
     ])
       expect(html).toContain(`id="${id}"`);
+    expect(html).not.toContain('aria-label="Selection mode"');
     expect(html).toContain('popover="auto"');
     expect(html).toContain("showPopover");
     expect(html).toContain("textContent");
     expect(html).not.toContain("innerHTML");
     expect(html).toContain("data-room-ids=");
     expect(html).toContain('id="export-menu" class="menu" data-open="false"');
+  });
+
+  it("keeps webhook configuration out of served and offline HTML", () => {
+    const plan = groundPlan();
+    const url = "http://127.0.0.1:8081/example-private-hook";
+    for (const served of [true, false]) {
+      const html = renderHtmlDocument({
+        plan,
+        sidecar: {
+          ...emptySidecar(plan.revision),
+          webhook: { url, allowRemote: false },
+        },
+        style: "presentation",
+        served,
+        assetsBase: "./",
+      });
+      expect(html).not.toContain(url);
+      expect(html).not.toContain("webhookUrl");
+    }
+  });
+
+  it("keeps the compass arrow and sizes both scale labels for interactive viewing", () => {
+    const html = renderTwo();
+    expect(html).toMatch(
+      /class="north"><line[^>]+><polygon[^>]+><text[^>]+>N<\/text><\/g>/,
+    );
+    expect(html).not.toContain("+Y (przyjęte)");
+    const scale = html.match(/class="scale-bar">(.*?)<\/g>/)?.[1];
+    const roomLabel = html.match(
+      /id="room-labels"><text[^>]+font-size="(\d+)"/,
+    )?.[1];
+    const sizes = [...(scale ?? "").matchAll(/font-size="(\d+)"/g)];
+    expect(sizes).toHaveLength(2);
+    for (const size of sizes)
+      expect(Number(size[1])).toBeGreaterThanOrEqual(Number(roomLabel));
+  });
+
+  it("keeps note and reply drafts through no-watcher and stale-submit responses", async () => {
+    let connected = false;
+    let rejectWrites = true;
+    const posts: Record<string, unknown>[] = [];
+    const tasks: Array<() => void> = [];
+    const copied: string[] = [];
+    const [firstThread] = streamFixture(groundPlan()).threads;
+    if (!firstThread) throw new Error("Missing test thread");
+    const browser = runViewerScript({
+      served: true,
+      threads: [firstThread],
+      schedule: (callback) => tasks.push(callback),
+      copyPrompt: async (text) => {
+        copied.push(text);
+      },
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          posts.push(JSON.parse(init.body));
+          return rejectWrites
+            ? Response.json(
+                { ok: false, code: "watcher_unavailable" },
+                { status: 503 },
+              )
+            : Response.json({
+                ok: true,
+                data: {
+                  eventSeq: 1,
+                  threads: [firstThread],
+                  thread: firstThread,
+                },
+              });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            watcherConnected: connected,
+            eventSeq: 0,
+            threads: [firstThread],
+          },
+        });
+      },
+    });
+    const tick = async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    const get = browser.getElement;
+    await tick();
+    get("new-note").dispatch("click");
+    expect(get("note-watcher-popup").hidden).toBe(false);
+    get("note-copy-prompt").dispatch("click");
+    await tick();
+    expect(copied[0]).toContain(
+      "comments watch --plan PLAN_FILE --since CURSOR --register-port VIEWER_PORT",
+    );
+    expect(get("note-prompt-status").textContent).toBe("Copied");
+    get("popover-text").value = "Draft note";
+    get("popover-submit").dispatch("click");
+    expect(posts).toHaveLength(0);
+
+    connected = true;
+    tasks.shift()?.();
+    await tick();
+    expect(get("note-watcher-popup").hidden).toBe(true);
+    get("popover-submit").dispatch("click");
+    await tick();
+    expect(get("note-watcher-popup").hidden).toBe(false);
+    expect(get("popover-text").value).toBe("Draft note");
+    expect(get("note-popover").popoverOpen).toBe(true);
+
+    get("reply-input").dispatch("focus");
+    expect(get("reply-watcher-popup").hidden).toBe(false);
+    get("reply-input").value = "Draft reply";
+    get("reply-send").dispatch("click");
+    expect(posts).toHaveLength(1);
+    expect(get("reply-input").value).toBe("Draft reply");
+
+    rejectWrites = false;
+    tasks.shift()?.();
+    await tick();
+    expect(get("watcher-status").textContent).toBe("Watcher connected");
+    get("reply-send").dispatch("click");
+    await tick();
+    expect(posts[1]).toMatchObject({ action: "reply", text: "Draft reply" });
+    expect(get("reply-input").value).toBe("");
+    get("popover-submit").dispatch("click");
+    await tick();
+    expect(posts[2]).toMatchObject({ action: "create", text: "Draft note" });
+    expect(get("note-popover").popoverOpen).toBe(false);
   });
 
   it("disables pointer events on SVG label and annotation overlays", () => {
@@ -538,91 +692,108 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     }
   });
 
-  it("keeps element click targets intact and defers pointer capture until pan movement exceeds 4px", () => {
-    const { svg, levelId, elements } = runViewerScript();
-    const popover = elements.get("note-popover");
-    const title = elements.get("popover-title");
-    const modeArea = elements.get("mode-area");
-    expect(popover && title && modeArea).toBeTruthy();
-    if (!popover || !title || !modeArea) return;
-    const node = new FakeSvgElement("g");
-    node.setAttribute("data-kind", "room");
-    node.setAttribute("data-id", "r-living");
-    node.setAttribute("data-level-id", levelId);
-    const clickEvent = {
-      clientX: 100,
-      clientY: 100,
-      target: {
-        closest: (selector: string) =>
-          selector === "[data-kind]" ? node : null,
-      },
-    };
+  it("opens an item on primary click and previews and saves a dragged area", () => {
+    const { svg, levelId, elements, getElement } = runViewerScript();
+    const room = new FakeSvgElement("g");
+    room.setAttribute("data-kind", "room");
+    room.setAttribute("data-id", "r-living");
     svg.containsResult = true;
-
-    svg.dispatch("pointerdown", {
-      button: 0,
-      pointerId: 7,
+    const click = {
       clientX: 100,
       clientY: 100,
-    });
+      target: { closest: () => room },
+    };
+    const start = { clientX: 100, clientY: 100, pointerId: 7 };
+
+    svg.dispatch("pointerdown", { ...start, button: 0 });
+    svg.dispatch("pointerup", start);
+    svg.dispatch("click", click);
+    expect(elements.get("popover-title")?.textContent).toBe("room note");
     expect(svg.capturedPointers).toEqual([]);
-    svg.dispatch("pointerup", {
-      pointerId: 7,
-      clientX: 100,
-      clientY: 100,
-    });
-    svg.dispatch("click", clickEvent);
-    expect(popover.popoverOpen).toBe(true);
-    expect(title.textContent).toBe("room note");
+    elements.get("popover-cancel")?.dispatch("click");
 
-    popover.popoverOpen = false;
-    svg.dispatch("pointerdown", {
-      button: 0,
-      pointerId: 8,
-      clientX: 100,
-      clientY: 100,
-    });
-    svg.dispatch("pointermove", {
-      pointerId: 8,
-      clientX: 104,
-      clientY: 100,
-    });
-    expect(svg.capturedPointers).toEqual([]);
-    svg.dispatch("pointermove", {
-      pointerId: 8,
-      clientX: 105,
-      clientY: 100,
-    });
-    expect(svg.capturedPointers).toEqual([8]);
-    svg.dispatch("pointermove", {
-      pointerId: 8,
-      clientX: 106,
-      clientY: 100,
-    });
-    expect(svg.capturedPointers).toEqual([8]);
-    svg.dispatch("pointerup", {
-      pointerId: 8,
-      clientX: 105,
-      clientY: 100,
-    });
-    expect(svg.releasedPointers).toEqual([8]);
-    svg.dispatch("click", clickEvent);
-    expect(popover.popoverOpen).toBe(false);
+    svg.dispatch("pointerdown", { ...start, button: 0 });
+    svg.dispatch("pointermove", { ...start, clientX: 104 });
+    expect(svg.children[0]?.children).toHaveLength(0);
+    const end = { ...start, clientX: 80, clientY: 130 };
+    svg.dispatch("pointermove", end);
+    const rect = svg.children[0]?.children[0];
+    expect(rect?.getAttribute("x")).toBe("80");
+    expect(rect?.getAttribute("y")).toBe("100");
+    expect(rect?.getAttribute("width")).toBe("20");
+    expect(rect?.getAttribute("height")).toBe("30");
+    expect(svg.getAttribute("viewBox")).toBe("0 0 700 500");
 
-    modeArea.dispatch("click");
-    svg.dispatch("pointerdown", {
-      button: 0,
-      pointerId: 9,
-      clientX: 100,
-      clientY: 100,
+    svg.dispatch("pointerup", end);
+    svg.dispatch("click", click);
+    expect(elements.get("popover-title")?.textContent).toBe(
+      "Area note (20x30 cm)",
+    );
+    expect(svg.children[0]?.children).toHaveLength(0);
+    getElement("popover-text").value = "Area feedback";
+    elements.get("popover-submit")?.dispatch("click");
+    expect(collectText(getElement("drawer-body"))).toContain("Area feedback");
+
+    elements.get("copy-json")?.dispatch("click");
+    expect(
+      JSON.parse(getElement("export-fallback").value).threads[0].target,
+    ).toEqual({
+      kind: "area",
+      levelId,
+      boundsCm: { x: 80, y: -130, width: 20, height: 30 },
+      elements: [],
     });
-    expect(svg.capturedPointers).toEqual([8, 9]);
-    svg.dispatch("pointerup", {
-      pointerId: 9,
-      clientX: 100,
-      clientY: 100,
-    });
-    expect(svg.releasedPointers).toEqual([8, 9]);
+  });
+
+  it.each(["Escape", "pointercancel", "lostpointercapture"])(
+    "clears the preview and suppresses note creation on %s",
+    (cancel) => {
+      const { svg, elements, documentEvents } = runViewerScript();
+      const start = { clientX: 100, clientY: 100, pointerId: 7 };
+      const end = { ...start, clientX: 130, clientY: 140 };
+      svg.dispatch("pointerdown", { ...start, button: 0 });
+      svg.dispatch("pointermove", end);
+      expect(svg.children[0]?.children).toHaveLength(1);
+      if (cancel === "Escape")
+        documentEvents.dispatch("keydown", { key: cancel });
+      else svg.dispatch(cancel, end);
+      svg.dispatch("pointerup", end);
+      svg.dispatch("click", { target: { closest: () => svg } });
+      expect(svg.children[0]?.children).toHaveLength(0);
+      expect(elements.get("note-popover")?.popoverOpen).toBe(false);
+    },
+  );
+
+  it("pans with the secondary button, suppresses the canvas context menu and keeps wheel zoom", () => {
+    const { svg, elements } = runViewerScript();
+    const preventDefault = vi.fn();
+    const start = { clientX: 100, clientY: 100, pointerId: 8 };
+    const end = { ...start, clientX: 130, clientY: 140 };
+    svg.dispatch("pointerdown", { ...start, button: 2 });
+    svg.dispatch("pointermove", end);
+    svg.dispatch("contextmenu", { preventDefault });
+    svg.dispatch("pointerup", end);
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(svg.getAttribute("viewBox")).toBe("-30 -40 700 500");
+    expect(svg.children[0]?.children).toHaveLength(0);
+    expect(elements.get("note-popover")?.popoverOpen).toBe(false);
+    svg.dispatch("wheel", { ...end, deltaY: -1 });
+    expect(elements.get("zoom-readout")?.textContent).toBe("112%");
+  });
+
+  it("creates and exports a plan note from the Notes panel with no selection", () => {
+    const { elements, getElement } = runViewerScript();
+    elements.get("new-note")?.dispatch("click");
+    expect(elements.get("note-popover")?.popoverOpen).toBe(true);
+    getElement("popover-text").value = "Review the whole plan";
+    elements.get("popover-submit")?.dispatch("click");
+    expect(collectText(getElement("drawer-body"))).toContain(
+      "Review the whole plan",
+    );
+    elements.get("copy-json")?.dispatch("click");
+    expect(
+      JSON.parse(getElement("export-fallback").value).threads[0].target,
+    ).toEqual({ kind: "plan" });
   });
 
   it("renders a minimalist thread stream with clean names, relative times and preview proposal", () => {
@@ -641,14 +812,25 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(streamText).toContain("Widen island passage");
     expect(streamText).toContain("Shifted door 10 cm");
     expect(streamText).toContain("living");
-    expect(streamText).toContain("Waiting · 2m");
-    expect(streamText).toContain("You · 2m");
-    expect(streamText).toContain("Agent · 2m");
-    expect(streamText).not.toContain(fixture.levelId);
+    expect(streamText).toContain("Waiting");
+    expect(streamText).toContain("Done");
+    expect(streamText).not.toContain("You · 2m");
+    expect(streamText).not.toContain("Agent · 2m");
+    expect(streamText).toContain("2m");
+    expect(collectText(body)).not.toContain(fixture.levelId);
     expect(streamText).not.toContain(fixture.iso);
     expect(streamText).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
     expect(findClass(body, "dot")).toBeTruthy();
     expect(findClass(body, "agent")).toBeTruthy();
+    const messages = findAllClass(body, "msg");
+    expect(messages.map((message) => message.getAttribute("title"))).toEqual([
+      "You · 2m",
+      "Agent · 2m",
+      "You · 2m",
+    ]);
+    expect(findClass(body, "t-head")?.getAttribute("title")).toBe(
+      "Waiting · 2m",
+    );
     const preview = findClass(body, "preview-box");
     expect(preview).toBeTruthy();
     if (!preview) return;
@@ -660,6 +842,74 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     );
     expect(previewText).toContain("Reject");
     expect(previewText).toContain("Approve");
+  });
+
+  it("gives every card even padding and makes resolved state and secondary actions explicit", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-12-25T00:02:00.000Z"));
+    const html = renderTwo();
+    expect(html).toContain(
+      ".thread{display:flex;flex-direction:column;gap:9px;cursor:pointer;border-radius:12px;padding:12px 14px;",
+    );
+    expect(html).toContain(".preview-box{margin-left:0;");
+    expect(html).toContain(
+      ".t-actions{display:flex;align-items:center;gap:8px}",
+    );
+    expect(html).not.toContain('class="who"');
+    expect(html).toContain(".status-chip.done{color:#1E8E3E}");
+    expect(html).toContain(
+      ".btn-s.secondary{background:#FFFDFB;border:1px solid rgba(29,29,31,0.18);color:var(--ink)}",
+    );
+    const fixture = streamFixture(groundPlan());
+    const { elements } = runViewerScript({
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const body = elements.get("drawer-body");
+    expect(body).toBeTruthy();
+    if (!body) return;
+    const waitingCard = cardFor(body, "thread-1");
+    const resolvedCard = cardFor(body, "thread-2");
+    expect(waitingCard && resolvedCard).toBeTruthy();
+    if (!waitingCard || !resolvedCard) return;
+    const waitingChip = findClass(waitingCard, "status-chip");
+    expect(waitingChip?.className).toBe("status-chip waiting");
+    expect(collectText(waitingChip ?? waitingCard)).toContain("Waiting");
+    expect(findTag(waitingChip ?? waitingCard, "svg")).toBeUndefined();
+    const waitingActions = findClass(waitingCard, "t-actions");
+    const waitingResolve = waitingActions
+      ? findTag(waitingActions, "button")
+      : undefined;
+    expect(waitingResolve?.textContent).toBe("Resolve");
+    expect(waitingResolve?.className).toBe("btn-s secondary");
+    expect(waitingResolve?.disabled).toBe(false);
+    const resolvedChip = findClass(resolvedCard, "status-chip");
+    expect(resolvedChip?.className).toBe("status-chip done");
+    expect(collectText(resolvedChip ?? resolvedCard)).toContain("Done");
+    expect(findTag(resolvedChip ?? resolvedCard, "svg")).toBeTruthy();
+    const resolvedActions = findClass(resolvedCard, "t-actions");
+    const reopen = resolvedActions
+      ? findTag(resolvedActions, "button")
+      : undefined;
+    expect(reopen?.textContent).toBe("Reopen");
+    expect(reopen?.className).toBe("btn-s secondary");
+    expect(reopen?.disabled).toBe(false);
+  });
+
+  it("renders a centered paper-plane send icon with an accessible name and disabled state", () => {
+    const html = renderTwo();
+    expect(html).toContain('aria-label="Send reply"');
+    expect(html).toMatch(
+      /<button id="reply-send" type="button" class="send" aria-label="Send reply"[^>]*disabled><svg class="send-icon" viewBox="0 0 24 24"[^>]*><path d="M21\.5 2\.5 2\.5 10l8 3 3 8 8-18\.5Z"\/><path d="m10\.5 13 11-10\.5"\/><\/svg><\/button>/,
+    );
+    expect(html).not.toContain(">↑</button>");
+    expect(html).toContain(".send{width:30px;height:30px;");
+    expect(html).toContain(
+      "display:inline-flex;align-items:center;justify-content:center",
+    );
+    expect(html).toContain(
+      ".send:disabled{background:rgba(29,29,31,0.16);color:#fff;opacity:1;cursor:default}",
+    );
   });
 
   it("routes the single composer reply to the selected active thread", () => {
@@ -677,6 +927,12 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     if (!replyInput || !replySend || !firstBody) return;
     expect(replyInput.placeholder).toBe("Reply to living…");
     expect(replyInput.disabled).toBe(false);
+    expect(replySend.disabled).toBe(true);
+    replyInput.value = "   ";
+    replyInput.dispatch("input");
+    expect(replySend.disabled).toBe(true);
+    replyInput.value = "Looks good";
+    replyInput.dispatch("input");
     expect(replySend.disabled).toBe(false);
     cardFor(firstBody, "thread-2")?.dispatch("click");
     const selectedBody = elements.get("drawer-body");
@@ -689,7 +945,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
       cardFor(selectedBody, "thread-1")?.getAttribute("aria-current"),
     ).toBe("false");
     expect(replyInput.placeholder).toBe("Reply to kitchen…");
-    replyInput.value = "Looks good";
+    expect(replySend.disabled).toBe(false);
     replySend.dispatch("click");
     const updatedBody = elements.get("drawer-body");
     expect(updatedBody).toBeTruthy();
@@ -700,6 +956,52 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(
       collectText(cardFor(updatedBody, "thread-1") ?? updatedBody),
     ).not.toContain("Looks good");
+  });
+
+  it("keeps the reply send control disabled until there is sendable text on an active thread", () => {
+    const fixture = streamFixture(groundPlan());
+    const { elements } = runViewerScript({
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const replyInput = elements.get("reply-input");
+    const replySend = elements.get("reply-send");
+    expect(replyInput && replySend).toBeTruthy();
+    if (!replyInput || !replySend) return;
+    expect(replyInput.disabled).toBe(false);
+    expect(replySend.disabled).toBe(true);
+    replyInput.value = "";
+    replyInput.dispatch("input");
+    expect(replySend.disabled).toBe(true);
+    replyInput.value = "  \t ";
+    replyInput.dispatch("input");
+    expect(replySend.disabled).toBe(true);
+    replyInput.value = "Valid reply";
+    replyInput.dispatch("input");
+    expect(replySend.disabled).toBe(false);
+    replyInput.value = "";
+    replyInput.dispatch("input");
+    expect(replySend.disabled).toBe(true);
+    const selectedBody = elements.get("drawer-body");
+    expect(selectedBody).toBeTruthy();
+    if (!selectedBody) return;
+    cardFor(selectedBody, "thread-2")?.dispatch("click");
+    expect(replySend.disabled).toBe(true);
+    replyInput.value = "Another reply";
+    replyInput.dispatch("input");
+    expect(replySend.disabled).toBe(false);
+  });
+
+  it("keeps the reply send control disabled without an active thread", () => {
+    const { elements } = runViewerScript({ threads: [] });
+    const replyInput = elements.get("reply-input");
+    const replySend = elements.get("reply-send");
+    expect(replyInput && replySend).toBeTruthy();
+    if (!replyInput || !replySend) return;
+    expect(replyInput.disabled).toBe(true);
+    replyInput.value = "No thread yet";
+    replyInput.dispatch("input");
+    expect(replySend.disabled).toBe(true);
   });
 
   it("toggles the export menu and copies JSON offline", () => {

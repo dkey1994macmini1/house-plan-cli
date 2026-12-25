@@ -18,6 +18,7 @@ import {
   replyToCommentOnDisk,
   startCommentsServer,
   validateWebhookUrl,
+  WatcherRegistration,
   watchComments,
   webhookEnvelope,
 } from "../src/modules/comments/index.js";
@@ -439,7 +440,9 @@ describe("loopback comments serve", () => {
   it("auto-saves browser threads, replies, resolve/reopen and serializes concurrent writes", async () => {
     const { planPath, plan, paths, server } = await setup();
     const planBefore = await readFile(planPath, "utf8");
+    const watcher = new WatcherRegistration(paths, server.port);
     try {
+      await watcher.heartbeat(new AbortController().signal);
       const levelId = plan.levels[0]?.id ?? "";
       const createBody = (text: string) =>
         JSON.stringify({
@@ -506,6 +509,96 @@ describe("loopback comments serve", () => {
       expect(sidecar.threads).toHaveLength(2);
       expect(await readFile(planPath, "utf8")).toBe(planBefore);
     } finally {
+      watcher.close();
+      await server.close();
+    }
+  });
+
+  it("persists a plan-wide thread and its lifecycle alongside existing spatial notes", async () => {
+    const { planPath, plan, paths, server } = await setup();
+    const watcher = new WatcherRegistration(paths, server.port);
+    try {
+      await watcher.heartbeat(new AbortController().signal);
+      const levelId = plan.levels[0]?.id ?? "";
+      await createCommentOnDisk(paths, {
+        target: {
+          kind: "area",
+          levelId,
+          boundsCm: { x: 0, y: 0, width: 50, height: 50 },
+        },
+        text: "Existing area",
+      });
+      const room = plan.storeys[0]?.rooms[0];
+      if (!room) throw new Error("Missing room in test plan");
+      await createCommentOnDisk(paths, {
+        target: {
+          kind: "element",
+          levelId,
+          elementKind: "room",
+          elementId: room.id,
+        },
+        text: "Existing room",
+      });
+      const originalSidecar = await loadSidecarFile(paths.sidecarPath);
+      const planBefore = await readFile(planPath, "utf8");
+      const post = (body: object) =>
+        send(server.port, "/api/comments", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const created = await post({
+        action: "create",
+        text: "Whole plan feedback",
+        target: { kind: "plan" },
+      });
+      expect(created.status).toBe(201);
+      const { thread } = JSON.parse(created.body).data;
+      expect(thread.target).toEqual({ kind: "plan" });
+      expect(
+        (
+          await post({
+            action: "reply",
+            threadId: thread.id,
+            text: "Following up",
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (await post({ action: "resolve", threadId: thread.id })).status,
+      ).toBe(200);
+      expect(
+        (await post({ action: "reopen", threadId: thread.id })).status,
+      ).toBe(200);
+
+      const persisted = await loadSidecarFile(paths.sidecarPath);
+      expect(persisted.threads).toHaveLength(3);
+      expect(
+        persisted.threads.filter((entry) => entry.id !== thread.id),
+      ).toEqual(originalSidecar.threads);
+      expect(
+        persisted.threads.find((entry) => entry.id === thread.id),
+      ).toMatchObject({
+        target: { kind: "plan" },
+        status: "open",
+        messages: [{ text: "Whole plan feedback" }, { text: "Following up" }],
+      });
+      expect(persisted.events.map((event) => event.type)).toEqual([
+        "thread.created",
+        "thread.created",
+        "thread.created",
+        "thread.replied",
+        "thread.resolved",
+        "thread.reopened",
+      ]);
+      const listed = JSON.parse((await send(server.port, "/api/comments")).body)
+        .data.threads;
+      expect(listed).toContainEqual(
+        expect.objectContaining({ id: thread.id, target: { kind: "plan" } }),
+      );
+      expect(await readFile(planPath, "utf8")).toBe(planBefore);
+    } finally {
+      watcher.close();
       await server.close();
     }
   });

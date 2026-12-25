@@ -99,7 +99,12 @@ const renderValidSvg = (
     siteBounds.length > 0
       ? unionBounds([resolved.bounds, ...siteBounds])
       : resolved.bounds;
-  const siteSvg = renderSiteElementsLayer(storey.sites, interactive, levelId);
+  const siteSvg = renderSiteElementsLayer(
+    storey.sites,
+    interactive,
+    levelId,
+    storey.walls,
+  );
   const roomsSvg = interactive
     ? technicalInteractiveFloors(storey, resolved.rooms)
     : "";

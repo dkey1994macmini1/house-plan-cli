@@ -112,6 +112,10 @@ export {
   watchComments,
 } from "./watch.js";
 export {
+  WatcherRegistration,
+  watcherHeartbeatIntervalMs,
+} from "./watcher-presence.js";
+export {
   clearWebhook,
   configureWebhook,
   deliverWebhook,

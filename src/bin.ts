@@ -42,7 +42,9 @@ import {
   setWebhookOnDisk,
   showWebhookOnDisk,
   startCommentsServer,
+  WatcherRegistration,
   watchComments,
+  watcherHeartbeatIntervalMs,
 } from "./modules/comments/index.js";
 import { loadPlan, savePlan } from "./modules/filesystem/plan-file.js";
 import {
@@ -962,6 +964,17 @@ const commentsImportHandler = Effect.fn("Comments.import")(function* ({
   yield* writeSuccess("comments.imported", result);
 });
 
+const writeWatchEvent = (result: Awaited<ReturnType<typeof watchComments>>) =>
+  commentsEffect(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        process.stdout.write(
+          `${JSON.stringify(success("comments.watch", result))}\n`,
+          (error) => (error ? reject(error) : resolve()),
+        );
+      }),
+  );
+
 const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
   plan,
   comments,
@@ -969,20 +982,40 @@ const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
   timeoutMs,
   once,
   types,
+  registerPort,
 }: {
   readonly plan: string;
   readonly comments: Option.Option<string>;
   readonly since: number;
-  readonly timeoutMs: number;
+  readonly timeoutMs: Option.Option<number>;
   readonly once: boolean;
   readonly types: Option.Option<string>;
+  readonly registerPort: Option.Option<number>;
 }) {
-  if (since < 0 || timeoutMs < 0) {
+  const pollTimeoutMs = Option.getOrElse(timeoutMs, () => 30000);
+  if (since < 0 || pollTimeoutMs < 0) {
     return yield* fail(
       new CommandError({
         type: "invalid_input",
         message: "--since and --timeout-ms must be non-negative integers",
         hint: "Pass --since 0 and a positive --timeout-ms.",
+        exit: 2,
+      }),
+    );
+  }
+  if (
+    Option.isSome(registerPort) &&
+    (registerPort.value < 1 ||
+      registerPort.value > 65535 ||
+      once ||
+      Option.isSome(timeoutMs))
+  ) {
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message:
+          "Registered watch requires a port from 1 to 65535 and runs continuously",
+        hint: "Pass --register-port PORT without --once or --timeout-ms.",
         exit: 2,
       }),
     );
@@ -1007,14 +1040,43 @@ const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
     parsedTypes = requested.filter(isCommentEventType);
   }
   const paths = pathsOf(plan, comments);
+  const selectedTypes = parsedTypes?.length ? { types: parsedTypes } : {};
+  if (Option.isSome(registerPort)) {
+    const port = registerPort.value;
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const registration = yield* Effect.acquireRelease(
+          Effect.sync(() => new WatcherRegistration(paths, port)),
+          (watcher) => Effect.sync(() => watcher.close()),
+        );
+        let cursor = since;
+        while (true) {
+          const result = yield* commentsEffect(() =>
+            watchComments(paths, {
+              since: cursor,
+              once: true,
+              ...selectedTypes,
+            }),
+          );
+          yield* Effect.tryPromise({
+            try: (signal) => registration.heartbeat(signal),
+            catch: commandErrorFromComments,
+          });
+          if (!result.timedOut) {
+            yield* writeWatchEvent(result);
+            cursor = result.cursor;
+          }
+          yield* Effect.sleep(watcherHeartbeatIntervalMs);
+        }
+      }),
+    );
+  }
   const result = yield* commentsEffect(() =>
     watchComments(paths, {
       since,
-      timeoutMs,
+      timeoutMs: pollTimeoutMs,
       once,
-      ...(parsedTypes !== undefined && parsedTypes.length > 0
-        ? { types: parsedTypes }
-        : {}),
+      ...selectedTypes,
     }),
   );
   yield* writeSuccess("comments.watch", result);
@@ -1151,7 +1213,7 @@ const commentsContextCommand = Command.make(
   commentsContextHandler,
 ).pipe(
   Command.withDescription(
-    "Render a deterministic cropped presentation PNG for a thread's target area and return its elements, messages and PNG path.\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
+    "Render a cropped presentation PNG for an area or item thread and return its elements, messages and PNG path. Use comments list for plan-wide threads (context exits 2).\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
@@ -1282,14 +1344,15 @@ const commentsWatchCommand = Command.make(
     plan: Options.file("plan"),
     comments: commentsFlag,
     since: Options.integer("since"),
-    timeoutMs: Options.integer("timeout-ms").pipe(Options.withDefault(30000)),
+    timeoutMs: Options.integer("timeout-ms").pipe(Options.optional),
     once: Options.boolean("once").pipe(Options.withDefault(false)),
     types: Options.text("types").pipe(Options.optional),
+    registerPort: Options.integer("register-port").pipe(Options.optional),
   },
   commentsWatchHandler,
 ).pipe(
   Command.withDescription(
-    "Wait for comment/reply/proposal/approval events with seq > --since; exits immediately when events exist, on --timeout-ms, or with --once.\n\nExamples:\n  house-plan comments watch --plan plan.houseplan.json --since 0 --once",
+    "Wait for comment/reply/proposal/approval events with seq > --since; exits immediately when events exist, on --timeout-ms, or with --once. Use --register-port PORT for a continuous loopback watcher that emits event batches as JSON Lines.\n\nExamples:\n  house-plan comments watch --plan plan.houseplan.json --since 0 --once\n  house-plan comments watch --plan plan.houseplan.json --since 0 --register-port 7331",
   ),
 );
 
@@ -1399,6 +1462,7 @@ const commandsHandler = () =>
       "comments reopen --plan FILE --thread ID [--comments FILE]",
       "comments import --plan FILE --input FILE [--comments FILE]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
+      "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
       "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
       "comments webhook show --plan FILE [--comments FILE]",

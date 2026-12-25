@@ -6,7 +6,9 @@ import type {
   Point,
   SiteElement,
   Storey,
+  Wall,
 } from "../plan/model.js";
+import { eavesContours } from "./eaves-contour.js";
 
 /** SVG user units: X right, Y mirrored down from the plan's up-positive Y. */
 export const svgY = (value: number): number => -value;
@@ -75,6 +77,12 @@ export const terraceGridDefinition =
 const polygonSvgPoints = (points: readonly Point[]): string =>
   points.map((point) => `${point.x},${svgY(point.y)}`).join(" ");
 
+const renderEavesOutline = (points: readonly Point[]): string =>
+  `<polygon class="site-eaves" points="${polygonSvgPoints(points)}" fill="none" stroke="#9e9990" stroke-width="2" stroke-dasharray="10 8" pointer-events="none"/>`;
+
+const renderEavesTarget = (points: readonly Point[]): string =>
+  `<polygon class="site-eaves-hit" points="${polygonSvgPoints(points)}" fill="none" stroke="transparent" stroke-width="2" pointer-events="stroke"/>`;
+
 const renderEntryArrow = (site: SiteElement, bounds: Bounds): string => {
   const { x, y, width, height } = bounds;
   const cx = x + width / 2;
@@ -110,33 +118,38 @@ const renderEntryArrow = (site: SiteElement, bounds: Bounds): string => {
 const renderDrivewayCanopy = (
   bounds: Bounds,
   points: readonly Point[],
+  bordered = true,
 ): string => {
   const { x, y, width, height } = bounds;
+  const outline = bordered
+    ? ' stroke="#6e6a63" stroke-width="2"'
+    : ' stroke="none"';
   if (height > width) {
     const ridgeY1 = y + height * 0.35;
     const ridgeY2 = y + height * 0.65;
     const ridgeX = x + width * 0.28;
-    return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9" stroke="#6e6a63" stroke-width="2"/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${ridgeX}" y1="${svgY(ridgeY1)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/></g>`;
+    return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9"${outline}/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${ridgeX}" y1="${svgY(ridgeY1)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/></g>`;
   }
   const ridgeX1 = x + width * 0.35;
   const ridgeX2 = x + width * 0.65;
   const ridgeY = y + height * 0.72;
-  return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9" stroke="#6e6a63" stroke-width="2"/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${ridgeX1}" y1="${svgY(ridgeY)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/></g>`;
+  return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9"${outline}/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${ridgeX1}" y1="${svgY(ridgeY)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/></g>`;
 };
 
 const renderSiteShape = (
   site: SiteElement,
   bounds: Bounds,
   points: readonly Point[],
+  bordered = true,
 ): string => {
   switch (site.variant) {
     case "terrace":
     case "porch":
       return `<polygon class="site-${site.variant}" points="${polygonSvgPoints(points)}" fill="url(#terrace-grid)" stroke="#7a756c" stroke-width="2"/>`;
     case "driveway":
-      return renderDrivewayCanopy(bounds, points);
+      return renderDrivewayCanopy(bounds, points, bordered);
     case "eaves":
-      return `<polygon class="site-eaves" points="${polygonSvgPoints(points)}" fill="none" stroke="#9e9990" stroke-width="2" stroke-dasharray="10 8"/>`;
+      return renderEavesOutline(points);
     case "column":
       return `<polygon class="site-column" points="${polygonSvgPoints(points)}" fill="#2b3332" stroke="#2b3332" stroke-width="2"/>`;
     case "entry_arrow":
@@ -144,18 +157,24 @@ const renderSiteShape = (
   }
 };
 
-export const renderSiteElement = (
-  site: SiteElement,
-  interactive = false,
-  levelId = "",
+const renderSiteElement = (
+  feature: SiteFeature,
+  outlined: boolean,
+  canopies: ReadonlySet<SiteFeature>,
+  interactive: boolean,
+  levelId: string,
 ): string => {
-  const feature = new SiteFeature(site);
+  const site = feature.value;
   const points = feature.polygonPoints;
   const bounds = feature.bounds;
   if (points.length < 3 || !bounds) return "";
-  const inner = renderSiteShape(site, bounds, points);
+  const inner = outlined
+    ? ""
+    : renderSiteShape(site, bounds, points, !canopies.has(feature));
+  const hit =
+    interactive && site.variant === "eaves" ? renderEavesTarget(points) : "";
   return interactive
-    ? `<g${elementAttrs("site", site.id, site.name, levelId)}>${inner}</g>`
+    ? `<g${elementAttrs("site", site.id, site.name, levelId)}>${inner}${hit}</g>`
     : inner;
 };
 
@@ -163,10 +182,23 @@ export const renderSiteElementsLayer = (
   sites: readonly SiteElement[] | undefined,
   interactive = false,
   levelId = "",
-): string =>
-  (sites ?? [])
-    .map((site) => renderSiteElement(site, interactive, levelId))
+  walls: readonly Wall[] = [],
+): string => {
+  const features = (sites ?? []).map((site) => new SiteFeature(site));
+  const { outlined, canopies, rings } = eavesContours(features, walls);
+  const symbols = features
+    .map((feature) =>
+      renderSiteElement(
+        feature,
+        outlined.has(feature),
+        canopies,
+        interactive,
+        levelId,
+      ),
+    )
     .join("");
+  return symbols + rings.map(renderEavesOutline).join("");
+};
 
 /** Two panels offset to either side of the wall axis, overlapping in the middle like a slider track. */
 const renderSlidingDoor = (

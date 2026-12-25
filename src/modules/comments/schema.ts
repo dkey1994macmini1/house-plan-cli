@@ -60,7 +60,13 @@ export const TargetElementSchema = Schema.Struct({
 export interface TargetElement
   extends Schema.Schema.Type<typeof TargetElementSchema> {}
 
+export const PlanCommentTargetSchema = Schema.Struct({
+  kind: Schema.Literal("plan"),
+});
+export type PlanCommentTarget = typeof PlanCommentTargetSchema.Type;
+
 export const CommentTargetSchema = Schema.Union(
+  PlanCommentTargetSchema,
   Schema.Struct({
     kind: Schema.Literal("element"),
     levelId: Schema.String.pipe(Schema.minLength(1)),

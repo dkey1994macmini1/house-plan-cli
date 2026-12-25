@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  commentsPathsFor,
+  WatcherRegistration,
+} from "../src/modules/comments/index.js";
 import { groundOperations, twoStoreyOperations } from "./comments-fixture.js";
 
 const execFileAsync = promisify(execFile);
@@ -375,6 +379,107 @@ describe("render --format html CLI", () => {
 });
 
 describe("comments CLI end-to-end", () => {
+  it("imports a plan-wide thread and previews proposals on every storey", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-plan-note-");
+    const { planPath } = await makePlan(twoStoreyOperations(), directory);
+    const planBefore = await readFile(planPath, "utf8");
+    const threadId = "plan-thread";
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const exported = join(directory, "plan-note.json");
+    await writeFile(
+      exported,
+      JSON.stringify({
+        schemaVersion: 1,
+        threads: [
+          {
+            id: threadId,
+            target: { kind: "plan" },
+            status: "open",
+            messages: [
+              {
+                id: "plan-message",
+                author: "owner",
+                createdAt: timestamp,
+                text: "Whole plan review",
+              },
+            ],
+            proposals: [],
+            planRevision: 1,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        ],
+      }),
+    );
+    const importArgs = [
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exported,
+    ];
+    const imported = parseOk<{ threads: unknown[] }>(
+      await runCli(...importArgs),
+      "import plan note",
+    );
+    expect(imported.threads).toEqual([
+      expect.objectContaining({ id: threadId, target: { kind: "plan" } }),
+    ]);
+    const repeated = parseOk<{ summary: { threadsAdded: number } }>(
+      await runCli(...importArgs),
+      "repeat plan note import",
+    );
+    expect(repeated.summary.threadsAdded).toBe(0);
+    const context = parseError(
+      await runCli(
+        "comments",
+        "context",
+        "--plan",
+        planPath,
+        "--thread",
+        threadId,
+      ),
+      "plan context",
+    );
+    expect(context).toMatchObject({
+      status: 2,
+      error: {
+        type: "invalid_input",
+        hint: expect.stringContaining("comments list"),
+      },
+    });
+
+    const opsPath = await sofaOpsPath(directory, "Plan-wide proposal");
+    const proposal = parseOk<{
+      previewPaths: string[];
+      previewFiles: string[];
+    }>(
+      await runCli(
+        "comments",
+        "propose",
+        "--plan",
+        planPath,
+        "--thread",
+        threadId,
+        "--input",
+        opsPath,
+        "--expected-revision",
+        "1",
+        "--message",
+        "Review the sofa on the ground level",
+      ),
+      "plan-wide proposal",
+    );
+    expect(new Set(proposal.previewPaths).size).toBe(2);
+    expect(proposal.previewFiles).toHaveLength(2);
+    for (const file of proposal.previewFiles)
+      expect(pngDimensions(await readFile(file)).magic).toBe(
+        "89504e470d0a1a0a",
+      );
+    expect(await readFile(planPath, "utf8")).toBe(planBefore);
+  });
+
   it("import → context → reply → propose → approve → apply-proposal → resolve", async () => {
     const directory = await makeTempDirectory("house-plan-cli-comments-e2e-");
     const { planPath, levelIds, roomId } = await makePlan(
@@ -840,6 +945,111 @@ describe("comments CLI end-to-end", () => {
 });
 
 describe("comments CLI watch and serve", () => {
+  it("registers an opt-in watcher, streams events, and gates browser writes when it stops", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-presence-");
+    const { planPath } = await makePlan(groundOperations(), directory);
+    const serving = spawn(process.execPath, [
+      bin,
+      "comments",
+      "serve",
+      "--plan",
+      planPath,
+    ]);
+    let watching: ReturnType<typeof spawn> | undefined;
+    try {
+      let serverOutput = "";
+      serving.stdout.on("data", (chunk) => {
+        serverOutput += String(chunk);
+      });
+      await waitForCondition(() => serverOutput.includes("\n"));
+      const { url, port } = JSON.parse(serverOutput.trim()).data;
+      const endpoint = new URL("/api/comments", url);
+      const state = async () => (await (await fetch(endpoint)).json()).data;
+      const post = (body: object) =>
+        fetch(endpoint, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const draft = {
+        action: "create",
+        target: { kind: "plan" },
+        text: "Synthetic draft",
+      };
+      expect((await state()).watcherConnected).toBe(false);
+      expect((await post(draft)).status).toBe(503);
+
+      const mismatched = await runCli(
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--comments",
+        join(directory, "other.comments.json"),
+        "--since",
+        "0",
+        "--register-port",
+        String(port),
+      );
+      expect(parseError(mismatched, "wrong sidecar").status).toBe(2);
+      expect((await state()).watcherConnected).toBe(false);
+
+      watching = spawn(process.execPath, [
+        bin,
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--since",
+        "0",
+        "--register-port",
+        String(port),
+      ]);
+      let eventOutput = "";
+      watching.stdout?.on("data", (chunk) => {
+        eventOutput += String(chunk);
+      });
+      await waitForCondition(
+        async () => (await state()).watcherConnected === true,
+      );
+      const created = await post(draft);
+      expect(created.status).toBe(201);
+      const { thread } = (await created.json()).data;
+      await waitForCondition(() => eventOutput.includes("thread.created"));
+      expect(JSON.parse(eventOutput.trim())).toMatchObject({
+        type: "comments.watch",
+        data: { cursor: 1, events: [{ seq: 1, threadId: thread.id }] },
+      });
+      watching.kill("SIGSTOP");
+      await new Promise((resolveWait) => setTimeout(resolveWait, 2500));
+      expect((await state()).watcherConnected).toBe(true);
+      await waitForCondition(
+        async () => (await state()).watcherConnected === false,
+        6000,
+      );
+      watching.kill("SIGCONT");
+      watching.kill();
+      await waitForCondition(
+        async () => (await state()).watcherConnected === false,
+      );
+      expect(
+        (await post({ action: "reply", threadId: thread.id, text: "Keep me" }))
+          .status,
+      ).toBe(503);
+      expect(
+        (await post({ action: "resolve", threadId: thread.id })).status,
+      ).toBe(200);
+      expect(
+        (await post({ action: "reopen", threadId: thread.id })).status,
+      ).toBe(200);
+      expect((await state()).threads[0].messages).toHaveLength(1);
+    } finally {
+      watching?.kill("SIGCONT");
+      watching?.kill();
+      serving.kill();
+    }
+  }, 18000);
+
   it("supports --once immediate events and waiting wakeup via watch", async () => {
     const directory = await makeTempDirectory("house-plan-cli-watch-");
     const { planPath, levelIds, roomId } = await makePlan(
@@ -1020,6 +1230,11 @@ describe("comments CLI watch and serve", () => {
     expect(html).toContain("<svg");
     expect(html).toContain('data-house-plan-viewer="1"');
 
+    const watcher = new WatcherRegistration(
+      commentsPathsFor(planPath),
+      envelope.data.port,
+    );
+    await watcher.heartbeat(new AbortController().signal);
     const created = await fetch(`${envelope.data.url}api/comments`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -1044,6 +1259,7 @@ describe("comments CLI watch and serve", () => {
       "from CLI-served browser API",
     );
 
+    watcher.close();
     child.kill("SIGTERM");
     const exitCode = await new Promise<number>((resolveExit) =>
       child.on("close", (code) => resolveExit(code ?? 1)),
@@ -1211,6 +1427,7 @@ describe("comments CLI watch and serve", () => {
       "comments reopen --plan FILE --thread ID [--comments FILE]",
       "comments import --plan FILE --input FILE [--comments FILE]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
+      "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
       "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
       "comments webhook show --plan FILE [--comments FILE]",

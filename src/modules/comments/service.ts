@@ -56,6 +56,7 @@ import {
   writeCommentAsset,
 } from "./store.js";
 import { entityBounds, resolveThread, resolveThreads } from "./targeting.js";
+import { WatcherUnavailable } from "./watcher-presence.js";
 import {
   clearWebhook,
   configureWebhook,
@@ -100,10 +101,12 @@ const deliverEvent = async (
 const saveSidecarOrThrow = async (
   paths: CommentsPaths,
   sidecar: CommentSidecar,
+  beforeCommit?: () => void,
 ): Promise<void> => {
   try {
-    await saveSidecarFile(paths.sidecarPath, sidecar);
+    await saveSidecarFile(paths.sidecarPath, sidecar, beforeCommit);
   } catch (cause) {
+    if (cause instanceof WatcherUnavailable) throw cause;
     throw new CommentsError(
       "internal",
       `Cannot write comments sidecar '${paths.sidecarPath}': ${String(cause)}`,
@@ -222,10 +225,11 @@ export const createCommentOnDisk = async (
   paths: CommentsPaths,
   input: CreateThreadInput,
   context: CommentContext = randomCommentContext(),
+  beforeCommit?: () => void,
 ): Promise<CreateCommentResult> => {
   const { plan, sidecar } = await loadBoth(paths);
   const created = unwrap(createThread(plan, sidecar, input, context));
-  await saveSidecarOrThrow(paths, created.sidecar);
+  await saveSidecarOrThrow(paths, created.sidecar, beforeCommit);
   const webhookDelivery = await deliverEvent(created.sidecar, created.event);
   return {
     thread: resolveThread(plan, created.thread),
@@ -244,10 +248,11 @@ export const replyToCommentOnDisk = async (
   paths: CommentsPaths,
   input: ReplyInput,
   context: CommentContext = randomCommentContext(),
+  beforeCommit?: () => void,
 ): Promise<ReplyCommentResult> => {
   const { plan, sidecar } = await loadBoth(paths);
   const replied = unwrap(appendReply(plan, sidecar, input, context));
-  await saveSidecarOrThrow(paths, replied.sidecar);
+  await saveSidecarOrThrow(paths, replied.sidecar, beforeCommit);
   const webhookDelivery = await deliverEvent(replied.sidecar, replied.event);
   return {
     thread: resolveThread(plan, replied.thread),
@@ -311,20 +316,23 @@ const renderProposalPreviews = async (
 ): Promise<Readonly<{ previewPaths: string[]; previewFiles: string[] }>> => {
   const previewPaths: string[] = [];
   const previewFiles: string[] = [];
-  const levelFilename = assetFilenameFor(
-    "proposal-level",
-    `${threadId}:${proposalId}`,
-  );
-  previewFiles.push(
-    await writeLevelPreview(
-      paths,
-      afterPlan,
-      target.levelId,
-      levelFilename,
-      width,
-    ),
-  );
-  previewPaths.push(levelFilename);
+  const levelIds =
+    target.kind === "plan"
+      ? afterPlan.levels
+          .toSorted((left, right) => left.order - right.order)
+          .map((level) => level.id)
+      : [target.levelId];
+  for (const levelId of levelIds) {
+    const previewKey =
+      target.kind === "plan"
+        ? `${threadId}:${proposalId}:${levelId}`
+        : `${threadId}:${proposalId}`;
+    const filename = assetFilenameFor("proposal-level", previewKey);
+    previewFiles.push(
+      await writeLevelPreview(paths, afterPlan, levelId, filename, width),
+    );
+    previewPaths.push(filename);
+  }
   if (target.kind === "area") {
     const areaFilename = assetFilenameFor(
       "proposal-area",
@@ -591,10 +599,9 @@ export type ContextCommentResult = Readonly<{
 
 const selectedBoundsForContext = (
   plan: HousePlan,
-  resolvedThread: ResolvedThread,
+  target: Exclude<ResolvedThread["target"], { kind: "plan" }>,
   threadId: string,
 ): Bounds => {
-  const target = resolvedThread.target;
   if (target.kind === "area") return target.boundsCm;
   const bounds = entityBounds(
     plan,
@@ -631,7 +638,13 @@ export const contextCommentOnDisk = async (
     );
   const resolved = resolveThread(plan, thread);
   const target = resolved.target;
-  const selected = selectedBoundsForContext(plan, resolved, input.threadId);
+  if (target.kind === "plan")
+    throw new CommentsError(
+      "invalid_input",
+      `Thread '${input.threadId}' is plan-wide and has no spatial crop`,
+      "Use `house-plan comments list` to read the plan-wide thread and its messages.",
+    );
+  const selected = selectedBoundsForContext(plan, target, input.threadId);
   const levelExists = plan.levels.some((level) => level.id === target.levelId);
   if (!levelExists)
     throw new CommentsError(

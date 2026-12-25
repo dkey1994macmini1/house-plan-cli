@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import * as Either from "effect/Either";
 import { decodeHousePlan, type HousePlan } from "../plan/index.js";
@@ -95,6 +95,7 @@ export const loadSidecarFile = async (
 const atomicWriteJson = async (
   targetPath: string,
   value: unknown,
+  beforeCommit?: () => void,
 ): Promise<void> => {
   const target = resolve(targetPath);
   await mkdir(dirname(target), { recursive: true });
@@ -104,14 +105,21 @@ const atomicWriteJson = async (
     `${JSON.stringify(value, null, 2)}\n`,
     "utf8",
   );
-  await rename(temporarySibling, target);
+  try {
+    beforeCommit?.();
+    await rename(temporarySibling, target);
+  } catch (cause) {
+    await unlink(temporarySibling);
+    throw cause;
+  }
 };
 
 export const saveSidecarFile = async (
   sidecarPath: string,
   sidecar: CommentSidecar,
+  beforeCommit?: () => void,
 ): Promise<void> => {
-  await atomicWriteJson(sidecarPath, sidecar);
+  await atomicWriteJson(sidecarPath, sidecar, beforeCommit);
 };
 
 export const loadPlanFile = async (

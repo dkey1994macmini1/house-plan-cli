@@ -170,6 +170,7 @@ class CommentTargetResolution {
   }
 
   resolveTarget(target: CommentTarget): ResolvedTarget {
+    if (target.kind === "plan") return target;
     const storey = this.storeyForLevel(target.levelId);
     if (target.kind === "element")
       return {

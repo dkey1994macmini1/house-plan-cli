@@ -31,6 +31,7 @@ import {
 } from "./model.js";
 import {
   decodeImportedThreads,
+  type PlanCommentTarget,
   ProposalIdSchema,
   ThreadIdSchema,
 } from "./schema.js";
@@ -76,6 +77,7 @@ const parseProposalIdOption = (
         );
 
 export type CreateThreadTargetInput =
+  | PlanCommentTarget
   | Readonly<{
       kind: "element";
       levelId: string;
@@ -951,6 +953,7 @@ class CommentsSidecarDocument {
     plan: HousePlan,
     input: CreateThreadTargetInput,
   ): CommentsResult<CommentTarget> {
+    if (input.kind === "plan") return commentSuccess({ kind: "plan" });
     if (!plan.levels.some((level) => level.id === input.levelId))
       return commentFailure(
         "not_found",

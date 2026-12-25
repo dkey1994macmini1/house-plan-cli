@@ -6,6 +6,7 @@ import {
   type CommentThread,
   type MessageId,
   MessageIdSchema,
+  type PlanCommentTarget,
   type ProposalId,
   ProposalIdSchema,
   type TargetElement,
@@ -51,6 +52,7 @@ export type ResolvedElement = TargetElement &
   Readonly<{ currentName: string | null; orphaned: boolean }>;
 
 export type ResolvedTarget =
+  | PlanCommentTarget
   | Readonly<{
       kind: "element";
       levelId: string;
