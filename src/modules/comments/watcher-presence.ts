@@ -8,6 +8,7 @@ export const watcherHeartbeatIntervalMs = 2000;
 export const watcherTimeoutMs = 6000;
 export const watcherRoute = "/api/watcher";
 export const watcherScopeHeader = "x-house-plan-watch-scope";
+export const watcherDeliveredHeader = "x-house-plan-watch-delivered";
 
 const watcherScope = (paths: CommentsPaths): string =>
   createHash("sha256")
@@ -22,6 +23,7 @@ export class WatcherUnavailable extends Error {
 
 export class WatcherPresence {
   private readonly responsiveUntil = new Map<Socket, number>();
+  private readonly deliveredByScope = new Map<string, number>();
   private readonly scope: string;
 
   constructor(paths: CommentsPaths) {
@@ -37,6 +39,20 @@ export class WatcherPresence {
     return true;
   }
 
+  recordDelivered(scope: string, deliveredSeq: number): boolean {
+    if (scope !== this.scope) return false;
+    if (!Number.isInteger(deliveredSeq) || deliveredSeq < 0) return false;
+    const current = this.deliveredByScope.get(scope);
+    if (current === undefined || deliveredSeq > current) {
+      this.deliveredByScope.set(scope, deliveredSeq);
+    }
+    return true;
+  }
+
+  deliveredSeq(): number | null {
+    return this.deliveredByScope.get(this.scope) ?? null;
+  }
+
   isConnected(now: number): boolean {
     for (const [socket, deadline] of this.responsiveUntil) {
       if (!socket.destroyed && !socket.readableEnded && now < deadline)
@@ -46,28 +62,77 @@ export class WatcherPresence {
   }
 }
 
+export type WatcherRegistrationOptions = Readonly<{
+  projectSlug?: string;
+}>;
+
 export class WatcherRegistration {
   private readonly agent = new Agent({ keepAlive: true, maxSockets: 1 });
   private readonly scope: string;
+  private readonly route: string;
+  private readonly registrationHint: string;
 
   constructor(
     paths: CommentsPaths,
     private readonly port: number,
+    options: WatcherRegistrationOptions = {},
   ) {
     this.scope = watcherScope(paths);
+    this.route =
+      options.projectSlug === undefined
+        ? watcherRoute
+        : `/api/projects/${encodeURIComponent(options.projectSlug)}/watcher`;
+    this.registrationHint =
+      options.projectSlug === undefined
+        ? "Use the same --plan and --comments paths and the port from comments serve."
+        : "Use the same --project SLUG and registry paths and the port from comments serve.";
   }
 
   async heartbeat(signal: AbortSignal): Promise<void> {
-    let status: number | undefined;
+    const status = await this.postWatcher(
+      { [watcherScopeHeader]: this.scope },
+      signal,
+    );
+    if (status === 204) return;
+    throw new CommentsError(
+      "invalid_input",
+      "The loopback viewer did not accept watcher registration",
+      this.registrationHint,
+    );
+  }
+
+  async reportDelivered(
+    deliveredSeq: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const status = await this.postWatcher(
+      {
+        [watcherScopeHeader]: this.scope,
+        [watcherDeliveredHeader]: String(deliveredSeq),
+      },
+      signal,
+    );
+    if (status === 204) return;
+    throw new CommentsError(
+      "invalid_input",
+      "The loopback viewer did not accept the delivered cursor",
+      this.registrationHint,
+    );
+  }
+
+  private async postWatcher(
+    headers: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<number | undefined> {
     try {
-      status = await new Promise<number | undefined>((resolve, reject) => {
+      return await new Promise<number | undefined>((resolve, reject) => {
         const heartbeat = request(
           {
             host: "127.0.0.1",
             port: this.port,
-            path: watcherRoute,
+            path: this.route,
             method: "POST",
-            headers: { [watcherScopeHeader]: this.scope },
+            headers,
             agent: this.agent,
             signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
           },
@@ -89,12 +154,6 @@ export class WatcherRegistration {
         cause,
       );
     }
-    if (status === 204) return;
-    throw new CommentsError(
-      "invalid_input",
-      "The loopback viewer did not accept watcher registration",
-      "Use the same --plan and --comments paths and the port from comments serve.",
-    );
   }
 
   close(): void {

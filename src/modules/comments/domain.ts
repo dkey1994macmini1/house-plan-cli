@@ -136,6 +136,30 @@ export type ImportSummary = Readonly<{
   proposalsAdded: number;
 }>;
 
+export type PendingOrApprovedProposal = Readonly<{
+  threadId: ThreadId;
+  proposalId: ProposalId;
+  status: "pending" | "approved";
+}>;
+
+/** Proposals that block destructive plan operations. */
+export const pendingOrApprovedProposals = (
+  sidecar: CommentSidecar,
+): readonly PendingOrApprovedProposal[] =>
+  sidecar.threads.flatMap((thread) =>
+    thread.proposals.flatMap((proposal) => {
+      const entity = new CommentProposalEntity(proposal);
+      if (!entity.isAwaitingDecision()) return [];
+      return [
+        {
+          threadId: thread.id,
+          proposalId: proposal.id,
+          status: proposal.status === "approved" ? "approved" : "pending",
+        },
+      ];
+    }),
+  );
+
 type RecordedEvent = Readonly<{
   sidecar: CommentSidecar;
   event: CommentEvent;

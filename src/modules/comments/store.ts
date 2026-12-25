@@ -14,6 +14,7 @@ import {
   commentFailure,
   commentSuccess,
   emptySidecar,
+  type WebhookConfig,
 } from "./model.js";
 import { decodeCommentSidecar } from "./schema.js";
 import { validateWebhookUrl } from "./webhook.js";
@@ -22,6 +23,7 @@ export type CommentsPaths = Readonly<{
   planPath: string;
   sidecarPath: string;
   assetsDir: string;
+  webhookFallback?: WebhookConfig;
 }>;
 
 export const commentsSidecarPath = (

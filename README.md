@@ -64,18 +64,117 @@ Delivery options: `comments webhook set --plan P --url URL [--allow-remote]` reg
 
 ### Connect a watcher
 
-Start the viewer and use its reported port. Use the same `--plan` and optional `--comments` paths in both commands.
+Start the viewer and use its reported port. Use the same `--plan` and optional `--comments` paths in both commands, or use `--project SLUG [--registry FILE]` in both commands when the plan is registered in a project registry.
 
 ```bash
 node dist/bin.js comments serve --plan PLAN_FILE --port 0
 node dist/bin.js comments watch --plan PLAN_FILE --since 0 --register-port VIEWER_PORT
+node dist/bin.js comments serve --project dom --registry registry.json --port 0
+node dist/bin.js comments watch --project dom --registry registry.json --since 0 --register-port VIEWER_PORT
+node dist/bin.js comments serve --registry registry.json --port 0
+node dist/bin.js comments watch --project dom --registry registry.json --since 0 --register-port VIEWER_PORT
 ```
 
 Registered watch polls the sidecar and sends a heartbeat on the same loopback connection about every two seconds. Presence clears when the connection closes or six seconds after the last accepted heartbeat. The watcher emits each nonempty event batch or truncation notification as one `comments.watch` JSON line. Process each batch and save its `data.cursor` for restart. If `data.truncated` is true, reconcile with `comments list`. Keep the stream running and consumed while an agent reads, replies or prepares proposals. Registered watch runs until stopped or a connection or sidecar error occurs. Use `--once` and `--timeout-ms` in the ordinary pull mode.
 
-The served Notes panel reports watcher presence independently of thread content. Each note card keeps even padding and leads with the target title, message text and one relative time, demoting author times to hover/accessibility titles while agent replies keep an accent rule. Resolved cards show a green check with **Done**, and **Resolve**/**Reopen** stays an enabled secondary action. The reply composer uses a paper-plane icon labelled **Send reply** with a distinct disabled state. New item, area and plan notes and replies require a live watcher. A stale submission returns HTTP 503 with `code: "watcher_unavailable"` and leaves the draft available for retry. Reads, Resolve and Reopen work throughout. **Copy prompt** supplies model-agnostic CLI instructions with placeholders for operator-provided values. Offline HTML reports no live watcher and supports local drafting and JSON export for later import. Webhook delivery runs from the CLI or served viewer after a sidecar commit. Exported HTML contains no receiver URL.
+The served viewer tracks the live plan revision from every poll and mutation response and sends that current revision with **Approve**, so a page left open while the plan advances still approves instead of failing with a stale-revision conflict. **Approve**/**Reject** controls disable while a decision request is in flight. Owner decisions commit to the sidecar even when no watcher is connected and show an explicit delivery state — `saved — waiting for agent watcher`, then `agent watcher received event #N` once the registered watcher reports the delivered cursor; duplicate idempotent decisions show the existing state without adding an event. Request failures (revision conflict, connection error, invalid transition, watcher availability for notes/replies) and version save/revert failures appear in a dismissible inline error banner on desktop and mobile instead of a silent no-op or only a header badge.
 
-Security boundaries: embedded JSON escapes `<`, `>`, `&`, U+2028 and U+2029; viewer text renders through `textContent` only (no `innerHTML`); asset routes allow only `^[a-zA-Z0-9._-]+\.png$` inside the confined assets directory; HTML output refuses to overwrite the plan or sidecar.
+The served Notes panel reports watcher presence independently of thread content. Each note card keeps even padding and leads with the target title, message text and one relative time, demoting author times to hover/accessibility titles while agent replies keep an accent rule. Resolved cards show a green check with **Done**, and **Resolve**/**Reopen** stays an enabled secondary action. The reply composer uses a paper-plane icon labelled **Send reply** with a distinct disabled state. New item, area and plan notes and replies require a live watcher. A stale submission returns HTTP 503 with `code: "watcher_unavailable"` and leaves the draft available for retry. Reads, Resolve and Reopen work throughout. **Copy prompt** supplies model-agnostic CLI instructions with placeholders for operator-provided values (single-plan includes the watch command and `versions save|list|show|revert` guidance). Offline HTML reports no live watcher and supports local drafting and JSON export for later import. Webhook delivery runs from the CLI or served viewer after a sidecar commit. Exported HTML contains no receiver URL.
+
+Security boundaries: embedded JSON escapes `<`, `>`, `&`, U+2028 and U+2029; viewer text renders through `textContent` only (no `innerHTML`); asset routes allow only `^[a-zA-Z0-9._-]+\.png$` inside the confined assets directory; version routes validate filename-safe version ids and confine snapshot paths under the resolved versions directory; HTML output refuses to overwrite the plan or sidecar.
+
+### Registry-aware serve and project switcher
+
+`comments serve --registry FILE [--port N]` serves every project in the registry from one `127.0.0.1`-only loopback process. Route layout:
+
+- `GET /` redirects (`302`) to `/p/<activeProject>/`, or to the first registered project when no active project is selected.
+- `GET /p/<slug>/` serves that project's interactive viewer.
+- `GET /api/projects/<slug>/comments` returns the project state (`planRevision`, `eventSeq`, `threads`, `watcherConnected`, `watcherDeliveredSeq`); `POST /api/projects/<slug>/comments` runs the same Schema-decoded create/reply/approve/reject/resolve/reopen actions as single-plan mode.
+- `GET /api/projects/<slug>/assets/<file>.png` serves only allowlisted PNG filenames from that project's confined assets directory.
+- `POST /api/projects/<slug>/watcher` accepts watcher heartbeats and the delivered cursor using that project's scope hash over its plan and sidecar paths. A watcher scope or slug mismatch is rejected.
+- `GET /api/projects/<slug>/versions` returns the project's newest-first version summaries; `POST /api/projects/<slug>/versions` accepts Schema-decoded `{ "action": "save", "label"?: TEXT }` (`versions.saved`) and `{ "action": "revert", "versionId": ID, "expectedRevision": N }` (`versions.reverted`) using that project runtime's resolved plan, sidecar and versions paths and its mutation queue. Save never mutates the live plan or sidecar; revert returns structured errors — `revision_conflict` (HTTP `409`) for a stale expected revision, `invalid_input` (HTTP `400`) for pending/approved proposals or tampered/corrupt snapshots, `not_found` (HTTP `404`) for an unknown version id — leaves the comments sidecar byte-for-byte unchanged and writes only the plan plus the version-store `version.reverted` audit note.
+- An unknown project slug returns HTTP `404` JSON with `error.type: "not_found"`; unknown routes in registry mode return `404` JSON, and legacy single-plan routes are not mounted by the registry server. Version history is available through both these routes and the `versions` CLI commands described below.
+
+The registry must contain at least one project; an empty registry is refused at startup with exit `2` (`invalid_input`), and a missing registry exits `5` (`not_found`). `comments serve --project SLUG [--registry FILE]` and legacy `comments serve --plan FILE [--comments FILE]` keep their single-plan routes (`/`, `/api/comments`, `/api/versions`, `/api/assets/...`, `/api/watcher`) and non-switching title; `--project` mode still shows the project name and attached-agent label in the title capsule. `/api/versions` exposes the same GET list and POST save/revert version API for the single-plan runtime.
+
+In registry mode the floating title capsule displays the active project name and attached-agent label and becomes a project switcher listing every registered project as links to `/p/<slug>/`. Switching projects performs a full page load of the selected project, so only that project's geometry, threads, watcher status and previews are shown; drafts remain in-page only. Each project has its own plan, sidecar, assets directory, versions directory slot, watcher presence, delivered cursor and mutation queue, so comment mutations serialize per project and never read or write another project's files; stopping one project's watcher leaves other projects connected. The project-scoped Copy prompt references the project slug, attached-agent label/instructions, the generated watch command (`comments watch --project SLUG --registry REGISTRY_FILE --since CURSOR --register-port VIEWER_PORT`) and the project-scoped `versions save|list|show|revert` commands.
+
+Registry mode preserves the loopback `Host`/same-host loopback `Origin` checks (`403` on project routes), the per-project asset filename allowlist and confined asset paths, and never embeds webhook URLs or secrets in viewer HTML. The embedded switcher list carries only each project's `slug`, `name` and attached-agent `label`; the active project's own identity/instructions are embedded for its title and Copy prompt, while other projects' agent instructions are never embedded in a project page.
+
+### Viewer History/Versions panel
+
+In served viewers (registry `/p/<slug>/` and single-plan `--plan`/`--project`) the Notes inspector adds a **History** tab with **Save version** and an optional label input, the version list (label, relative time and plan revision) and a per-version **Revert** action. Revert opens a confirmation dialog naming the target version and warning that it restores the saved plan as a new forward revision and is refused while pending or approved proposals exist; confirming sends the current plan revision and reloads the project page on success so restored geometry and revision are displayed. Save/revert errors appear in the inline error banner, and version labels/messages render with `textContent` only. The panel is self-contained inline HTML/CSS/JS with no CDN or new runtime dependency; single-plan mode exposes History/Versions without a project switcher, and every operation targets only the active project's routes. On mobile `390x844` the project switcher and History/Versions controls are reachable inside the bottom sheet/detents with safe-area padding and >=44 px touch targets with no clipping, overlap or background page scroll/zoom; the confirmation dialog uses safe-area padding; desktop `1440x900` layout and mouse gestures are unchanged.
+
+## Projects registry and per-project configuration
+
+`house-plan` can address several plans through one explicit JSON registry. The registry only references existing plan, sidecar and version paths; it never moves or rewrites them. The default path is `~/.local/share/house-plan/registry.json`; pass `--registry FILE` to use another file. Registry writes are atomic (unique temporary sibling plus rename).
+
+```json
+{
+  "schemaVersion": 1,
+  "activeProject": "dom",
+  "projects": [
+    {
+      "slug": "dom",
+      "name": "Dom",
+      "planPath": "/abs/path/plan.houseplan.json",
+      "commentsPath": "/abs/path/plan.houseplan.json.comments.json",
+      "versionsDir": "/abs/path/plan.houseplan.json.versions",
+      "agent": { "label": "Claude", "instructions": "Use metric units" },
+      "watcher": {
+        "registerPort": 7331,
+        "cursorPath": "/abs/path/agent/cursor",
+        "webhook": { "url": "http://127.0.0.1:8787/hook", "allowRemote": false }
+      }
+    }
+  ]
+}
+```
+
+`activeProject`, `commentsPath`, `versionsDir`, `agent.instructions` and all `watcher` fields are optional. `agent.label` and `name` must be non-empty; `slug` is a URL-safe lowercase identifier (`a-z`, `0-9`, hyphen) and must be unique; resolved plan paths must be unique; stored paths are always absolute (`projects add/set` resolve relative inputs). `watcher.registerPort` must be 1–65535 and `watcher.webhook` uses the same loopback-only `http(s)` rule as sidecar webhooks unless `allowRemote` is true. The projects module derives one resolved project path set per entry: `planPath`, sidecar from `commentsPath` or `<planPath>.comments.json`, assets from `<sidecarBase>-assets/`, and versions from `versionsDir` or `<planPath>.versions/`; comments commands, versions commands and the loopback server consume that resolved set instead of re-deriving paths.
+
+```bash
+node dist/bin.js projects add --slug dom --name "Dom" --plan plan.houseplan.json --agent-label Claude --agent-instructions "Use metric units" --register-port 7331 --webhook-url http://127.0.0.1:8787/hook --registry registry.json
+node dist/bin.js projects list --registry registry.json --limit 5 --fields slug,name,paths
+node dist/bin.js projects show --slug dom --registry registry.json
+node dist/bin.js projects set --slug dom --agent-label Codex --agent-instructions "Keep threads short" --register-port 7332 --cursor-path agent/cursor --registry registry.json
+node dist/bin.js projects use --slug dom --registry registry.json
+node dist/bin.js projects remove --slug dom --registry registry.json
+```
+
+`projects add|list|show|set|remove|use` emit the standard JSON envelopes (`projects.added`, `projects.list`, `projects.show`, `projects.updated`, `projects.used`, `projects.removed`) with exit codes `0` success, `2` invalid input/duplicate slug/duplicate plan path/invalid webhook, `5` unknown project or missing registry, `1` internal or write failure. `list`/`show` report per-project attached-agent and watcher settings, `activeProject` and the resolved path set. `projects list` supports bounded retrieval with `--limit N` and projection with `--fields slug,name,planPath,commentsPath,versionsDir,agent,watcher,paths` (a negative limit or unknown field exits `2` `invalid_input`). `remove` deletes only the registry entry and never plan, sidecar or version files; removing the active project clears `activeProject`. `use` sets `activeProject`. Existing sidecar webhook registration keeps working and takes precedence; the registry watcher webhook acts as the fallback when the sidecar has no webhook (clearing the sidecar webhook falls back to it). The CLI stores per-project agent/watcher metadata and generated commands only; it never launches or supervises agent processes.
+
+Comments and versions commands accept exactly one project source: `--project SLUG [--registry FILE]` or legacy `--plan FILE [--comments FILE]`. Passing both, neither, `--project` with `--comments`, or `--plan` with `--registry` exits `2` (`invalid_input`). An unknown slug or missing registry returns a structured error (exit `5` `not_found` for the missing registry/unknown slug, exit `2` `invalid_input` for malformed JSON/schema) without creating files. Legacy `--plan` commands and single-plan data are unchanged.
+
+```bash
+node dist/bin.js comments list --project dom --registry registry.json
+node dist/bin.js comments reply --project dom --registry registry.json --thread THREAD --message "Proposal follows"
+node dist/bin.js comments watch --project dom --registry registry.json --since 0 --register-port 7331
+```
+
+## Version history and safe revert
+
+`versions save|list|show|revert` manage immutable project snapshots. Every command accepts exactly one project source: `--project SLUG [--registry FILE]` or `--plan FILE [--comments FILE]`, resolved through the same shared project resolver as comments commands.
+
+- `versions save --project SLUG [--registry FILE] [--label TEXT]` / `versions save --plan FILE [--comments FILE] [--label TEXT]` writes an immutable snapshot directory under `<versionsDir>/<versionId>/` (default `<planPath>.versions/<versionId>/`) containing `plan.houseplan.json` (exact live plan bytes), `comments.json` (exact live sidecar bytes, or an empty schema v1 sidecar when the sidecar is missing) and `manifest.json`. The plan must decode as a HousePlan and validate without error diagnostics. The manifest stores `schemaVersion: 1`, `id`, optional `label`, `createdAt`, `planRevision`, `planFile`, `commentsFile` and SHA-256 `checksums` for both files. Version ids are sortable, unique and filename-safe. Saving never changes live plan or sidecar bytes or the plan revision.
+- `versions list` returns `versions.list` summaries newest first and ignores only non-snapshot entries (the `reverts` directory and dot-prefixed staging entries). `versions list` supports bounded retrieval with `--limit N` and projection with `--fields id,label,createdAt,planRevision` (a negative limit or unknown field exits `2` `invalid_input`). `versions show --version ID` returns the manifest and snapshot paths. An unknown version id returns `not_found` (exit `5`); unsafe ids are rejected with `invalid_input` (exit `2`).
+- `versions revert --version ID --expected-revision N` verifies the snapshot's file checksums, decodes and validates the snapshot plan, requires `--expected-revision` to match the live plan revision, asks the comments module's pending/approved proposal guard query, and restores the snapshot plan content as a new forward revision (`currentRevision + 1`) through the atomic plan write. The live comments sidecar, threads and event log stay byte-for-byte untouched: the snapshot's comments copy is never restored, and the revert writes no comment event or webhook. Revert is refused without writing when `--expected-revision` is stale (`revision_conflict`, exit `5`), the version id is unknown (`not_found`, exit `5`), the snapshot is tampered/corrupt/invalid (`invalid_input`, exit `2`), or any thread has a pending or approved proposal (`invalid_input`, exit `2`); it is allowed once proposals are rejected, superseded or applied.
+- Revert records a `version.reverted` audit note in the version store at `<versionsDir>/reverts/<revertId>.json` (not in the comments sidecar) with `schemaVersion: 1`, `id`, `type: "version.reverted"`, `versionId`, `fromRevision`, `toRevision`, `createdAt` and `planSha256` (checksum of the restored plan file content). The note is returned in the `versions.reverted` envelope together with `versionId`, `fromRevision`, `toRevision`, `planRevision`, `planPath`, `versionDir` and `auditNotePath`. Because the audit note lives outside the sidecar event log, sidecar schema v1, `CommentEvent`, `eventSeq`, the watcher delivered cursor and webhook event types are unchanged, `comments watch` emits no version events, and an older binary can still read the sidecar after a revert.
+- If the audit note cannot be written after the plan write, revert exits `1` (`internal`) with explicit recovery guidance naming the new plan revision and does not claim atomicity: the plan is already restored at that revision and the sidecar is unchanged; fix the versions directory and record the audit note manually or save a new version instead of repeating revert with the stale `--expected-revision`.
+
+```bash
+node dist/bin.js versions save --plan plan.houseplan.json --label "Before kitchen"
+node dist/bin.js versions save --project dom --registry registry.json --label "Review baseline"
+node dist/bin.js versions list --plan plan.houseplan.json --limit 5 --fields id,label,planRevision
+node dist/bin.js versions show --plan plan.houseplan.json --version 20260101T000000000Z-a1b2c3d4
+node dist/bin.js versions revert --plan plan.houseplan.json --version 20260101T000000000Z-a1b2c3d4 --expected-revision 3
+```
+
+All version commands emit the standard JSON envelopes (`versions.saved`, `versions.list`, `versions.show`, `versions.reverted`) with exit codes `0` success, `2` invalid input/tampered snapshot/pending or approved proposals, `5` revision conflict or unknown version, `1` internal or audit-note write failure.
+
+The served viewer uses the same version service through `GET/POST /api/versions` (single-plan) or `GET/POST /api/projects/<slug>/versions` (registry). Each project's version operations resolve that project's plan, sidecar and versions paths and serialize through its own runtime mutation queue, so saving or reverting one project never reads or writes another project's files, and version contents are fetched on demand rather than embedded in viewer HTML. Version routes preserve the loopback `Host`/same-host loopback `Origin` checks, validate slug and filename-safe version ids, and confine snapshot and audit-note writes inside the resolved versions directory.
+
+Rollback and security notes: registry files, `<versionsDir>/<versionId>/` snapshots and `<versionsDir>/reverts/` audit notes live outside the comments sidecar schema and event log, so code rollback or restarting an older binary leaves them readable or simply unused, and existing sidecar schema v1 data needs no migration. Rolling back code does not undo a plan revert that was already written — save/restore a version or apply an explicit plan change instead. Comments threads and the comments sidecar stay byte-for-byte unchanged across a revert, and non-interactive SVG/PNG renders are unchanged.
 
 ## Modify a plan
 

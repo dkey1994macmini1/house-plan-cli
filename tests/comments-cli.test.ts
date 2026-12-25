@@ -1,11 +1,12 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  commentEventTypes,
   commentsPathsFor,
   WatcherRegistration,
 } from "../src/modules/comments/index.js";
@@ -1050,6 +1051,209 @@ describe("comments CLI watch and serve", () => {
     }
   }, 18000);
 
+  it("reports the watcher delivered cursor to the served viewer after emitting an event batch", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-delivery-");
+    const { planPath } = await makePlan(groundOperations(), directory);
+    const serving = spawn(
+      process.execPath,
+      [bin, "comments", "serve", "--plan", planPath, "--port", "0"],
+      { cwd: root },
+    );
+    let watching: ReturnType<typeof spawn> | undefined;
+    try {
+      let serverOutput = "";
+      serving.stdout.on("data", (chunk) => {
+        serverOutput += String(chunk);
+      });
+      await waitForCondition(() => serverOutput.includes("\n"));
+      const { url, port } = JSON.parse(serverOutput.trim()).data as {
+        url: string;
+        port: number;
+      };
+      const endpoint = new URL("/api/comments", url);
+      const state = async () =>
+        (await (await fetch(endpoint)).json()).data as {
+          watcherConnected: boolean;
+          watcherDeliveredSeq: number | null;
+          eventSeq: number;
+          planRevision: number;
+        };
+      watching = spawn(
+        process.execPath,
+        [
+          bin,
+          "comments",
+          "watch",
+          "--plan",
+          planPath,
+          "--since",
+          "0",
+          "--register-port",
+          String(port),
+        ],
+        { cwd: root },
+      );
+      let eventOutput = "";
+      watching.stdout?.on("data", (chunk) => {
+        eventOutput += String(chunk);
+      });
+      await waitForCondition(
+        async () => (await state()).watcherConnected === true,
+      );
+      expect((await state()).watcherDeliveredSeq).toBeNull();
+      const created = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          target: { kind: "plan" },
+          text: "Delivered event",
+        }),
+      });
+      expect(created.status).toBe(201);
+      await waitForCondition(() => eventOutput.includes("thread.created"));
+      await waitForCondition(
+        async () => (await state()).watcherDeliveredSeq === 1,
+      );
+      expect(await state()).toMatchObject({
+        watcherConnected: true,
+        watcherDeliveredSeq: 1,
+        eventSeq: 1,
+      });
+      const sidecar = JSON.parse(
+        await readFile(`${planPath}.comments.json`, "utf8"),
+      ) as {
+        eventSeq: number;
+        events: Array<{ seq: number; type: string }>;
+      };
+      expect(sidecar.eventSeq).toBe(1);
+      expect(sidecar.events.map((event) => event.type)).toEqual([
+        "thread.created",
+      ]);
+    } finally {
+      watching?.kill();
+      serving.kill();
+    }
+  }, 15000);
+
+  it("keeps comments watch event types and sidecar bytes unchanged across a version revert", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-watch-revert-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    expect(
+      (
+        await runCli(
+          "comments",
+          "import",
+          "--plan",
+          planPath,
+          "--input",
+          exportPath,
+        )
+      ).status,
+    ).toBe(0);
+    const sidecarPath = `${planPath}.comments.json`;
+    const sidecarBytes = await readFile(sidecarPath);
+    const saved = parseOk<{ id: string }>(
+      await runCli("versions", "save", "--plan", planPath),
+      "save version",
+    );
+    expect(saved.id).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]*$/u);
+    const opsPath = join(directory, "relabel-sofa.json");
+    await writeFile(
+      opsPath,
+      JSON.stringify([
+        {
+          kind: "object.upsert",
+          level: "ground",
+          entity: {
+            name: "sofa",
+            label: "Sectional sofa",
+            center: { x: 300, y: 180 },
+            width: 220,
+            depth: 90,
+            rotation: 0,
+          },
+        },
+      ]),
+      "utf8",
+    );
+    const applied = await runCli(
+      "apply",
+      "--plan",
+      planPath,
+      "--input",
+      opsPath,
+      "--expected-revision",
+      "1",
+    );
+    expect(applied.status, applied.stderr).toBe(0);
+    const reverted = parseOk<{ toRevision: number }>(
+      await runCli(
+        "versions",
+        "revert",
+        "--plan",
+        planPath,
+        "--version",
+        saved.id,
+        "--expected-revision",
+        "2",
+      ),
+      "revert version",
+    );
+    expect(reverted.toRevision).toBe(3);
+    expect((await readFile(sidecarPath)).equals(sidecarBytes)).toBe(true);
+    expect(commentEventTypes).toEqual([
+      "thread.created",
+      "thread.replied",
+      "thread.resolved",
+      "thread.reopened",
+      "proposal.created",
+      "proposal.approved",
+      "proposal.rejected",
+      "proposal.applied",
+    ]);
+    const sidecar = JSON.parse(sidecarBytes.toString("utf8")) as {
+      eventSeq: number;
+      events: Array<{ type: string }>;
+    };
+    expect(sidecar.eventSeq).toBe(1);
+    expect(sidecar.events.map((event) => event.type)).toEqual([
+      "thread.created",
+    ]);
+    const watched = parseOk<{
+      cursor: number;
+      events: unknown[];
+      timedOut: boolean;
+    }>(
+      await runCli(
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--since",
+        "1",
+        "--timeout-ms",
+        "100",
+        "--once",
+      ),
+      "watch after revert",
+    );
+    expect(watched).toMatchObject({
+      cursor: 1,
+      events: [],
+      timedOut: true,
+    });
+  }, 15000);
+
   it("supports --once immediate events and waiting wakeup via watch", async () => {
     const directory = await makeTempDirectory("house-plan-cli-watch-");
     const { planPath, levelIds, roomId } = await makePlan(
@@ -1267,6 +1471,185 @@ describe("comments CLI watch and serve", () => {
     expect(exitCode, Buffer.concat(stderrChunks).toString("utf8")).toBe(0);
   }, 15000);
 
+  it("serves every registered project from one loopback server with project routes, redirect and scoped watcher", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-serve-registry-");
+    const domDir = join(directory, "dom");
+    const cabinDir = join(directory, "cabin");
+    await mkdir(domDir, { recursive: true });
+    await mkdir(cabinDir, { recursive: true });
+    const { planPath: domPlan } = await makePlan(groundOperations(), domDir);
+    const { planPath: cabinPlan } = await makePlan(
+      groundOperations(),
+      cabinDir,
+    );
+    const registryPath = join(directory, "registry.json");
+    await writeFile(
+      registryPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        activeProject: "cabin",
+        projects: [
+          {
+            slug: "dom",
+            name: "Dom",
+            planPath: domPlan,
+            agent: { label: "Claude" },
+            watcher: {},
+          },
+          {
+            slug: "cabin",
+            name: "Cabin",
+            planPath: cabinPlan,
+            agent: { label: "Codex", instructions: "Keep rooms small" },
+            watcher: {},
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const serving = spawn(
+      process.execPath,
+      [bin, "comments", "serve", "--registry", registryPath, "--port", "0"],
+      { cwd: root },
+    );
+    let watching: ReturnType<typeof spawn> | undefined;
+    const stderrChunks: Buffer[] = [];
+    serving.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+    try {
+      let serverOutput = "";
+      serving.stdout.on("data", (chunk) => {
+        serverOutput += String(chunk);
+      });
+      await waitForCondition(() => serverOutput.includes("\n"));
+      const ready = JSON.parse(serverOutput.trim()) as {
+        ok: boolean;
+        data: {
+          url: string;
+          host: string;
+          port: number;
+          registry: string;
+          activeProject: string | null;
+          projects: Array<{
+            slug: string;
+            name: string;
+            paths: { planPath: string; versionsDir: string };
+          }>;
+        };
+      };
+      expect(ready.ok).toBe(true);
+      expect(ready.data.host).toBe("127.0.0.1");
+      expect(ready.data.registry).toBe(registryPath);
+      expect(ready.data.activeProject).toBe("cabin");
+      expect(ready.data.projects.map((project) => project.slug)).toEqual([
+        "dom",
+        "cabin",
+      ]);
+      expect(ready.data.projects[0]?.paths.versionsDir).toBe(
+        `${domPlan}.versions`,
+      );
+
+      const redirect = await fetch(ready.data.url, { redirect: "manual" });
+      expect(redirect.status).toBe(302);
+      expect(redirect.headers.get("location")).toBe("/p/cabin/");
+
+      const page = await fetch(`${ready.data.url}p/dom/`);
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain('data-house-plan-viewer="1"');
+      expect(html).toContain('id="project-switcher"');
+      expect(html).toContain('href="/p/cabin/"');
+      expect(html).toContain("Claude");
+
+      const domEndpoint = new URL("/api/projects/dom/comments", ready.data.url);
+      const cabinEndpoint = new URL(
+        "/api/projects/cabin/comments",
+        ready.data.url,
+      );
+      const state = async (endpoint: URL) =>
+        (await (await fetch(endpoint)).json()).data as {
+          watcherConnected: boolean;
+          watcherDeliveredSeq: number | null;
+          threads: unknown[];
+        };
+      expect((await state(domEndpoint)).watcherConnected).toBe(false);
+      expect((await state(cabinEndpoint)).watcherConnected).toBe(false);
+
+      const unknown = await fetch(
+        `${ready.data.url}api/projects/missing/comments`,
+      );
+      expect(unknown.status).toBe(404);
+      expect(await unknown.json()).toMatchObject({
+        ok: false,
+        error: { type: "not_found" },
+      });
+
+      watching = spawn(
+        process.execPath,
+        [
+          bin,
+          "comments",
+          "watch",
+          "--project",
+          "dom",
+          "--registry",
+          registryPath,
+          "--since",
+          "0",
+          "--register-port",
+          String(ready.data.port),
+        ],
+        { cwd: root },
+      );
+      await waitForCondition(
+        async () => (await state(domEndpoint)).watcherConnected === true,
+      );
+      expect((await state(cabinEndpoint)).watcherConnected).toBe(false);
+      watching.kill();
+      watching = undefined;
+    } finally {
+      watching?.kill();
+      serving.kill("SIGTERM");
+    }
+  }, 20000);
+
+  it("refuses an empty project registry at startup with a structured error", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-empty-registry-");
+    const registryPath = join(directory, "registry.json");
+    await writeFile(
+      registryPath,
+      JSON.stringify({ schemaVersion: 1, projects: [] }),
+      "utf8",
+    );
+    const refused = parseError(
+      await runCli(
+        "comments",
+        "serve",
+        "--registry",
+        registryPath,
+        "--port",
+        "0",
+      ),
+      "empty registry serve",
+    );
+    expect(refused.status).toBe(2);
+    expect(refused.error.type).toBe("invalid_input");
+    expect(refused.error.message).toContain("no projects");
+
+    const missing = parseError(
+      await runCli(
+        "comments",
+        "serve",
+        "--registry",
+        join(directory, "missing-registry.json"),
+        "--port",
+        "0",
+      ),
+      "missing registry serve",
+    );
+    expect(missing.status).toBe(5);
+    expect(missing.error.type).toBe("not_found");
+  });
+
   it("supports custom --comments sidecar paths and asset directories", async () => {
     const directory = await makeTempDirectory(
       "house-plan-cli-custom-comments-",
@@ -1429,6 +1812,7 @@ describe("comments CLI watch and serve", () => {
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
+      "comments serve --registry FILE [--port N]",
       "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
       "comments webhook show --plan FILE [--comments FILE]",
       "comments webhook clear --plan FILE [--comments FILE]",

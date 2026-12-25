@@ -29,6 +29,7 @@ import {
 } from "../src/modules/comments/store.js";
 import { savePlan } from "../src/modules/filesystem/plan-file.js";
 import { groundPlan, threadId } from "./comments-fixture.js";
+import { versionsServicePort } from "./versions-port.js";
 
 type JsonResult = Readonly<{
   status: number;
@@ -401,7 +402,11 @@ describe("loopback comments serve", () => {
     const plan = groundPlan();
     await savePlan(planPath, plan);
     const paths = commentsPathsFor(planPath);
-    const server = await startCommentsServer({ paths, port: 0 });
+    const server = await startCommentsServer({
+      paths,
+      versions: versionsServicePort,
+      port: 0,
+    });
     return { directory, planPath, plan, paths, server };
   };
 
@@ -763,6 +768,242 @@ describe("loopback comments serve", () => {
         "89504e470d0a1a0a",
       );
     } finally {
+      await server.close();
+    }
+  });
+
+  it("commits owner decisions offline and exposes watcher presence and delivered cursor in state", async () => {
+    const { plan, paths, server } = await setup();
+    try {
+      const levelId = plan.levels[0]?.id ?? "";
+      const post = (body: object) =>
+        send(server.port, "/api/comments", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const proposalOps = [
+        {
+          kind: "object.upsert",
+          level: "ground",
+          entity: {
+            name: "sofa",
+            label: "Sofa v2",
+            center: { x: 300, y: 180 },
+            width: 220,
+            depth: 90,
+            rotation: 0,
+          },
+        },
+      ];
+      const created = await createCommentOnDisk(paths, {
+        target: {
+          kind: "area",
+          levelId,
+          boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        },
+        text: "Move sofa",
+      });
+      const proposed = await proposeCommentOnDisk(paths, {
+        threadId: created.thread.id,
+        rawOperations: proposalOps,
+        expectedRevision: plan.revision,
+        message: "Sofa v2",
+      });
+      const stateBefore = JSON.parse(
+        (await send(server.port, "/api/comments")).body,
+      ) as {
+        data: {
+          watcherConnected: boolean;
+          watcherDeliveredSeq: number | null;
+          eventSeq: number;
+        };
+      };
+      expect(stateBefore.data.watcherConnected).toBe(false);
+      expect(stateBefore.data.watcherDeliveredSeq).toBeNull();
+      expect(stateBefore.data.eventSeq).toBe(2);
+
+      const approved = await post({
+        action: "approve",
+        threadId: created.thread.id,
+        proposalId: proposed.proposal.id,
+        baseRevision: plan.revision,
+      });
+      expect(approved.status).toBe(200);
+      const approvedBody = JSON.parse(approved.body) as {
+        data: {
+          proposal: { status: string };
+          idempotent: boolean;
+          eventSeq: number;
+          planRevision: number;
+          watcherConnected: boolean;
+          watcherDeliveredSeq: number | null;
+        };
+      };
+      expect(approvedBody.data.proposal.status).toBe("approved");
+      expect(approvedBody.data.idempotent).toBe(false);
+      expect(approvedBody.data.eventSeq).toBe(3);
+      expect(approvedBody.data.planRevision).toBe(plan.revision);
+      expect(approvedBody.data.watcherConnected).toBe(false);
+      expect(approvedBody.data.watcherDeliveredSeq).toBeNull();
+
+      const replayed = await post({
+        action: "approve",
+        threadId: created.thread.id,
+        proposalId: proposed.proposal.id,
+        baseRevision: plan.revision,
+      });
+      expect(replayed.status).toBe(200);
+      const replayedBody = JSON.parse(replayed.body) as {
+        data: {
+          proposal: { status: string };
+          idempotent: boolean;
+          eventSeq: number;
+        };
+      };
+      expect(replayedBody.data.proposal.status).toBe("approved");
+      expect(replayedBody.data.idempotent).toBe(true);
+      expect(replayedBody.data.eventSeq).toBe(3);
+      const afterReplay = await loadSidecarFile(paths.sidecarPath);
+      expect(afterReplay.events.map((event) => event.seq)).toEqual([1, 2, 3]);
+      expect(afterReplay.threads[0]?.proposals[0]?.status).toBe("approved");
+
+      const secondThread = await createCommentOnDisk(paths, {
+        target: { kind: "plan" },
+        text: "Second decision",
+      });
+      const secondProposal = await proposeCommentOnDisk(paths, {
+        threadId: secondThread.thread.id,
+        rawOperations: proposalOps,
+        expectedRevision: plan.revision,
+        message: "Sofa v3",
+      });
+      const rejected = await post({
+        action: "reject",
+        threadId: secondThread.thread.id,
+        proposalId: secondProposal.proposal.id,
+        baseRevision: plan.revision,
+      });
+      expect(rejected.status).toBe(200);
+      const rejectedBody = JSON.parse(rejected.body) as {
+        data: {
+          proposal: { status: string };
+          idempotent: boolean;
+          watcherConnected: boolean;
+          watcherDeliveredSeq: number | null;
+        };
+      };
+      expect(rejectedBody.data.proposal.status).toBe("rejected");
+      expect(rejectedBody.data.idempotent).toBe(false);
+      expect(rejectedBody.data.watcherConnected).toBe(false);
+      expect(rejectedBody.data.watcherDeliveredSeq).toBeNull();
+      const replayedReject = await post({
+        action: "reject",
+        threadId: secondThread.thread.id,
+        proposalId: secondProposal.proposal.id,
+        baseRevision: plan.revision,
+      });
+      const replayedRejectBody = JSON.parse(replayedReject.body) as {
+        data: { idempotent: boolean };
+      };
+      expect(replayedRejectBody.data.idempotent).toBe(true);
+      const persisted = await loadSidecarFile(paths.sidecarPath);
+      expect(
+        persisted.threads
+          .find((thread) => thread.id === secondThread.thread.id)
+          ?.proposals.find(
+            (proposal) => proposal.id === secondProposal.proposal.id,
+          )?.status,
+      ).toBe("rejected");
+      expect(
+        persisted.events.filter((event) => event.type === "proposal.rejected"),
+      ).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("records the watcher delivered cursor per scope and rejects mismatched scopes", async () => {
+    const { directory, plan, paths, server } = await setup();
+    const watcher = new WatcherRegistration(paths, server.port);
+    const wrongScope = new WatcherRegistration(
+      commentsPathsFor(join(directory, "other.houseplan.json")),
+      server.port,
+    );
+    try {
+      const levelId = plan.levels[0]?.id ?? "";
+      const created = await createCommentOnDisk(paths, {
+        target: {
+          kind: "area",
+          levelId,
+          boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        },
+        text: "Decide me",
+      });
+      const proposed = await proposeCommentOnDisk(paths, {
+        threadId: created.thread.id,
+        rawOperations: [
+          {
+            kind: "object.upsert",
+            level: "ground",
+            entity: {
+              name: "sofa",
+              label: "Sofa v2",
+              center: { x: 300, y: 180 },
+              width: 220,
+              depth: 90,
+              rotation: 0,
+            },
+          },
+        ],
+        expectedRevision: plan.revision,
+        message: "Sofa v2",
+      });
+      const approved = await send(server.port, "/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "approve",
+          threadId: created.thread.id,
+          proposalId: proposed.proposal.id,
+          baseRevision: plan.revision,
+        }),
+      });
+      const eventSeq = (
+        JSON.parse(approved.body) as { data: { eventSeq: number } }
+      ).data.eventSeq;
+      expect(eventSeq).toBe(3);
+      const signal = new AbortController().signal;
+      const state = async () =>
+        (
+          JSON.parse((await send(server.port, "/api/comments")).body) as {
+            data: {
+              watcherConnected: boolean;
+              watcherDeliveredSeq: number | null;
+            };
+          }
+        ).data;
+
+      await watcher.heartbeat(signal);
+      expect(await state()).toMatchObject({
+        watcherConnected: true,
+        watcherDeliveredSeq: null,
+      });
+      await watcher.reportDelivered(eventSeq, signal);
+      expect(await state()).toMatchObject({
+        watcherConnected: true,
+        watcherDeliveredSeq: eventSeq,
+      });
+      await watcher.reportDelivered(1, signal);
+      expect((await state()).watcherDeliveredSeq).toBe(eventSeq);
+
+      await expect(
+        wrongScope.reportDelivered(eventSeq + 1, signal),
+      ).rejects.toMatchObject({ type: "invalid_input" });
+      expect((await state()).watcherDeliveredSeq).toBe(eventSeq);
+    } finally {
+      watcher.close();
+      wrongScope.close();
       await server.close();
     }
   });
