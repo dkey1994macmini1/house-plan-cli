@@ -158,6 +158,42 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .btn:hover{border-color:#b9b4ac}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn:disabled{opacity:.55;cursor:default}
+.sheet-handle{display:none}
+.sheet-close{display:none}
+.gesture-hint{display:none}
+@media (max-width: 767px), (max-height: 500px){
+.float-title{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
+.level-view{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(82px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
+.stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
+.dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));overflow-x:auto;z-index:14}
+.inspector,.popover{background:var(--glass);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border:1px solid var(--line);box-shadow:0 18px 50px rgba(0,0,0,0.18);overscroll-behavior:contain}
+.inspector{top:auto;left:0;right:0;bottom:calc(72px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px));width:auto;max-width:none;height:55vh;max-height:calc(100vh - 90px - var(--keyboard-offset,0px));border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+.inspector[data-detent="half"]{height:55vh}
+.inspector[data-detent="full"]{height:90vh}
+.sheet-handle{display:flex;align-items:center;justify-content:center;height:24px;padding-top:8px;flex:none;touch-action:none;cursor:grab}
+.sheet-handle span{width:38px;height:4px;border-radius:999px;background:rgba(29,29,31,0.22)}
+.sheet-close{display:inline-flex;width:44px;height:44px;align-items:center;justify-content:center;border:0;background:transparent;color:var(--muted);font-size:18px;border-radius:999px;cursor:pointer}
+.gesture-hint{display:flex;position:fixed;top:calc(80px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));z-index:9;align-items:center;gap:8px;padding:8px 12px;border-radius:14px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,0.06);font-size:12px;color:var(--muted)}
+.gesture-hint span{flex:1;min-width:0}
+.gesture-hint[hidden]{display:none}
+.popover{left:calc(8px + env(safe-area-inset-left,0px)) !important;right:calc(8px + env(safe-area-inset-right,0px)) !important;top:auto !important;bottom:calc(8px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px)) !important;width:auto;max-width:none;max-height:calc(70vh - var(--keyboard-offset,0px));overflow-y:auto;margin:0;border-radius:22px;padding:14px calc(14px + env(safe-area-inset-left,0px)) calc(14px + env(safe-area-inset-bottom,0px)) calc(14px + env(safe-area-inset-right,0px))}
+}
+@media (max-height: 500px) and (orientation: landscape){
+.inspector,.inspector[data-detent="half"],.inspector[data-detent="full"]{top:0;right:0;bottom:var(--keyboard-offset,0px);left:auto;width:min(360px, 55vw);max-width:none;height:auto;max-height:none;border-radius:18px 0 0 18px;padding-bottom:env(safe-area-inset-bottom,0px);padding-right:calc(10px + env(safe-area-inset-right,0px))}
+.sheet-handle{display:none}
+.level-view{padding-right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
+.stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
+#canvas:not(.inspector-closed) ~ .dock{left:calc((100vw - min(360px, 55vw)) / 2);max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
+#canvas:not(.inspector-closed) ~ .float-title{max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
+.gesture-hint{right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
+}
+@media (pointer: coarse), (max-width: 767px), (max-height: 500px){
+.dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.menu-item,.more,.send{min-height:44px;min-width:44px}
+.composer input,.popover textarea{font-size:16px}
+.composer input{min-height:44px}
+.dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.menu-item:active,.more:active,.send:active{background:rgba(29,29,31,0.08)}
+.dock-btn:focus-visible,.pill:focus-visible,.tabs button:focus-visible,.chip:focus-visible,.btn:focus-visible,.btn-s:focus-visible,.menu-item:focus-visible,.more:focus-visible,.send:focus-visible,.composer input:focus-visible,.popover textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+}
 `;
 
 const watcherPrompt = [
@@ -200,6 +236,180 @@ const viewerCoreScript = `
   };
   var svgStates = {};
   var pendingTarget = null;
+  var MOBILE_MEDIA_QUERY = "(max-width: 767px), (max-height: 500px)";
+  var TOUCH_SLOP = 10;
+  var isMobile = false;
+  var mobileQuery = null;
+  var sheetDetent = "half";
+  var hintDismissed = false;
+  var popoverAnchor = null;
+  var suppressClickUntil = 0;
+  var responsiveCancelers = [];
+
+  function createPointerTracker(){
+    var active = {};
+    return {
+      add: function(id, info){ active[String(id)] = info; },
+      get: function(id){ return active[String(id)] || null; },
+      remove: function(id){ var key = String(id); var found = active[key] || null; delete active[key]; return found; },
+      count: function(){ return Object.keys(active).length; },
+      each: function(callback){ Object.keys(active).forEach(function(key){ callback(active[key]); }); },
+      clear: function(){ active = {}; }
+    };
+  }
+  function cancelEvent(event){
+    if (event && typeof event.preventDefault === "function") event.preventDefault();
+  }
+  function capturePointer(target, pointerId){
+    if (!target) return false;
+    try { target.setPointerCapture(pointerId); return true; } catch (error) { warnIgnored("pointer capture", error); return false; }
+  }
+  function releasePointer(target, pointerId){
+    if (!target) return;
+    try { target.releasePointerCapture(pointerId); } catch (error) { warnIgnored("pointer release", error); }
+  }
+  function isTouchPointer(event){ return !!event && event.pointerType === "touch"; }
+  function mobileMediaQuery(){
+    if (typeof window.matchMedia !== "function") return null;
+    return window.matchMedia(MOBILE_MEDIA_QUERY);
+  }
+  function evaluateMobileLayout(){
+    if (!mobileQuery) mobileQuery = mobileMediaQuery();
+    isMobile = !!(mobileQuery && mobileQuery.matches === true);
+    return isMobile;
+  }
+  function setSheetOpen(open){
+    var drawer = document.getElementById("notes-drawer");
+    var stage = document.getElementById("canvas");
+    if (drawer) drawer.classList.toggle("collapsed", !open);
+    if (stage) stage.classList.toggle("inspector-closed", !open);
+  }
+  function isSheetOpen(){
+    var drawer = document.getElementById("notes-drawer");
+    return drawer ? !drawer.classList.contains("collapsed") : false;
+  }
+  function setSheetDetent(detent){
+    sheetDetent = detent || "half";
+    var drawer = document.getElementById("notes-drawer");
+    if (drawer) drawer.setAttribute("data-detent", sheetDetent);
+  }
+  function updateGestureHint(){
+    var hint = document.getElementById("gesture-hint");
+    if (!hint) return;
+    var show = isMobile && !hintDismissed;
+    if (show) { hint.hidden = false; hint.removeAttribute("hidden"); }
+    else { hint.hidden = true; hint.setAttribute("hidden", ""); }
+  }
+  function placePopover(){
+    if (!popover) return;
+    if (isMobile) { popover.style.left = ""; popover.style.top = ""; return; }
+    if (!popoverAnchor) return;
+    var left = Math.min(Math.max(12, popoverAnchor.x + 10), Math.max(12, window.innerWidth - 334));
+    var top = Math.min(Math.max(12, popoverAnchor.y + 10), Math.max(12, window.innerHeight - 300));
+    popover.style.left = left + "px";
+    popover.style.top = top + "px";
+  }
+  function repositionPopover(){ if (noteOpen) placePopover(); }
+  function setRootStyle(name, value){
+    var root = document.documentElement;
+    if (root && root.style && typeof root.style.setProperty === "function") root.style.setProperty(name, value);
+  }
+  function keyboardOffset(){
+    var vv = window.visualViewport;
+    if (!vv || typeof vv.height !== "number") return 0;
+    var layoutHeight = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+    if (layoutHeight <= 0) return 0;
+    var visibleBottom = (vv.offsetTop || 0) + vv.height;
+    var offset = Math.round(layoutHeight - visibleBottom);
+    return offset > 0 ? offset : 0;
+  }
+  function applyVisualViewport(){
+    var offset = isMobile ? keyboardOffset() : 0;
+    setRootStyle("--keyboard-offset", offset + "px");
+    var body = document.body;
+    if (body && body.classList) body.classList.toggle("keyboard-open", offset > 0);
+  }
+  function cancelResponsiveGestures(){
+    responsiveCancelers.forEach(function(cancel){
+      try { cancel(); } catch (error) { warnIgnored("gesture cancel", error); }
+    });
+  }
+  function applyResponsiveLayout(fromChange){
+    evaluateMobileLayout();
+    var root = document.documentElement;
+    if (root && root.classList) root.classList.toggle("mobile-viewer", isMobile);
+    if (!fromChange) {
+      if (isMobile) { setSheetOpen(false); setSheetDetent("half"); }
+      else setSheetOpen(true);
+    } else {
+      if (isMobile) setSheetDetent(sheetDetent || "half");
+      else setSheetOpen(true);
+      cancelResponsiveGestures();
+    }
+    setSheetDetent(sheetDetent);
+    updateGestureHint();
+    repositionPopover();
+    applyVisualViewport();
+  }
+  function wireResponsive(){
+    mobileQuery = mobileMediaQuery();
+    if (mobileQuery && typeof mobileQuery.addEventListener === "function") {
+      mobileQuery.addEventListener("change", function(){ applyResponsiveLayout(true); });
+    }
+    var vv = window.visualViewport;
+    if (vv && typeof vv.addEventListener === "function") {
+      vv.addEventListener("resize", applyVisualViewport);
+      vv.addEventListener("scroll", applyVisualViewport);
+    }
+    evaluateMobileLayout();
+    applyResponsiveLayout(false);
+  }
+  function setupSheetHandle(handle){
+    var tracker = createPointerTracker();
+    var drag = null;
+    var SHEET_DISMISS_DISTANCE = 90;
+    var SHEET_DETENT_STEP = 40;
+    function allowPointer(event){ return !event || event.pointerType === undefined || event.pointerType === "touch"; }
+    function settleSheetSwipe(deltaY){
+      if (deltaY >= SHEET_DISMISS_DISTANCE) { setSheetOpen(false); setSheetDetent("half"); return; }
+      if (deltaY <= -SHEET_DETENT_STEP) { setSheetDetent("full"); return; }
+      if (deltaY >= SHEET_DETENT_STEP) {
+        if (sheetDetent === "full") setSheetDetent("half");
+        else { setSheetOpen(false); setSheetDetent("half"); }
+      }
+    }
+    function beginSheetHandleDrag(event){
+      if (!isMobile || !allowPointer(event)) return;
+      if (isTouchPointer(event)) cancelEvent(event);
+      if (tracker.count() > 0) return;
+      tracker.add(event.pointerId, { pointerId: event.pointerId, clientY: event.clientY });
+      drag = { pointerId: event.pointerId, startY: event.clientY, moved: false, captured: false };
+    }
+    function continueSheetHandleDrag(event){
+      var info = tracker.get(event.pointerId);
+      if (!info || !drag) return;
+      if (isTouchPointer(event)) cancelEvent(event);
+      info.clientY = event.clientY;
+      if (!drag.moved && Math.abs(event.clientY - drag.startY) > 4) {
+        drag.moved = true;
+        drag.captured = capturePointer(handle, event.pointerId);
+      }
+    }
+    function finishSheetHandleDrag(event, cancelled){
+      var info = tracker.remove(event.pointerId);
+      if (!info) return;
+      var finished = drag && drag.pointerId === event.pointerId ? drag : null;
+      drag = null;
+      if (finished && finished.captured) releasePointer(handle, finished.pointerId);
+      if (cancelled || !finished) return;
+      settleSheetSwipe(event.clientY - finished.startY);
+    }
+    handle.addEventListener("pointerdown", beginSheetHandleDrag);
+    handle.addEventListener("pointermove", continueSheetHandleDrag);
+    handle.addEventListener("pointerup", function(event){ finishSheetHandleDrag(event, false); });
+    handle.addEventListener("pointercancel", function(event){ finishSheetHandleDrag(event, true); });
+    responsiveCancelers.push(function(){ tracker.clear(); drag = null; });
+  }
 
   function make(tag, className, text){
     var node = document.createElement(tag);
@@ -257,9 +467,10 @@ const viewerCoreScript = `
     if (window.CSS && CSS.escape) return CSS.escape(value);
     return String(value).replace(/["\\\\]/g, "\\\\$&");
   }
+  function viewBoxNumber(value){ return String(Math.round(value * 1000) / 1000); }
   function applyViewBox(svg, st){
     var b = st.box;
-    svg.setAttribute("viewBox", b.x + " " + b.y + " " + b.width + " " + b.height);
+    svg.setAttribute("viewBox", viewBoxNumber(b.x) + " " + viewBoxNumber(b.y) + " " + viewBoxNumber(b.width) + " " + viewBoxNumber(b.height));
     updateZoomReadout();
   }
   function updateZoomReadout(){
@@ -324,14 +535,34 @@ const viewerCoreScript = `
     svg.appendChild(overlay);
     var drag = null;
     var suppressClick = false;
+    var touchTracker = createPointerTracker();
+    var touchMode = "idle";
+    var touchArea = null;
+    var touchTapTarget = null;
+    var touchMulti = null;
 
+    function removeRect(holder){
+      if (!holder || !holder.rect) return;
+      try { overlay.removeChild(holder.rect); } catch (error) { warnIgnored("rect remove", error); }
+      holder.rect = null;
+    }
+    function updateAreaRect(holder, start, end){
+      if (!holder.rect) {
+        holder.rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        holder.rect.setAttribute("class", "area-selection");
+        holder.rect.setAttribute("stroke-width", String(currentStrokeWidth(levelId)));
+        overlay.appendChild(holder.rect);
+      }
+      var bounds = rectangleBetween(start, end);
+      Object.keys(bounds).forEach(function(key){ holder.rect.setAttribute(key, String(bounds[key])); });
+    }
     function clearDrag(){
       var finished = drag;
       drag = null;
-      if (finished.rect) overlay.removeChild(finished.rect);
-      if (finished.captured) {
-        try { svg.releasePointerCapture(finished.pointerId); } catch (error) { warnIgnored("pointer release", error); }
+      if (finished && finished.rect) {
+        try { overlay.removeChild(finished.rect); } catch (error) { warnIgnored("rect remove", error); }
       }
+      if (finished && finished.captured) releasePointer(svg, finished.pointerId);
     }
     function cancelDrag(){
       if (!drag) return;
@@ -355,14 +586,195 @@ const viewerCoreScript = `
       applyViewBox(svg, st);
     }
     function previewArea(event){
-      if (!drag.rect) {
-        drag.rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-        drag.rect.setAttribute("class", "area-selection");
-        drag.rect.setAttribute("stroke-width", String(currentStrokeWidth(levelId)));
-        overlay.appendChild(drag.rect);
+      updateAreaRect(drag, drag.start, svgPoint(svg, event));
+    }
+
+    function touchPointers(){
+      var list = [];
+      touchTracker.each(function(info){ list.push(info); });
+      return list;
+    }
+    function beginMultiTouch(){
+      var list = touchPointers();
+      if (list.length < 2) { touchMulti = null; return; }
+      var first = list[0], second = list[1];
+      var b = st.box;
+      var p1 = svgPoint(svg, first);
+      var p2 = svgPoint(svg, second);
+      touchMulti = {
+        id1: first.pointerId,
+        id2: second.pointerId,
+        start1: p1,
+        start2: p2,
+        box: { x: b.x, y: b.y, width: b.width, height: b.height }
+      };
+    }
+    function pointDistance(first, second){
+      var dx = second.x - first.x;
+      var dy = second.y - first.y;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+    function gesturePointInStartBox(point, gesture, currentBox){
+      return {
+        x: gesture.box.x + (point.x - currentBox.x) * (gesture.box.width / currentBox.width),
+        y: gesture.box.y + (point.y - currentBox.y) * (gesture.box.height / currentBox.height)
+      };
+    }
+    function nextPinchBox(gesture, currentBox, firstPoint, secondPoint, baseWidth){
+      var g1 = gesturePointInStartBox(firstPoint, gesture, currentBox);
+      var g2 = gesturePointInStartBox(secondPoint, gesture, currentBox);
+      var startDist = pointDistance(gesture.start1, gesture.start2);
+      var currDist = pointDistance(g1, g2);
+      if (!(startDist > 0) || !(currDist > 0)) return null;
+      var scale = startDist / currDist;
+      var maxWidth = baseWidth * 40;
+      if (gesture.box.width * scale < 1) scale = 1 / gesture.box.width;
+      if (gesture.box.width * scale > maxWidth) scale = maxWidth / gesture.box.width;
+      var startMidX = (gesture.start1.x + gesture.start2.x) / 2;
+      var startMidY = (gesture.start1.y + gesture.start2.y) / 2;
+      var currMidX = (g1.x + g2.x) / 2;
+      var currMidY = (g1.y + g2.y) / 2;
+      return {
+        x: startMidX - (currMidX - gesture.box.x) * scale,
+        y: startMidY - (currMidY - gesture.box.y) * scale,
+        width: gesture.box.width * scale,
+        height: gesture.box.height * scale
+      };
+    }
+    function applyMultiTouch(){
+      var list = touchPointers();
+      if (list.length < 2) return;
+      var first = list[0], second = list[1];
+      if (!touchMulti || touchMulti.id1 !== first.pointerId || touchMulti.id2 !== second.pointerId) { beginMultiTouch(); return; }
+      var next = nextPinchBox(touchMulti, st.box, svgPoint(svg, first), svgPoint(svg, second), st.baseWidth);
+      if (!next) return;
+      st.box.x = next.x;
+      st.box.y = next.y;
+      st.box.width = next.width;
+      st.box.height = next.height;
+      applyViewBox(svg, st);
+    }
+    function cancelTouchGesture(){
+      touchTracker.each(function(info){
+        if (info.captured) releasePointer(svg, info.pointerId);
+        info.captured = false;
+      });
+      touchTracker.clear();
+      if (touchArea) removeRect(touchArea);
+      touchArea = null;
+      touchMulti = null;
+      touchTapTarget = null;
+      touchMode = "idle";
+    }
+    responsiveCancelers.push(cancelTouchGesture);
+    function completeTouchTap(info, event){
+      var target = info.startTarget || touchTapTarget;
+      if ((!target || !target.closest) && typeof document.elementFromPoint === "function") target = document.elementFromPoint(event.clientX, event.clientY);
+      var node = target && target.closest ? target.closest("[data-kind]") : null;
+      touchTapTarget = null;
+      if (node && svg.contains(node)) openElementPopover(event.clientX, event.clientY, node, levelId);
+    }
+    function completeTouchArea(area, event){
+      var bounds = areaBoundsCm(rectangleBetween(area.start, svgPoint(svg, event)));
+      removeRect(area);
+      touchArea = null;
+      touchMode = "idle";
+      if (bounds.width > 0 && bounds.height > 0) openAreaPopover(event.clientX, event.clientY, levelId, bounds);
+    }
+
+    function beginTouchGesture(event){
+      cancelEvent(event);
+      suppressClickUntil = Date.now() + 900;
+      var info = {
+        pointerId: event.pointerId,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        start: svgPoint(svg, event),
+        startTarget: event.target || null,
+        captured: false
+      };
+      touchTracker.add(event.pointerId, info);
+      if (touchTracker.count() === 1) {
+        touchMode = "candidate";
+        touchArea = null;
+        touchMulti = null;
+        touchTapTarget = event.target || null;
+        return;
       }
-      var bounds = rectangleBetween(drag.start, svgPoint(svg, event));
-      Object.keys(bounds).forEach(function(key){ drag.rect.setAttribute(key, String(bounds[key])); });
+      if (touchArea) removeRect(touchArea);
+      touchArea = null;
+      touchTapTarget = null;
+      touchMode = "multi";
+      touchPointers().forEach(function(pointer){
+        if (!pointer.captured) pointer.captured = capturePointer(svg, pointer.pointerId);
+      });
+      beginMultiTouch();
+    }
+    function advanceTouchGesture(event){
+      var info = touchTracker.get(event.pointerId);
+      if (!info) return;
+      cancelEvent(event);
+      info.clientX = event.clientX;
+      info.clientY = event.clientY;
+      if (touchTracker.count() >= 2) {
+        if (touchArea) removeRect(touchArea);
+        touchArea = null;
+        touchMode = "multi";
+        applyMultiTouch();
+        return;
+      }
+      if (touchMode === "candidate") {
+        var dx = event.clientX - info.startClientX;
+        var dy = event.clientY - info.startClientY;
+        if (dx * dx + dy * dy <= TOUCH_SLOP * TOUCH_SLOP) return;
+        touchMode = "area";
+        touchArea = { pointerId: info.pointerId, start: info.start, rect: null };
+        info.captured = capturePointer(svg, info.pointerId);
+        updateAreaRect(touchArea, touchArea.start, svgPoint(svg, event));
+        return;
+      }
+      if (touchMode === "area" && touchArea && touchArea.pointerId === info.pointerId) {
+        updateAreaRect(touchArea, touchArea.start, svgPoint(svg, event));
+      }
+    }
+    function finishTouchGesture(event){
+      var info = touchTracker.remove(event.pointerId);
+      if (!info) return;
+      if (info.captured) releasePointer(svg, event.pointerId);
+      info.captured = false;
+      var remaining = touchTracker.count();
+      if (touchMode === "multi") {
+        if (remaining === 0) { touchMode = "idle"; touchMulti = null; }
+        else if (remaining >= 2) { beginMultiTouch(); }
+        else { touchMode = "ignore"; touchMulti = null; }
+        return;
+      }
+      if (touchMode === "ignore") {
+        if (remaining === 0) touchMode = "idle";
+        return;
+      }
+      if (touchMode === "candidate") {
+        touchMode = "idle";
+        completeTouchTap(info, event);
+        return;
+      }
+      if (touchMode === "area" && touchArea && touchArea.pointerId === info.pointerId) {
+        completeTouchArea(touchArea, event);
+        return;
+      }
+      touchMode = "idle";
+    }
+    function abandonTouchGesture(event){
+      var info = touchTracker.get(event.pointerId);
+      if (!info) return;
+      touchTracker.remove(event.pointerId);
+      if (info.captured) releasePointer(svg, event.pointerId);
+      if (touchArea && touchArea.pointerId === event.pointerId) { removeRect(touchArea); touchArea = null; }
+      if (touchMode === "area" || touchMode === "candidate") touchMode = "idle";
+      if (touchMode === "multi") touchMode = touchTracker.count() > 0 ? "ignore" : "idle";
+      if (touchTracker.count() === 0) { touchMode = "idle"; touchMulti = null; touchTapTarget = null; }
     }
 
     svg.addEventListener("wheel", function(event){
@@ -373,6 +785,7 @@ const viewerCoreScript = `
     svg.addEventListener("contextmenu", function(event){ event.preventDefault(); });
 
     svg.addEventListener("pointerdown", function(event){
+      if (isTouchPointer(event)) { beginTouchGesture(event); return; }
       if (drag || (event.button !== 0 && event.button !== 2)) return;
       suppressClick = event.button === 2;
       drag = {
@@ -388,6 +801,7 @@ const viewerCoreScript = `
       };
     });
     svg.addEventListener("pointermove", function(event){
+      if (isTouchPointer(event) || touchTracker.get(event.pointerId)) { advanceTouchGesture(event); return; }
       if (!matchesDrag(event) || !isDragging(event)) return;
       if (!drag.moved) {
         drag.moved = true;
@@ -400,6 +814,7 @@ const viewerCoreScript = `
       else previewArea(event);
     });
     svg.addEventListener("pointerup", function(event){
+      if (isTouchPointer(event) || touchTracker.get(event.pointerId)) { finishTouchGesture(event); return; }
       if (!matchesDrag(event)) return;
       if (!isDragging(event)) { clearDrag(); return; }
       suppressClick = true;
@@ -413,18 +828,31 @@ const viewerCoreScript = `
       if (bounds.width > 0 && bounds.height > 0) openAreaPopover(event.clientX, event.clientY, levelId, bounds);
     });
     svg.addEventListener("pointerleave", function(event){
+      if (isTouchPointer(event) || touchTracker.get(event.pointerId)) {
+        var touchInfo = touchTracker.get(event.pointerId);
+        if (touchInfo && !touchInfo.captured) abandonTouchGesture(event);
+        return;
+      }
       if (matchesDrag(event) && !drag.captured) cancelDrag();
     });
     function cancelMatchingDrag(event){
+      if (isTouchPointer(event) || touchTracker.get(event.pointerId)) { abandonTouchGesture(event); return; }
       if (matchesDrag(event)) cancelDrag();
     }
     svg.addEventListener("pointercancel", cancelMatchingDrag);
-    svg.addEventListener("lostpointercapture", cancelMatchingDrag);
+    svg.addEventListener("lostpointercapture", function(event){
+      if (isTouchPointer(event) || touchTracker.get(event.pointerId)) return;
+      cancelMatchingDrag(event);
+    });
     document.addEventListener("keydown", function(event){
-      if (event.key === "Escape") cancelDrag();
+      if (event.key === "Escape") {
+        cancelDrag();
+        if (touchMode !== "idle" || touchTracker.count() > 0) cancelTouchGesture();
+      }
     });
 
     svg.addEventListener("click", function(event){
+      if (isTouchPointer(event) || Date.now() < suppressClickUntil) return;
       if (suppressClick || (event.button !== undefined && event.button !== 0)) return;
       var node = event.target && event.target.closest ? event.target.closest("[data-kind]") : null;
       if (!node || !svg.contains(node)) return;
@@ -522,10 +950,8 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   var noteOpen = false;
 
   function openPopoverAt(x, y){
-    var left = Math.min(Math.max(12, x + 10), Math.max(12, window.innerWidth - 334));
-    var top = Math.min(Math.max(12, y + 10), Math.max(12, window.innerHeight - 300));
-    popover.style.left = left + "px";
-    popover.style.top = top + "px";
+    popoverAnchor = { x: x, y: y };
+    placePopover();
     popoverText.value = "";
     noteOpen = true;
     setWatcherPopup("note", !watcherConnected);
@@ -895,8 +1321,7 @@ const viewerThreadScript = `  function setStatus(message, isError){
 const viewerExportScript = `  function showCreatedThread(threadId){
     if (app.filter !== "all" && app.filter !== "open") app.filter = "all";
     app.activeThreadId = threadId;
-    document.getElementById("notes-drawer").classList.remove("collapsed");
-    document.getElementById("canvas").classList.remove("inspector-closed");
+    setSheetOpen(true);
     renderDrawer();
     var card = document.querySelector('[data-thread-id="' + cssEscape(threadId) + '"]');
     if (card) card.scrollIntoView({ block: "nearest" });
@@ -1023,11 +1448,17 @@ const viewerInitScript = `  function updateLevelSummary(){
     });
     var notesToggle = document.getElementById("notes-toggle");
     var drawer = document.getElementById("notes-drawer");
-    var stage = document.getElementById("canvas");
     if (notesToggle && drawer) notesToggle.addEventListener("click", function(){
-      drawer.classList.toggle("collapsed");
-      if (stage) stage.classList.toggle("inspector-closed");
+      var next = !isSheetOpen();
+      setSheetOpen(next);
+      if (next) setSheetDetent(sheetDetent || "half");
     });
+    var notesClose = document.getElementById("notes-close");
+    if (notesClose) notesClose.addEventListener("click", function(){ setSheetOpen(false); });
+    var sheetHandle = document.getElementById("notes-handle");
+    if (sheetHandle) setupSheetHandle(sheetHandle);
+    var hintDismiss = document.getElementById("gesture-hint-dismiss");
+    if (hintDismiss) hintDismiss.addEventListener("click", function(){ hintDismissed = true; updateGestureHint(); });
     var filters = document.getElementById("drawer-filters");
     if (filters) {
       ["all", "open", "waiting_approval", "resolved"].forEach(function(filter){
@@ -1086,8 +1517,10 @@ const viewerInitScript = `  function updateLevelSummary(){
     var active = document.querySelector(".level-view:not([hidden])");
     if (active) app.activeLevelId = active.getAttribute("data-level-id");
     setExportMenuOpen(false);
+    wireResponsive();
     renderDrawer();
     updateZoomReadout();
+    applyVisualViewport();
     if (state.served) pollWatcher();
   }
 
@@ -1163,7 +1596,7 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 <html lang="en" data-house-plan-viewer="1">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>House plan comments</title>
 <style>${viewerCss}</style>
 </head>
@@ -1182,12 +1615,14 @@ ${views.join("")}
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Notes <span id="notes-count" class="count">0</span></button>
 </div>
+<div id="gesture-hint" class="gesture-hint" role="note" hidden><span>Tap: item note · Drag: area note · Two fingers: pan &amp; zoom</span><button id="gesture-hint-dismiss" type="button" class="btn">Got it</button></div>
 <aside id="notes-drawer" class="inspector" aria-label="Notes">
-<div class="ins-head"><h2>Notes</h2><button id="new-note" type="button" class="btn-s ghost">New note</button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><div class="menu-wrap"><button id="export-menu-toggle" type="button" class="more" aria-label="Export JSON" title="Export JSON" aria-haspopup="true" aria-expanded="false">⋯</button><div id="export-menu" class="menu" data-open="false"><button id="copy-json" type="button" class="menu-item">Copy JSON</button><button id="download-json" type="button" class="menu-item">Download JSON</button></div></div></div>
+<div id="notes-handle" class="sheet-handle" role="separator" aria-label="Drag notes sheet"><span></span></div>
+<div class="ins-head"><h2>Notes</h2><button id="new-note" type="button" class="btn-s ghost">New note</button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><div class="menu-wrap"><button id="export-menu-toggle" type="button" class="more" aria-label="Export JSON" title="Export JSON" aria-haspopup="true" aria-expanded="false">⋯</button><div id="export-menu" class="menu" data-open="false"><button id="copy-json" type="button" class="menu-item">Copy JSON</button><button id="download-json" type="button" class="menu-item">Download JSON</button></div></div><button id="notes-close" type="button" class="sheet-close" aria-label="Close notes">×</button></div>
 <div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes"></div>
 <div id="drawer-body" class="stream"></div>
 <div id="watcher-status" class="badge" role="status">No watcher connected</div>
-<div class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" title="Send reply" disabled><svg class="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.5 2.5 2.5 10l8 3 3 8 8-18.5Z"/><path d="m10.5 13 11-10.5"/></svg></button></div>
+<div class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" enterkeyhint="send" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" title="Send reply" disabled><svg class="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.5 2.5 2.5 10l8 3 3 8 8-18.5Z"/><path d="m10.5 13 11-10.5"/></svg></button></div>
 ${watcherPopup("reply", input.served)}
 <textarea id="export-fallback" class="badge" rows="2" aria-label="Exported JSON fallback" style="display:none"></textarea>
 </aside>

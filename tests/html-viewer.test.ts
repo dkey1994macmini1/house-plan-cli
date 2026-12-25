@@ -47,13 +47,27 @@ afterEach(async () => {
 
 type ViewerListener = (event: Record<string, unknown>) => void;
 
+const parseViewBoxAttribute = (value: string | null) => {
+  const parts = String(value || "0 0 700 500")
+    .trim()
+    .split(/\s+/)
+    .map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part)))
+    return { x: 0, y: 0, width: 700, height: 500 };
+  return {
+    x: parts[0] ?? 0,
+    y: parts[1] ?? 0,
+    width: parts[2] ?? 700,
+    height: parts[3] ?? 500,
+  };
+};
+
 class FakeSvgElement {
   readonly attributes = new Map<string, string>();
   readonly children: FakeSvgElement[] = [];
   readonly listeners = new Map<string, ViewerListener[]>();
   readonly capturedPointers: number[] = [];
   readonly releasedPointers: number[] = [];
-  readonly classList = { add() {}, remove() {}, toggle() {} };
   private textValue = "";
   value = "";
   src = "";
@@ -62,7 +76,14 @@ class FakeSvgElement {
   hidden = true;
   type = "";
   className = "";
-  style: Record<string, string> = {};
+  style: {
+    [key: string]: unknown;
+    setProperty(name: string, value: string): void;
+  } = {
+    setProperty(name: string, value: string) {
+      this[name] = value;
+    },
+  };
   parentNode: FakeSvgElement | null = null;
   levelView: FakeSvgElement | null = null;
   clickNode: FakeSvgElement | null = null;
@@ -70,6 +91,33 @@ class FakeSvgElement {
   queryResult: FakeSvgElement | null = null;
   popoverOpen = false;
   constructor(readonly tagName: string) {}
+  get classList() {
+    const read = () => this.className.split(/\s+/).filter(Boolean);
+    const write = (values: string[]) => {
+      this.className = values.join(" ");
+    };
+    return {
+      add: (name: string) => {
+        const values = read();
+        if (!values.includes(name)) write([...values, name]);
+      },
+      remove: (name: string) => {
+        write(read().filter((value) => value !== name));
+      },
+      toggle: (name: string, force?: boolean) => {
+        const values = read();
+        const has = values.includes(name);
+        const next = force === undefined ? !has : force;
+        if (next && !has) write([...values, name]);
+        if (!next && has) write(values.filter((value) => value !== name));
+        return next;
+      },
+      contains: (name: string) => read().includes(name),
+    };
+  }
+  setProperty(name: string, value: string) {
+    this.style.setProperty(name, value);
+  }
   get textContent(): string {
     return this.textValue;
   }
@@ -122,12 +170,26 @@ class FakeSvgElement {
     const point = {
       x: 0,
       y: 0,
-      matrixTransform: () => ({ x: point.x, y: point.y }),
+      matrixTransform: (matrix?: {
+        apply?: (x: number, y: number) => { x: number; y: number };
+      }) =>
+        matrix?.apply
+          ? matrix.apply(point.x, point.y)
+          : { x: point.x, y: point.y },
     };
     return point;
   }
   getScreenCTM() {
-    return { inverse: () => ({}) };
+    const box = parseViewBoxAttribute(this.getAttribute("viewBox"));
+    const rect = this.getBoundingClientRect();
+    return {
+      inverse: () => ({
+        apply: (screenX: number, screenY: number) => ({
+          x: box.x + ((screenX - rect.left) / rect.width) * box.width,
+          y: box.y + ((screenY - rect.top) / rect.height) * box.height,
+        }),
+      }),
+    };
   }
   setPointerCapture(pointerId: number) {
     this.capturedPointers.push(pointerId);
@@ -156,9 +218,13 @@ const runViewerScript = (
     fetch?: typeof fetch;
     copyPrompt?: (text: string) => Promise<void>;
     schedule?: (callback: () => void) => void;
+    innerWidth?: number;
+    innerHeight?: number;
+    visualViewport?: { height: number; offsetTop?: number };
+    plan?: HousePlan;
   }> = {},
 ) => {
-  const plan = groundPlan();
+  const plan = options.plan ?? groundPlan();
   const html = renderHtmlDocument({
     plan,
     sidecar: emptySidecar(plan.revision),
@@ -228,6 +294,10 @@ const runViewerScript = (
     "note-prompt-status",
     "reply-copy-prompt",
     "reply-prompt-status",
+    "notes-handle",
+    "notes-close",
+    "gesture-hint",
+    "gesture-hint-dismiss",
   ]) {
     const element = new FakeSvgElement("div");
     element.setAttribute("id", id);
@@ -237,8 +307,12 @@ const runViewerScript = (
   stateNode.textContent = JSON.stringify(state);
   elements.set("house-plan-state", stateNode);
   const documentEvents = new FakeSvgElement("document");
+  const documentElement = new FakeSvgElement("html");
+  const body = new FakeSvgElement("body");
   const document = {
     readyState: "complete",
+    documentElement,
+    body,
     getElementById: (id: string) => elements.get(id) ?? null,
     createElement: (tagName: string) => new FakeSvgElement(tagName),
     createElementNS: (_namespace: string, tagName: string) =>
@@ -250,12 +324,58 @@ const runViewerScript = (
     execCommand: () => true,
     addEventListener: documentEvents.addEventListener.bind(documentEvents),
   };
-  const windowStub = {
+  const matchListeners: Array<(event: { matches: boolean }) => void> = [];
+  const windowStub: {
+    CSS: undefined;
+    console: typeof console;
+    innerWidth: number;
+    innerHeight: number;
+    matchMedia: (query: string) => {
+      media: string;
+      readonly matches: boolean;
+      addEventListener: (
+        type: string,
+        listener: (event: { matches: boolean }) => void,
+      ) => void;
+      removeEventListener: () => void;
+    };
+    visualViewport?: {
+      height: number;
+      offsetTop: number;
+      addEventListener: (type: string, listener: ViewerListener) => void;
+    };
+  } = {
     CSS: undefined,
     console,
-    innerWidth: 1000,
-    innerHeight: 800,
+    innerWidth: options.innerWidth ?? 1000,
+    innerHeight: options.innerHeight ?? 800,
+    matchMedia: (query: string) => ({
+      media: query,
+      get matches() {
+        return windowStub.innerWidth <= 767 || windowStub.innerHeight <= 500;
+      },
+      addEventListener: (
+        _type: string,
+        listener: (event: { matches: boolean }) => void,
+      ) => {
+        matchListeners.push(listener);
+      },
+      removeEventListener: () => {},
+    }),
   };
+  const visualViewportListeners = new Map<string, ViewerListener[]>();
+  const visualViewport = options.visualViewport
+    ? {
+        height: options.visualViewport.height,
+        offsetTop: options.visualViewport.offsetTop ?? 0,
+        addEventListener: (type: string, listener: ViewerListener) => {
+          const bucket = visualViewportListeners.get(type) ?? [];
+          bucket.push(listener);
+          visualViewportListeners.set(type, bucket);
+        },
+      }
+    : undefined;
+  if (visualViewport) windowStub.visualViewport = visualViewport;
   runInNewContext(script, {
     document,
     window: windowStub,
@@ -280,7 +400,35 @@ const runViewerScript = (
     if (!element) throw new Error(`Missing viewer element: ${id}`);
     return element;
   }
-  return { svg, levelId, elements, getElement, documentEvents };
+  function setViewport(width: number, height: number) {
+    windowStub.innerWidth = width;
+    windowStub.innerHeight = height;
+    const matches = width <= 767 || height <= 500;
+    for (const listener of matchListeners.slice()) listener({ matches });
+  }
+  function dispatchVisualViewport(
+    type: string,
+    patch?: { height?: number; offsetTop?: number },
+  ) {
+    if (!visualViewport)
+      throw new Error("visualViewport stub is not configured");
+    if (patch?.height !== undefined) visualViewport.height = patch.height;
+    if (patch?.offsetTop !== undefined)
+      visualViewport.offsetTop = patch.offsetTop;
+    for (const listener of visualViewportListeners.get(type) ?? [])
+      listener({});
+  }
+  return {
+    svg,
+    levelId,
+    elements,
+    getElement,
+    documentEvents,
+    documentElement,
+    body,
+    setViewport,
+    dispatchVisualViewport,
+  };
 };
 
 const collectText = (node: FakeSvgElement): string => {
@@ -1158,5 +1306,847 @@ describe("renderHtmlToFile write safety", () => {
       renderHtmlToFile({ ...input, outPath: sidecarPath, overwrite: true }),
     ).rejects.toBeInstanceOf(ArtifactSafetyError);
     expect(await readFile(sidecarPath, "utf8")).toBe('{"schemaVersion":1}\n');
+  });
+});
+
+const LANDSCAPE_MEDIA_QUERY =
+  "@media (max-height: 500px) and (orientation: landscape)";
+// Capsule height with 44px touch pills: 7px*2 padding + 2px border + (44px pill + 2px*2 pills padding).
+const TITLE_CAPSULE_HEIGHT_WITH_PILLS = 64;
+
+type CssRule = { selector: string; body: string };
+
+const findMatchingBrace = (source: string, openIndex: number): number => {
+  let depth = 0;
+  for (let index = openIndex; index < source.length; index += 1) {
+    if (source[index] === "{") depth += 1;
+    if (source[index] === "}") depth -= 1;
+    if (depth === 0) return index;
+  }
+  return -1;
+};
+
+const extractMediaRules = (html: string, mediaQuery: string): CssRule[] => {
+  const markerIndex = html.indexOf(mediaQuery);
+  if (markerIndex < 0) return [];
+  const blockStart = html.indexOf("{", markerIndex);
+  if (blockStart < 0) return [];
+  const blockEnd = findMatchingBrace(html, blockStart);
+  if (blockEnd < 0) return [];
+  return [
+    ...html.slice(blockStart + 1, blockEnd).matchAll(/([^{}]+)\{([^{}]*)\}/g),
+  ].map(([, selector = "", body = ""]) => ({
+    selector: selector.trim(),
+    body,
+  }));
+};
+
+const ruleSelectors = (rule: CssRule): string[] =>
+  rule.selector.split(",").map((selector) => selector.trim());
+
+const cssTopOffsetPx = (html: string, className: string): number =>
+  Number(
+    new RegExp(
+      `\\.${className}\\{[^}]*?top:calc\\((\\d+)px \\+ env\\(safe-area-inset-top`,
+    ).exec(html)?.[1],
+  );
+
+describe("mobile interactive HTML viewer", () => {
+  const mobileOptions = { innerWidth: 390, innerHeight: 844 } as const;
+
+  it("emits the responsive shell, safe-area, touch sizing, sheet and popover contract without new dependencies", () => {
+    const html = renderTwo();
+    expect(html).toContain(
+      'content="width=device-width, initial-scale=1, viewport-fit=cover"',
+    );
+    expect(html).toContain("@media (max-width: 767px), (max-height: 500px)");
+    expect(html).toContain(
+      "@media (pointer: coarse), (max-width: 767px), (max-height: 500px)",
+    );
+    expect(html).toContain(
+      "@media (max-height: 500px) and (orientation: landscape)",
+    );
+    expect(html).toContain("env(safe-area-inset-top");
+    expect(html).toContain("env(safe-area-inset-bottom");
+    expect(html).toContain("env(safe-area-inset-left");
+    expect(html).toContain("env(safe-area-inset-right");
+    expect(html).toContain("min-height:44px");
+    expect(html).toContain("min-width:44px");
+    expect(html).toContain(
+      ".dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.menu-item,.more,.send{min-height:44px;min-width:44px}",
+    );
+    expect(html).toContain(
+      "max-height:calc(70vh - var(--keyboard-offset,0px))",
+    );
+    expect(html).toContain(
+      "bottom:calc(72px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px))",
+    );
+    expect(html).toContain("min(360px, 55vw)");
+    expect(html).toContain('.inspector[data-detent="half"]{height:55vh}');
+    expect(html).toContain('.inspector[data-detent="full"]{height:90vh}');
+    expect(html).toContain('id="notes-handle"');
+    expect(html).toContain('id="notes-close"');
+    expect(html).toContain('id="gesture-hint"');
+    expect(html).toContain("Tap: item note · Drag: area note");
+    expect(html).toContain('enterkeyhint="send"');
+    expect(html).toContain(".composer input,.popover textarea{font-size:16px}");
+    expect(html).toContain(".dock-btn:active");
+    expect(html).toContain(
+      ".plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:default}",
+    );
+    expect(html).toContain(
+      ".inspector{position:fixed;top:18px;right:18px;bottom:18px;z-index:10;width:348px;",
+    );
+    expect(html).toContain(
+      ".popover{position:fixed;inset:auto;margin:0;border:1px solid var(--line);border-radius:18px;",
+    );
+    expect(html).toContain("window.matchMedia");
+    expect(html).not.toContain("innerHTML");
+    expect(html).not.toContain("localStorage");
+    expect(html).not.toContain("https://");
+    expect(html.match(/<script/g)).toHaveLength(2);
+  });
+
+  it("keeps the landscape side sheet full height with pills and places the hint below the title capsule", () => {
+    const html = renderTwo();
+    const landscapeRules = extractMediaRules(html, LANDSCAPE_MEDIA_QUERY);
+    expect(landscapeRules.length).toBeGreaterThan(0);
+    const sideSheetRules = landscapeRules.filter((rule) =>
+      rule.body.includes("height:auto"),
+    );
+    const sideSheetSelectors = sideSheetRules.flatMap(ruleSelectors);
+    expect(sideSheetSelectors).toContain(".inspector");
+    expect(sideSheetSelectors).toContain('.inspector[data-detent="half"]');
+    expect(sideSheetSelectors).toContain('.inspector[data-detent="full"]');
+    const inspectorOverride = sideSheetRules.find((rule) =>
+      ruleSelectors(rule).includes(".inspector"),
+    );
+    expect(inspectorOverride?.body).toContain("top:0");
+    expect(inspectorOverride?.body).toContain(
+      "bottom:var(--keyboard-offset,0px)",
+    );
+
+    const titleBottomWithPills =
+      cssTopOffsetPx(html, "float-title") + TITLE_CAPSULE_HEIGHT_WITH_PILLS;
+    expect(cssTopOffsetPx(html, "gesture-hint")).toBeGreaterThanOrEqual(
+      titleBottomWithPills,
+    );
+  });
+
+  it("keeps single-storey mobile documents without a level pill row", () => {
+    const plan = groundPlan();
+    const html = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    expect(html).not.toContain('id="level-pill"');
+    expect(html).toContain('id="notes-handle"');
+  });
+
+  it("activates mobile from a short landscape viewport while desktop viewports stay desktop", () => {
+    const landscape = runViewerScript({ innerWidth: 844, innerHeight: 390 });
+    expect(landscape.documentElement.classList.contains("mobile-viewer")).toBe(
+      true,
+    );
+    expect(
+      landscape.getElement("notes-drawer").classList.contains("collapsed"),
+    ).toBe(true);
+    expect(landscape.getElement("gesture-hint").hidden).toBe(false);
+    expect(
+      landscape.getElement("notes-drawer").getAttribute("data-detent"),
+    ).toBe("half");
+    const desktop = runViewerScript({ innerWidth: 1024, innerHeight: 768 });
+    expect(desktop.documentElement.classList.contains("mobile-viewer")).toBe(
+      false,
+    );
+    expect(desktop.getElement("gesture-hint").hidden).toBe(true);
+  });
+
+  it("starts the Notes sheet hidden on mobile and the inspector open on desktop", () => {
+    const mobile = runViewerScript(mobileOptions);
+    expect(mobile.documentElement.classList.contains("mobile-viewer")).toBe(
+      true,
+    );
+    expect(
+      mobile.getElement("notes-drawer").classList.contains("collapsed"),
+    ).toBe(true);
+    expect(
+      mobile.getElement("canvas").classList.contains("inspector-closed"),
+    ).toBe(true);
+    expect(mobile.getElement("notes-drawer").getAttribute("data-detent")).toBe(
+      "half",
+    );
+    expect(mobile.getElement("gesture-hint").hidden).toBe(false);
+
+    const desktop = runViewerScript();
+    expect(desktop.documentElement.classList.contains("mobile-viewer")).toBe(
+      false,
+    );
+    expect(
+      desktop.getElement("notes-drawer").classList.contains("collapsed"),
+    ).toBe(false);
+    expect(
+      desktop.getElement("canvas").classList.contains("inspector-closed"),
+    ).toBe(false);
+    expect(desktop.getElement("gesture-hint").hidden).toBe(true);
+  });
+
+  it("opens the mobile sheet from the dock and drives detents and dismissal through the shared pointer helper", () => {
+    const browser = runViewerScript(mobileOptions);
+    const drawer = browser.getElement("notes-drawer");
+    const canvas = browser.getElement("canvas");
+    const handle = browser.getElement("notes-handle");
+    browser.getElement("notes-toggle").dispatch("click");
+    expect(drawer.classList.contains("collapsed")).toBe(false);
+    expect(canvas.classList.contains("inspector-closed")).toBe(false);
+    expect(drawer.getAttribute("data-detent")).toBe("half");
+
+    handle.dispatch("pointerdown", {
+      pointerId: 11,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 500,
+    });
+    handle.dispatch("pointermove", {
+      pointerId: 11,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 420,
+    });
+    handle.dispatch("lostpointercapture", {
+      pointerId: 11,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 420,
+      type: "lostpointercapture",
+    });
+    handle.dispatch("pointerup", {
+      pointerId: 11,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 420,
+    });
+    expect(drawer.getAttribute("data-detent")).toBe("full");
+
+    handle.dispatch("pointerdown", {
+      pointerId: 12,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 400,
+    });
+    handle.dispatch("pointermove", {
+      pointerId: 12,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 460,
+    });
+    handle.dispatch("pointerup", {
+      pointerId: 12,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 460,
+    });
+    expect(drawer.getAttribute("data-detent")).toBe("half");
+
+    handle.dispatch("pointerdown", {
+      pointerId: 13,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 400,
+    });
+    handle.dispatch("pointermove", {
+      pointerId: 13,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 200,
+    });
+    handle.dispatch("pointercancel", {
+      pointerId: 13,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 200,
+    });
+    expect(drawer.getAttribute("data-detent")).toBe("half");
+
+    handle.dispatch("pointerdown", {
+      pointerId: 14,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 400,
+    });
+    handle.dispatch("pointermove", {
+      pointerId: 14,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 520,
+    });
+    handle.dispatch("pointerup", {
+      pointerId: 14,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 520,
+    });
+    expect(drawer.classList.contains("collapsed")).toBe(true);
+    expect(canvas.classList.contains("inspector-closed")).toBe(true);
+
+    browser.getElement("notes-toggle").dispatch("click");
+    expect(drawer.classList.contains("collapsed")).toBe(false);
+    browser.getElement("notes-close").dispatch("click");
+    expect(drawer.classList.contains("collapsed")).toBe(true);
+  });
+
+  it("classifies touch tap vs drag and supports two-finger pan, pinch and second-finger area cancel", () => {
+    const browser = runViewerScript(mobileOptions);
+    const { svg, elements, getElement } = browser;
+    const room = new FakeSvgElement("g");
+    room.setAttribute("data-kind", "room");
+    room.setAttribute("data-id", "r-living");
+    svg.containsResult = true;
+
+    svg.dispatch("pointerdown", {
+      pointerId: 21,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+      target: { closest: () => room },
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 21,
+      pointerType: "touch",
+      clientX: 104,
+      clientY: 103,
+    });
+    svg.dispatch("pointerup", {
+      pointerId: 21,
+      pointerType: "touch",
+      clientX: 104,
+      clientY: 103,
+    });
+    expect(elements.get("popover-title")?.textContent).toBe("room note");
+    expect(elements.get("note-popover")?.popoverOpen).toBe(true);
+    expect(svg.children[0]?.children).toHaveLength(0);
+    elements.get("popover-cancel")?.dispatch("click");
+
+    const preventDefault = vi.fn();
+    svg.dispatch("pointerdown", {
+      pointerId: 22,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+      preventDefault,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 22,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: 140,
+      preventDefault,
+    });
+    expect(svg.children[0]?.children).toHaveLength(1);
+    const rect = svg.children[0]?.children[0];
+    expect(rect?.getAttribute("width")).toBe("30");
+    expect(rect?.getAttribute("height")).toBe("40");
+    expect(preventDefault).toHaveBeenCalled();
+    svg.dispatch("lostpointercapture", {
+      pointerId: 22,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: 140,
+      type: "lostpointercapture",
+    });
+    expect(svg.children[0]?.children).toHaveLength(1);
+    svg.dispatch("pointerup", {
+      pointerId: 22,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: 140,
+    });
+    expect(elements.get("popover-title")?.textContent).toBe(
+      "Area note (30x40 cm)",
+    );
+    expect(svg.children[0]?.children).toHaveLength(0);
+    elements.get("popover-cancel")?.dispatch("click");
+
+    svg.dispatch("pointerdown", {
+      pointerId: 23,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 23,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: 140,
+    });
+    expect(svg.children[0]?.children).toHaveLength(1);
+    svg.dispatch("pointerdown", {
+      pointerId: 24,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 140,
+      button: 0,
+    });
+    expect(svg.children[0]?.children).toHaveLength(0);
+    svg.dispatch("pointermove", {
+      pointerId: 23,
+      pointerType: "touch",
+      clientX: 160,
+      clientY: 160,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 24,
+      pointerType: "touch",
+      clientX: 230,
+      clientY: 160,
+    });
+    expect(svg.getAttribute("viewBox")).toBe("-30 -20 700 500");
+    svg.dispatch("pointerup", {
+      pointerId: 23,
+      pointerType: "touch",
+      clientX: 160,
+      clientY: 160,
+    });
+    svg.dispatch("pointerup", {
+      pointerId: 24,
+      pointerType: "touch",
+      clientX: 230,
+      clientY: 160,
+    });
+    expect(elements.get("note-popover")?.popoverOpen).toBe(false);
+
+    svg.dispatch("pointerdown", {
+      pointerId: 25,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 140,
+      button: 0,
+    });
+    svg.dispatch("pointerdown", {
+      pointerId: 26,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 140,
+      button: 0,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 25,
+      pointerType: "touch",
+      clientX: 50,
+      clientY: 140,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 26,
+      pointerType: "touch",
+      clientX: 250,
+      clientY: 140,
+    });
+    expect(elements.get("zoom-readout")?.textContent).toBe("200%");
+    expect(svg.getAttribute("viewBox")).toBe("45 50 350 250");
+    svg.dispatch("pointerup", {
+      pointerId: 25,
+      pointerType: "touch",
+      clientX: 50,
+      clientY: 140,
+    });
+    svg.dispatch("pointerup", {
+      pointerId: 26,
+      pointerType: "touch",
+      clientX: 250,
+      clientY: 140,
+    });
+    expect(getElement("note-popover").popoverOpen).toBe(false);
+  });
+
+  it("cleans up a touch drag on pointer cancel without opening a popover", () => {
+    const browser = runViewerScript(mobileOptions);
+    const { svg, elements } = browser;
+    svg.dispatch("pointerdown", {
+      pointerId: 31,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 31,
+      pointerType: "touch",
+      clientX: 140,
+      clientY: 140,
+    });
+    expect(svg.children[0]?.children).toHaveLength(1);
+    svg.dispatch("pointercancel", {
+      pointerId: 31,
+      pointerType: "touch",
+      clientX: 140,
+      clientY: 140,
+    });
+    expect(svg.children[0]?.children).toHaveLength(0);
+    expect(svg.releasedPointers).toContain(31);
+    svg.dispatch("pointerup", {
+      pointerId: 31,
+      pointerType: "touch",
+      clientX: 140,
+      clientY: 140,
+    });
+    expect(elements.get("note-popover")?.popoverOpen).toBe(false);
+  });
+
+  it("opens the mobile popover for an open-plan shared face and enables Add note after choosing a chip", () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const roomId = plan.storeys[0]?.rooms[0]?.id ?? "";
+    const browser = runViewerScript({
+      ...mobileOptions,
+      plan,
+      entities: fixture.entities,
+    });
+    const { svg, getElement } = browser;
+    const face = new FakeSvgElement("polygon");
+    face.setAttribute("data-kind", "room");
+    face.setAttribute("data-id", roomId);
+    face.setAttribute("data-room-ids", `${roomId},r-kitchen`);
+    svg.containsResult = true;
+    const target = { closest: () => face };
+    svg.dispatch("pointerdown", {
+      pointerId: 41,
+      pointerType: "touch",
+      clientX: 150,
+      clientY: 150,
+      button: 0,
+      target,
+    });
+    svg.dispatch("pointerup", {
+      pointerId: 41,
+      pointerType: "touch",
+      clientX: 150,
+      clientY: 150,
+      target,
+    });
+    expect(getElement("popover-title").textContent).toBe("room note");
+    const chips = getElement("popover-chips");
+    expect(chips.children).toHaveLength(2);
+    expect(collectText(chips)).toContain("living");
+    expect(collectText(chips)).toContain("kitchen");
+    expect(getElement("popover-submit").disabled).toBe(true);
+    chips.children[0]?.dispatch("click");
+    expect(getElement("popover-submit").disabled).toBe(false);
+    expect(getElement("note-popover").style.left).toBe("");
+    expect(getElement("note-popover").style.top).toBe("");
+    getElement("popover-text").value = "Shared face note";
+    getElement("popover-submit").dispatch("click");
+    expect(collectText(getElement("drawer-body"))).toContain(
+      "Shared face note",
+    );
+  });
+
+  it("keeps the composer above the soft keyboard through visualViewport updates", () => {
+    const browser = runViewerScript({
+      ...mobileOptions,
+      visualViewport: { height: 844, offsetTop: 0 },
+    });
+    expect(browser.documentElement.style["--keyboard-offset"]).toBe("0px");
+    expect(browser.body.classList.contains("keyboard-open")).toBe(false);
+    browser.dispatchVisualViewport("resize", { height: 500, offsetTop: 0 });
+    expect(browser.documentElement.style["--keyboard-offset"]).toBe("344px");
+    expect(browser.body.classList.contains("keyboard-open")).toBe(true);
+    browser.dispatchVisualViewport("scroll", { height: 500, offsetTop: 100 });
+    expect(browser.documentElement.style["--keyboard-offset"]).toBe("244px");
+    browser.dispatchVisualViewport("resize", { height: 844, offsetTop: 0 });
+    expect(browser.documentElement.style["--keyboard-offset"]).toBe("0px");
+    expect(browser.body.classList.contains("keyboard-open")).toBe(false);
+  });
+
+  it("dismisses the gesture hint in memory and shows it again on reload", () => {
+    const first = runViewerScript(mobileOptions);
+    expect(first.getElement("gesture-hint").hidden).toBe(false);
+    first.getElement("gesture-hint-dismiss").dispatch("click");
+    expect(first.getElement("gesture-hint").hidden).toBe(true);
+    first.getElement("notes-toggle").dispatch("click");
+    expect(
+      first.getElement("notes-drawer").classList.contains("collapsed"),
+    ).toBe(false);
+    first.setViewport(1440, 900);
+    first.setViewport(390, 844);
+    expect(first.getElement("gesture-hint").hidden).toBe(true);
+    const reloaded = runViewerScript(mobileOptions);
+    expect(reloaded.getElement("gesture-hint").hidden).toBe(false);
+  });
+
+  it("recalculates the layout across the breakpoint with a sheet or popover open and cancels active drags", () => {
+    const browser = runViewerScript(mobileOptions);
+    const { svg, getElement, setViewport, documentElement } = browser;
+    getElement("notes-toggle").dispatch("click");
+    expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
+      false,
+    );
+    getElement("new-note").dispatch("click");
+    expect(getElement("note-popover").popoverOpen).toBe(true);
+    expect(getElement("note-popover").style.left).toBe("");
+    expect(getElement("note-popover").style.top).toBe("");
+
+    setViewport(1440, 900);
+    expect(documentElement.classList.contains("mobile-viewer")).toBe(false);
+    expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
+      false,
+    );
+    expect(getElement("canvas").classList.contains("inspector-closed")).toBe(
+      false,
+    );
+    expect(getElement("gesture-hint").hidden).toBe(true);
+    expect(getElement("note-popover").style.left).toBe("12px");
+    expect(getElement("note-popover").style.top).toBe("510px");
+
+    setViewport(390, 844);
+    expect(documentElement.classList.contains("mobile-viewer")).toBe(true);
+    expect(getElement("note-popover").style.left).toBe("");
+    expect(getElement("note-popover").style.top).toBe("");
+    expect(getElement("gesture-hint").hidden).toBe(false);
+
+    getElement("popover-cancel").dispatch("click");
+    svg.dispatch("pointerdown", {
+      pointerId: 51,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 51,
+      pointerType: "touch",
+      clientX: 150,
+      clientY: 150,
+    });
+    expect(svg.children[0]?.children).toHaveLength(1);
+    setViewport(1440, 900);
+    expect(svg.children[0]?.children).toHaveLength(0);
+    svg.dispatch("pointerup", {
+      pointerId: 51,
+      pointerType: "touch",
+      clientX: 150,
+      clientY: 150,
+    });
+    expect(getElement("note-popover").popoverOpen).toBe(false);
+
+    setViewport(390, 844);
+    expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
+      false,
+    );
+    const handle = getElement("notes-handle");
+    handle.dispatch("pointerdown", {
+      pointerId: 52,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 400,
+    });
+    handle.dispatch("pointermove", {
+      pointerId: 52,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 520,
+    });
+    setViewport(1440, 900);
+    setViewport(390, 844);
+    handle.dispatch("pointerup", {
+      pointerId: 52,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 520,
+    });
+    expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
+      false,
+    );
+    expect(getElement("notes-drawer").getAttribute("data-detent")).toBe("half");
+  });
+
+  it("keeps offline mobile drafting, sheet access and JSON export working", () => {
+    const browser = runViewerScript(mobileOptions);
+    const { getElement } = browser;
+    getElement("notes-toggle").dispatch("click");
+    expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
+      false,
+    );
+    getElement("new-note").dispatch("click");
+    expect(getElement("note-popover").popoverOpen).toBe(true);
+    getElement("popover-text").value = "Offline mobile note";
+    getElement("popover-submit").dispatch("click");
+    expect(collectText(getElement("drawer-body"))).toContain(
+      "Offline mobile note",
+    );
+    getElement("export-menu-toggle").dispatch("click");
+    expect(getElement("export-menu").getAttribute("data-open")).toBe("true");
+    getElement("copy-json").dispatch("click");
+    expect(getElement("webhook-status").textContent).toBe("JSON copied");
+    const exported = JSON.parse(getElement("export-fallback").value) as {
+      threads: { messages: { text: string }[] }[];
+    };
+    expect(exported.threads[0]?.messages[0]?.text).toBe("Offline mobile note");
+  });
+
+  it("persists mobile touch item and area notes with resolved targets and intersecting elements", () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    const roomId = plan.storeys[0]?.rooms[0]?.id ?? "";
+    const entities = {
+      [levelId]: [
+        {
+          kind: "room",
+          id: roomId,
+          name: "living",
+          bounds: { x: 90, y: 70, width: 60, height: 50 },
+        },
+      ],
+    };
+    const browser = runViewerScript({ ...mobileOptions, plan, entities });
+    const { svg, getElement } = browser;
+    const room = new FakeSvgElement("g");
+    room.setAttribute("data-kind", "room");
+    room.setAttribute("data-id", roomId);
+    svg.containsResult = true;
+    const target = { closest: () => room };
+    svg.dispatch("pointerdown", {
+      pointerId: 61,
+      pointerType: "touch",
+      clientX: 110,
+      clientY: 100,
+      button: 0,
+      target,
+    });
+    svg.dispatch("pointerup", {
+      pointerId: 61,
+      pointerType: "touch",
+      clientX: 110,
+      clientY: 100,
+      target,
+    });
+    getElement("popover-text").value = "Touch item note";
+    getElement("popover-submit").dispatch("click");
+    getElement("copy-json").dispatch("click");
+    let exported = JSON.parse(getElement("export-fallback").value) as {
+      threads: { target: Record<string, unknown> }[];
+    };
+    expect(exported.threads[0]?.target).toEqual({
+      kind: "element",
+      levelId,
+      element: { kind: "room", id: roomId, lastSeenName: "living" },
+    });
+
+    svg.dispatch("pointerdown", {
+      pointerId: 62,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: -100,
+      button: 0,
+    });
+    svg.dispatch("pointermove", {
+      pointerId: 62,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: -80,
+    });
+    svg.dispatch("pointerup", {
+      pointerId: 62,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: -80,
+    });
+    expect(getElement("popover-title").textContent).toBe(
+      "Area note (30x20 cm)",
+    );
+    getElement("popover-text").value = "Touch area note";
+    getElement("popover-submit").dispatch("click");
+    getElement("copy-json").dispatch("click");
+    exported = JSON.parse(getElement("export-fallback").value) as {
+      threads: { target: Record<string, unknown> }[];
+    };
+    const areaTarget = exported.threads[1]?.target;
+    expect(areaTarget).toMatchObject({
+      kind: "area",
+      boundsCm: { x: 100, y: 80, width: 30, height: 20 },
+      elements: [{ kind: "room", id: roomId, lastSeenName: "living" }],
+    });
+  });
+
+  it("keeps mobile thread filters, actions and proposal previews reachable inside the sheet", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse("2026-12-25T00:02:00.000Z"));
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const browser = runViewerScript({
+      ...mobileOptions,
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const { getElement } = browser;
+    getElement("notes-toggle").dispatch("click");
+    expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
+      false,
+    );
+    const body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Widen island passage");
+    expect(collectText(body)).toContain("Shift door");
+    const filters = getElement("drawer-filters");
+    const doneTab = filters.children.find(
+      (child) => child.getAttribute("data-filter") === "resolved",
+    );
+    expect(doneTab).toBeTruthy();
+    doneTab?.dispatch("click");
+    expect(collectText(getElement("drawer-body"))).toContain("Widen island");
+    expect(collectText(getElement("drawer-body"))).not.toContain(
+      "Widen island passage",
+    );
+    const allTab = filters.children.find(
+      (child) => child.getAttribute("data-filter") === "all",
+    );
+    allTab?.dispatch("click");
+    const waitingCard = cardFor(getElement("drawer-body"), "thread-1");
+    const actions = waitingCard
+      ? findClass(waitingCard, "t-actions")
+      : undefined;
+    const resolve = actions ? findTag(actions, "button") : undefined;
+    expect(resolve?.textContent).toBe("Resolve");
+    resolve?.dispatch("click");
+    const updatedCard = cardFor(getElement("drawer-body"), "thread-1");
+    expect(updatedCard ? collectText(updatedCard) : "").toContain("Done");
+  });
+
+  it("keeps the watcher notice and Copy prompt reachable in the mobile sheet", async () => {
+    const plan = groundPlan();
+    const copied: string[] = [];
+    const browser = runViewerScript({
+      ...mobileOptions,
+      plan,
+      served: true,
+      schedule: () => {},
+      copyPrompt: async (text) => {
+        copied.push(text);
+      },
+      fetch: async () =>
+        Response.json({
+          ok: true,
+          data: { watcherConnected: false, eventSeq: 0, threads: [] },
+        }),
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    browser.getElement("notes-toggle").dispatch("click");
+    expect(browser.getElement("watcher-status").textContent).toBe(
+      "No watcher connected",
+    );
+    browser.getElement("new-note").dispatch("click");
+    expect(browser.getElement("note-watcher-popup").hidden).toBe(false);
+    browser.getElement("note-copy-prompt").dispatch("click");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(copied[0]).toContain("comments watch --plan PLAN_FILE");
+    expect(browser.getElement("note-prompt-status").textContent).toBe("Copied");
+    browser.getElement("popover-text").value = "Blocked mobile note";
+    browser.getElement("popover-submit").dispatch("click");
+    expect(browser.getElement("note-popover").popoverOpen).toBe(true);
   });
 });
