@@ -54,65 +54,86 @@ export const escapeJsonForScript = (value: unknown): string =>
     .replaceAll("\u2029", "\\u2029");
 
 const viewerCss = `
-:root{--page:#F1EEE9;--canvas:#F8F6F2;--card:#FFFDFB;--ink:#171513;--muted:#625E58;--line:#DCD8D2;--accent:#1553E8}
+:root{--bg:#F5F3EF;--ink:#1D1D1F;--muted:#6E6E73;--subtle:#86868B;--line:rgba(29,29,31,0.09);--accent:#0071E3;--glass:rgba(255,253,251,0.82)}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0}
-body{background:var(--page);color:var(--ink);font-family:ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:14px}
-.shell{display:flex;flex-direction:column;height:100%}
-.topbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--page)}
-.brand{font-weight:600;letter-spacing:-0.01em;margin-right:auto}
-.brand .muted{font-weight:400;color:var(--muted);font-size:12px;margin-left:8px}
-.pill-group{display:inline-flex;align-items:center;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px}
-.pill{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;padding:6px 12px;border-radius:999px;cursor:pointer}
-.pill:hover{color:var(--ink)}
-.pill.active{background:var(--accent);color:#fff}
-.zoom-readout{min-width:46px;text-align:center;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
-.workspace{display:flex;flex:1;min-height:0}
-.canvas{position:relative;flex:1;min-width:0;background-color:var(--canvas);background-image:radial-gradient(circle,#DCD8D2 1px,transparent 1.2px);background-size:18px 18px}
-.level-view{position:absolute;inset:0;padding:18px;display:flex;align-items:center;justify-content:center}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px}
+.stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}
+.level-view{position:absolute;inset:0;padding:24px 390px 72px 32px;display:flex;align-items:center;justify-content:center}
 .level-view[hidden]{display:none}
-.plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:crosshair}
+.stage.inspector-closed .level-view{padding-right:32px}
+.plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:default}
 .plan-svg [data-kind]{cursor:pointer}
-.plan-svg [data-kind="room"]:hover{stroke:#1553E8;stroke-width:3}
+.plan-svg [data-kind="room"]:hover{stroke:#0071E3;stroke-width:3}
 .plan-svg .opening:hover *{filter:brightness(0.9)}
 .plan-svg .hit-stroke{pointer-events:stroke}
-.plan-svg .area-selection{fill:rgba(21,83,232,0.12);stroke:#1553E8;stroke-dasharray:8 5;pointer-events:none}
+.plan-svg .area-selection{fill:rgba(0,113,227,0.12);stroke:#0071E3;stroke-dasharray:8 5;pointer-events:none}
 .plan-svg .selection-overlay{pointer-events:none}
 .plan-svg #room-labels,.plan-svg #dimensions,.plan-svg #annotations,.plan-svg #header,.plan-svg #notes{pointer-events:none}
-.drawer{width:370px;max-width:45vw;border-left:1px solid var(--line);background:var(--page);display:flex;flex-direction:column;min-height:0}
-.drawer.collapsed{display:none}
-.drawer-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
-.drawer-head h2{font-size:14px;margin:0;margin-right:auto}
-.drawer-filters{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px 4px}
-.drawer-body{overflow-y:auto;padding:10px 14px;display:flex;flex-direction:column;gap:10px;flex:1}
-.drawer-foot{display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px;border-top:1px solid var(--line);align-items:center}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:0 1px 2px rgba(23,21,19,0.05);display:flex;flex-direction:column;gap:8px}
-.card-head{display:flex;align-items:flex-start;gap:8px}
-.card-title{font-weight:600;font-size:13px;margin-right:auto;word-break:break-word}
-.muted{color:var(--muted)}
-.small{font-size:12px}
-.status{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid var(--line);background:#fff;color:var(--muted)}
-.status.open{color:#1553E8;border-color:#c9d7fb;background:#eef3ff}
-.status.waiting_approval{color:#8a5a00;border-color:#f0dba8;background:#fff7e2}
-.status.resolved{color:#2f6b3a;border-color:#c7e2cc;background:#eef8f0}
-.status.pending{color:#8a5a00;border-color:#f0dba8;background:#fff7e2}
-.status.approved{color:#1553E8;border-color:#c9d7fb;background:#eef3ff}
-.status.applied,.status.rejected,.status.superseded{color:var(--muted)}
-.messages{display:flex;flex-direction:column;gap:8px}
-.message{background:var(--page);border-radius:9px;padding:8px 10px;border:1px solid transparent}
-.message.agent{background:#fff;border-color:var(--line)}
-.message-meta{font-size:11px;color:var(--muted);margin-bottom:3px;display:flex;gap:6px}
-.message-text{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.4}
-.proposal{border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff;display:flex;flex-direction:column;gap:8px}
-.proposal img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line);background:#fff}
-.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:12px;padding:6px 10px;border-radius:8px;cursor:pointer}
-.btn:hover{border-color:#b9b4ac}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn:disabled{opacity:.55;cursor:default}
-.reply-row{display:flex;gap:6px;margin-top:2px}
-.reply-row input{flex:1;min-width:0;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
-.popover{position:fixed;inset:auto;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);box-shadow:0 12px 32px rgba(23,21,19,0.2);width:310px;max-width:calc(100vw - 24px);padding:12px;font-family:inherit}
+.float-title{position:fixed;top:18px;left:20px;z-index:10;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 4px 20px rgba(0,0,0,0.04)}
+.float-title strong{font-weight:600;letter-spacing:-0.015em;font-size:13px}
+.float-title span{color:var(--subtle);font-size:12px}
+.level-pills{display:flex;gap:2px;background:rgba(29,29,31,0.05);border-radius:999px;padding:2px}
+.level-pills .pill{border:0;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:500;padding:4px 10px;border-radius:999px;cursor:pointer}
+.level-pills .pill.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
+.dock{position:fixed;bottom:20px;left:calc(50% - 175px);transform:translateX(-50%);z-index:10;display:flex;align-items:center;gap:6px;padding:5px;border-radius:999px;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,0.07)}
+.seg{display:flex;gap:2px;background:rgba(29,29,31,0.05);border-radius:999px;padding:2px}
+.seg button,.dock-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;font-weight:500;padding:6px 12px;border-radius:999px;cursor:pointer}
+.seg button.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
+.dock-btn:hover{color:var(--ink)}
+.div{width:1px;height:18px;background:var(--line);margin:0 2px}
+.zoom-group{display:flex;align-items:center;gap:2px}
+.zoom-val{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;padding:0 4px}
+.count{font-size:11px;color:var(--subtle);margin-left:4px;font-variant-numeric:tabular-nums}
+.inspector{position:fixed;top:18px;right:18px;bottom:18px;z-index:10;width:348px;max-width:calc(100vw - 36px);border-radius:18px;background:var(--glass);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid var(--line);box-shadow:0 12px 40px rgba(0,0,0,0.07);display:flex;flex-direction:column;overflow:hidden}
+.inspector.collapsed{display:none}
+.ins-head{padding:16px 18px 12px;display:flex;align-items:center;gap:8px}
+.ins-head h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-0.015em;margin-right:auto}
+.more{width:28px;height:28px;border-radius:999px;border:0;background:transparent;color:var(--muted);font-size:16px;cursor:pointer;line-height:1}
+.more:hover{background:rgba(29,29,31,0.06);color:var(--ink)}
+.menu-wrap{position:relative;display:flex;align-items:center;gap:6px}
+.menu{position:absolute;top:32px;right:0;z-index:20;min-width:150px;padding:4px;border-radius:12px;border:1px solid var(--line);background:rgba(255,253,251,0.96);box-shadow:0 12px 32px rgba(0,0,0,0.14);display:none;flex-direction:column;gap:2px}
+.menu[data-open="true"]{display:flex}
+.menu-item{border:0;background:transparent;color:var(--ink);font:inherit;font-size:12.5px;text-align:left;padding:7px 10px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.menu-item:hover{background:rgba(29,29,31,0.06)}
+.tabs{display:flex;gap:16px;padding:0 18px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.tabs button{border:0;background:transparent;color:var(--subtle);font:inherit;font-weight:500;padding:0 0 6px;position:relative;cursor:pointer}
+.tabs button.active{color:var(--ink)}
+.tabs button.active::after{content:"";position:absolute;left:0;right:0;bottom:-11px;height:1.5px;background:var(--ink);border-radius:2px}
+.stream{flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:20px}
+.thread{display:flex;flex-direction:column;gap:10px;cursor:pointer;border-radius:10px}
+.thread.active{background:rgba(29,29,31,0.025)}
+.t-head{display:flex;align-items:center;gap:7px}
+.dot{width:7px;height:7px;border-radius:999px;background:#D97706;flex:none}
+.dot.open{background:var(--accent)}
+.dot.done{background:#34C759}
+.t-title{font-weight:600;font-size:13.5px;letter-spacing:-0.01em;overflow-wrap:anywhere}
+.t-meta{margin-left:auto;font-size:11.5px;color:var(--subtle);white-space:nowrap}
+.msg{display:flex;flex-direction:column;gap:3px;padding-left:14px}
+.msg .who{font-size:11px;color:var(--subtle);font-weight:500}
+.msg p{margin:0;font-size:13px;line-height:1.45;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.owner p{color:#1D1D1F}
+.msg.agent{border-left:2px solid rgba(0,113,227,0.22);padding-left:12px}
+.preview-box{margin-left:14px;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#fff}
+.preview-box img{width:100%;height:126px;object-fit:cover;display:block}
+.preview-caption{padding:8px 10px 0;font-size:12px;color:var(--muted)}
+.preview-bar{padding:8px 10px;display:flex;align-items:center;gap:8px}
+.preview-bar span{font-size:12px;color:var(--muted);margin-right:auto}
+.btn-s{border:0;border-radius:999px;padding:5px 12px;font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+.btn-s.primary{background:var(--accent);color:#fff}
+.btn-s.ghost{background:rgba(29,29,31,0.06);color:var(--ink)}
+.btn-s:disabled{opacity:.55;cursor:default}
+.t-actions{display:flex;align-items:center;gap:6px;padding-left:14px}
+.sep{height:1px;background:var(--line)}
+.empty{color:var(--muted);font-size:13px;padding:8px 2px}
+.badge{font-size:11px;color:var(--subtle);white-space:nowrap}
+.badge:empty{display:none}
+.badge.error{color:#a33e26}
+.composer{padding:12px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;background:rgba(255,255,255,0.45)}
+.composer input{flex:1;min-width:0;border:0;background:rgba(29,29,31,0.05);border-radius:999px;padding:8px 14px;font:inherit;font-size:13px;color:var(--ink);outline:none}
+.composer input:disabled{opacity:.6}
+.send{width:30px;height:30px;border-radius:999px;border:0;background:var(--accent);color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.send:disabled{opacity:.45;cursor:default}
+.popover{position:fixed;inset:auto;margin:0;border:1px solid var(--line);border-radius:18px;background:rgba(255,253,251,0.96);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,0.18);width:310px;max-width:calc(100vw - 24px);padding:12px;font-family:inherit;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
 .popover::backdrop{background:transparent}
 .popover-body{display:flex;flex-direction:column;gap:8px}
 .popover-head{display:flex;align-items:center;gap:8px}
@@ -120,10 +141,12 @@ body{background:var(--page);color:var(--ink);font-family:ui-sans-serif,-apple-sy
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
 .chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
-.popover textarea{width:100%;font:inherit;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:8px;resize:vertical;background:#fff;color:var(--ink)}
-.badge{font-size:11px;color:var(--muted);margin-left:auto}
-.badge.error{color:#a33e26}
-.empty{color:var(--muted);font-size:13px;padding:8px 2px}
+.popover textarea{width:100%;font:inherit;font-size:13px;padding:8px;border:1px solid var(--line);border-radius:12px;resize:vertical;background:#fff;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.btn{border:1px solid var(--line);background:#FFFDFB;color:var(--ink);font:inherit;font-size:12px;padding:6px 10px;border-radius:999px;cursor:pointer}
+.btn:hover{border-color:#b9b4ac}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn:disabled{opacity:.55;cursor:default}
 `;
 
 const viewerCoreScript = `
@@ -143,6 +166,7 @@ const viewerCoreScript = `
     mode: "element",
     filter: "all",
     activeLevelId: state.levels && state.levels.length ? state.levels[0].id : null,
+    activeThreadId: null,
     threads: Array.isArray(state.threads) ? state.threads.slice() : [],
     eventSeq: state.eventSeq || 0,
     dirty: false
@@ -166,6 +190,33 @@ const viewerCoreScript = `
     node.textContent = label;
     if (onClick) node.addEventListener("click", onClick);
     return node;
+  }
+  function relativeTime(value){
+    var then = Date.parse(String(value || ""));
+    if (!isFinite(then)) return "";
+    var diff = Date.now() - then;
+    if (diff < 0) diff = 0;
+    var minutes = Math.floor(diff / 60000);
+    if (minutes < 1) return "now";
+    if (minutes < 60) return minutes + "m";
+    var hours = Math.floor(minutes / 60);
+    if (hours < 24) return hours + "h";
+    var days = Math.floor(hours / 24);
+    return days + "d";
+  }
+  var threadStatusPresentation = {
+    open: { label: "Open", dot: "dot open" },
+    waiting_approval: { label: "Waiting", dot: "dot" },
+    resolved: { label: "Done", dot: "dot done" }
+  };
+  function statusPresentation(status){
+    return threadStatusPresentation[status] || threadStatusPresentation.open;
+  }
+  function statusLabel(status){
+    return statusPresentation(status).label;
+  }
+  function dotClass(status){
+    return statusPresentation(status).dot;
   }
   function parseViewBox(value){
     var parts = String(value || "0 0 100 100").trim().split(/\\s+/).map(Number);
@@ -561,40 +612,43 @@ const viewerThreadScript = `  function setStatus(message, isError){
     var target = thread.target;
     if (target.kind === "area") {
       var count = Array.isArray(target.currentElements) ? target.currentElements.length : target.elements.length;
-      return "Area " + Math.round(target.boundsCm.width) + "x" + Math.round(target.boundsCm.height) + " cm - " + count + " entities";
+      return "Area " + Math.round(target.boundsCm.width) + "x" + Math.round(target.boundsCm.height) + " cm · " + count + " entities";
     }
     var element = target.element;
     var live = currentName(target.levelId, element.kind, element.id);
-    return element.kind + ": " + (live !== null ? live : (element.lastSeenName + " (orphaned)"));
+    return live !== null ? live : (element.lastSeenName + " (orphaned)");
   }
   function previewSrc(filename){
     if (!/^[A-Za-z0-9._-]+.png$/.test(String(filename || ""))) return "";
     if (state.served) return "/api/assets/" + encodeURIComponent(filename);
     return String(state.assetsBase || "") + filename;
   }
+  function lastMessageTime(thread){
+    var messages = thread.messages || [];
+    var last = messages.length > 0 ? messages[messages.length - 1] : null;
+    return (last && last.createdAt) || thread.updatedAt || thread.createdAt || "";
+  }
+  function threadMetaText(thread){
+    var label = statusLabel(thread.status);
+    var when = relativeTime(thread.updatedAt || lastMessageTime(thread));
+    return when ? label + " · " + when : label;
+  }
   function renderMessage(message){
-    var row = make("div", "message " + (message.author === "agent" ? "agent" : "owner"));
-    var meta = make("div", "message-meta");
-    meta.appendChild(make("span", "", message.author));
-    meta.appendChild(make("span", "", message.createdAt || ""));
-    row.appendChild(meta);
-    row.appendChild(make("div", "message-text", message.text));
+    var row = make("div", message.author === "agent" ? "msg agent" : "msg owner");
+    var who = message.author === "agent" ? "Agent" : "You";
+    var when = relativeTime(message.createdAt);
+    row.appendChild(make("span", "who", when ? who + " · " + when : who));
+    row.appendChild(make("p", "", message.text));
     return row;
   }
-  function renderMessages(thread){
-    var messages = make("div", "messages");
-    (thread.messages || []).forEach(function(message){
-      messages.appendChild(renderMessage(message));
-    });
-    return messages;
+  function proposalCaption(proposal){
+    var nextRevision = proposal.status === "applied" && proposal.appliedRevision !== undefined ? proposal.appliedRevision : proposal.baseRevision + 1;
+    var label = "Preview · rev " + proposal.baseRevision + "→" + nextRevision;
+    if (proposal.status !== "pending") label += " · " + proposal.status;
+    return label;
   }
   function renderProposal(thread, proposal){
-    var box = make("div", "proposal");
-    var phead = make("div", "card-head");
-    phead.appendChild(make("div", "card-title", proposal.message || "Proposal"));
-    phead.appendChild(make("span", "status " + proposal.status, proposal.status));
-    box.appendChild(phead);
-    box.appendChild(make("div", "muted small", "Base revision " + proposal.baseRevision + (proposal.appliedRevision !== undefined ? " - applied in rev " + proposal.appliedRevision : "")));
+    var box = make("div", "preview-box");
     (proposal.previewPaths || []).forEach(function(filename){
       var src = previewSrc(filename);
       if (!src) return;
@@ -603,48 +657,75 @@ const viewerThreadScript = `  function setStatus(message, isError){
       img.src = src;
       box.appendChild(img);
     });
+    if (proposal.message) box.appendChild(make("div", "preview-caption", proposal.message));
+    var bar = make("div", "preview-bar");
+    bar.appendChild(make("span", "", proposalCaption(proposal)));
     if (proposal.status === "pending") {
-      var actions = make("div", "row");
-      actions.appendChild(button("Approve", function(){ decide(thread.id, proposal.id, "approve"); }, "btn primary"));
-      actions.appendChild(button("Reject", function(){ decide(thread.id, proposal.id, "reject"); }, "btn"));
-      box.appendChild(actions);
+      bar.appendChild(button("Reject", function(){ decide(thread.id, proposal.id, "reject"); }, "btn-s ghost"));
+      bar.appendChild(button("Approve", function(){ decide(thread.id, proposal.id, "approve"); }, "btn-s primary"));
     }
+    box.appendChild(bar);
     return box;
   }
-  function renderProposals(thread){
-    var boxes = [];
-    (thread.proposals || []).forEach(function(proposal){
-      boxes.push(renderProposal(thread, proposal));
-    });
-    return boxes;
+  function renderThreadHead(thread){
+    var head = make("div", "t-head");
+    head.appendChild(make("span", dotClass(thread.status)));
+    head.appendChild(make("span", "t-title", resolvedTargetLabel(thread)));
+    head.appendChild(make("span", "t-meta", threadMetaText(thread)));
+    return head;
   }
-  function renderReplyRow(thread){
-    var replyRow = make("div", "reply-row");
-    var input = make("input");
-    input.type = "text";
-    input.placeholder = "Write a reply...";
-    input.setAttribute("aria-label", "Reply");
-    replyRow.appendChild(input);
-    replyRow.appendChild(button("Reply", function(){ var text = input.value; input.value = ""; replyToThread(thread.id, text); }, "btn"));
-    return replyRow;
+  function renderThreadMessages(thread){
+    return (thread.messages || []).map(function(message){ return renderMessage(message); });
   }
-  function renderStatusRow(thread){
-    var statusRow = make("div", "row");
-    statusRow.appendChild(button(thread.status === "resolved" ? "Reopen" : "Resolve", function(){ changeStatus(thread.id, thread.status === "resolved" ? "reopen" : "resolve"); }, "btn"));
-    return statusRow;
+  function renderThreadProposals(thread){
+    return (thread.proposals || []).map(function(proposal){ return renderProposal(thread, proposal); });
+  }
+  function renderThreadActions(thread){
+    var actions = make("div", "t-actions");
+    var resolved = thread.status === "resolved";
+    actions.appendChild(button(resolved ? "Reopen" : "Resolve", function(){
+      changeStatus(thread.id, resolved ? "reopen" : "resolve");
+    }, "btn-s ghost"));
+    return actions;
   }
   function renderThreadCard(thread){
-    var card = make("article", "card");
-    var head = make("div", "card-head");
-    head.appendChild(make("div", "card-title", resolvedTargetLabel(thread)));
-    head.appendChild(make("span", "status " + thread.status, thread.status));
-    card.appendChild(head);
-    card.appendChild(make("div", "muted small", (thread.target.levelId || "") + " - plan rev " + thread.planRevision));
-    card.appendChild(renderMessages(thread));
-    renderProposals(thread).forEach(function(box){ card.appendChild(box); });
-    card.appendChild(renderReplyRow(thread));
-    card.appendChild(renderStatusRow(thread));
+    var active = thread.id === app.activeThreadId;
+    var card = make("article", active ? "thread active" : "thread");
+    card.setAttribute("data-thread-id", thread.id);
+    card.setAttribute("aria-current", active ? "true" : "false");
+    card.addEventListener("click", function(){ selectThread(thread.id); });
+    card.appendChild(renderThreadHead(thread));
+    renderThreadMessages(thread).forEach(function(node){ card.appendChild(node); });
+    renderThreadProposals(thread).forEach(function(node){ card.appendChild(node); });
+    card.appendChild(renderThreadActions(thread));
     return card;
+  }
+  function selectThread(threadId){
+    app.activeThreadId = threadId;
+    renderDrawer();
+  }
+  function activeThread(){
+    if (!app.activeThreadId) return null;
+    return findThread(app.activeThreadId);
+  }
+  function updateComposer(){
+    var input = document.getElementById("reply-input");
+    var send = document.getElementById("reply-send");
+    var thread = activeThread();
+    if (input) {
+      input.placeholder = thread ? "Reply to " + resolvedTargetLabel(thread) + "…" : "Select a thread to reply…";
+      input.disabled = !thread;
+    }
+    if (send) send.disabled = !thread;
+  }
+  function sendReply(){
+    var input = document.getElementById("reply-input");
+    var thread = activeThread();
+    if (!input || !thread) return;
+    var text = input.value;
+    if (!text || !text.trim()) { input.focus(); return; }
+    input.value = "";
+    replyToThread(thread.id, text);
   }
 
 `;
@@ -652,18 +733,26 @@ const viewerExportScript = `  function filteredThreads(){
     if (app.filter === "all") return app.threads;
     return app.threads.filter(function(thread){ return thread.status === app.filter; });
   }
+  function ensureActiveThreadIsVisible(threads){
+    var activeVisible = false;
+    threads.forEach(function(thread){ if (thread.id === app.activeThreadId) activeVisible = true; });
+    if (!activeVisible) app.activeThreadId = threads.length > 0 ? threads[0].id : null;
+  }
   function renderDrawer(){
     var body = document.getElementById("drawer-body");
     var count = document.getElementById("notes-count");
     if (count) count.textContent = String(app.threads.length);
-    if (!body) return;
-    body.textContent = "";
     var threads = filteredThreads();
-    if (threads.length === 0) {
-      body.appendChild(make("div", "empty", "No notes in this view."));
-      return;
+    ensureActiveThreadIsVisible(threads);
+    if (body) {
+      body.textContent = "";
+      if (threads.length === 0) {
+        body.appendChild(make("div", "empty", "No notes in this view."));
+      } else {
+        threads.forEach(function(thread){ body.appendChild(renderThreadCard(thread)); });
+      }
     }
-    threads.forEach(function(thread){ body.appendChild(renderThreadCard(thread)); });
+    updateComposer();
   }
 
   function exportPayload(){
@@ -699,7 +788,15 @@ const viewerExportScript = `  function filteredThreads(){
   }
 
 `;
-const viewerInitScript = `  function wireLevels(){
+const viewerInitScript = `  function updateLevelSummary(){
+    var summary = document.getElementById("level-summary");
+    if (!summary) return;
+    var active = null;
+    (state.levels || []).forEach(function(level){ if (level.id === app.activeLevelId) active = level; });
+    summary.textContent = (active ? active.name : "") + " · rev " + state.planRevision;
+  }
+  function wireLevels(){
+    updateLevelSummary();
     var pill = document.getElementById("level-pill");
     if (!pill) return;
     pill.textContent = "";
@@ -710,6 +807,7 @@ const viewerInitScript = `  function wireLevels(){
         Array.prototype.forEach.call(document.querySelectorAll(".level-view"), function(view){
           view.hidden = view.getAttribute("data-level-id") !== level.id;
         });
+        updateLevelSummary();
         updateZoomReadout();
       }, "pill");
       node.setAttribute("data-level-id", level.id);
@@ -717,6 +815,12 @@ const viewerInitScript = `  function wireLevels(){
       pill.appendChild(node);
     });
     if ((state.levels || []).length <= 1 && pill.parentNode) pill.parentNode.removeChild(pill);
+  }
+  function setExportMenuOpen(open){
+    var menu = document.getElementById("export-menu");
+    var toggle = document.getElementById("export-menu-toggle");
+    if (menu) menu.setAttribute("data-open", open ? "true" : "false");
+    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
   }
   function wireControls(){
     var modeElement = document.getElementById("mode-element");
@@ -728,7 +832,7 @@ const viewerInitScript = `  function wireLevels(){
       Object.keys(svgStates).forEach(function(levelId){
         var view = document.querySelector('.level-view[data-level-id="' + cssEscape(levelId) + '"]');
         var svg = view ? view.querySelector("svg.plan-svg") : null;
-        if (svg) svg.style.cursor = mode === "area" ? "crosshair" : "grab";
+        if (svg) svg.style.cursor = mode === "area" ? "crosshair" : "default";
       });
     }
     if (modeElement) modeElement.addEventListener("click", function(){ setMode("element"); });
@@ -749,24 +853,40 @@ const viewerInitScript = `  function wireLevels(){
     });
     var notesToggle = document.getElementById("notes-toggle");
     var drawer = document.getElementById("notes-drawer");
-    if (notesToggle && drawer) notesToggle.addEventListener("click", function(){ drawer.classList.toggle("collapsed"); });
+    var stage = document.getElementById("canvas");
+    if (notesToggle && drawer) notesToggle.addEventListener("click", function(){
+      drawer.classList.toggle("collapsed");
+      if (stage) stage.classList.toggle("inspector-closed");
+    });
     var filters = document.getElementById("drawer-filters");
     if (filters) {
       ["all", "open", "waiting_approval", "resolved"].forEach(function(filter){
-        var label = filter === "all" ? "All" : (filter === "waiting_approval" ? "Waiting" : (filter === "open" ? "Open" : "Resolved"));
+        var label = filter === "all" ? "All" : statusLabel(filter);
         var node = button(label, function(){
           app.filter = filter;
           Array.prototype.forEach.call(filters.children, function(child){ child.classList.toggle("active", child.getAttribute("data-filter") === filter); });
           renderDrawer();
-        }, "pill" + (filter === "all" ? " active" : ""));
+        }, "tab" + (filter === "all" ? " active" : ""));
         node.setAttribute("data-filter", filter);
         filters.appendChild(node);
       });
     }
+    var exportToggle = document.getElementById("export-menu-toggle");
+    if (exportToggle) exportToggle.addEventListener("click", function(){
+      var menu = document.getElementById("export-menu");
+      var open = menu && menu.getAttribute("data-open") === "true";
+      setExportMenuOpen(!open);
+    });
     var copyBtn = document.getElementById("copy-json");
     var downloadBtn = document.getElementById("download-json");
-    if (copyBtn) copyBtn.addEventListener("click", copyJson);
-    if (downloadBtn) downloadBtn.addEventListener("click", downloadJson);
+    if (copyBtn) copyBtn.addEventListener("click", function(){ copyJson(); setExportMenuOpen(false); });
+    if (downloadBtn) downloadBtn.addEventListener("click", function(){ downloadJson(); setExportMenuOpen(false); });
+    var replyInput = document.getElementById("reply-input");
+    var replySend = document.getElementById("reply-send");
+    if (replySend) replySend.addEventListener("click", sendReply);
+    if (replyInput) replyInput.addEventListener("keydown", function(event){
+      if (event && event.key === "Enter") { if (event.preventDefault) event.preventDefault(); sendReply(); }
+    });
     var closeBtn = document.getElementById("popover-close");
     var cancelBtn = document.getElementById("popover-cancel");
     if (closeBtn) closeBtn.addEventListener("click", closePopover);
@@ -787,6 +907,7 @@ const viewerInitScript = `  function wireLevels(){
     });
     var active = document.querySelector(".level-view:not([hidden])");
     if (active) app.activeLevelId = active.getAttribute("data-level-id");
+    setExportMenuOpen(false);
     renderDrawer();
     updateZoomReadout();
   }
@@ -858,6 +979,7 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
     )
     .join("");
   const singleLevel = input.levelName !== undefined || levelState.length <= 1;
+  const activeLevelName = levelState[0]?.name ?? "";
   return `<!doctype html>
 <html lang="en" data-house-plan-viewer="1">
 <head>
@@ -866,40 +988,33 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 <title>House plan comments</title>
 <style>${viewerCss}</style>
 </head>
-<body>
-<div class="shell" data-house-plan-viewer="1">
-<header class="topbar">
-<div class="brand">House plan <span class="muted">revision ${input.plan.revision}</span></div>
-${singleLevel ? "" : `<div id="level-pill" class="pill-group" role="tablist" aria-label="Levels">${levelButtons}</div>`}
-<div class="toolbar pill-group" role="group" aria-label="Selection mode">
-<button id="mode-element" type="button" class="pill active">Select element</button>
-<button id="mode-area" type="button" class="pill">Select area</button>
-</div>
-<div id="zoom-pill" class="pill-group" role="group" aria-label="Zoom">
-<button id="zoom-out" type="button" class="pill" aria-label="Zoom out">-</button>
-<span id="zoom-readout" class="zoom-readout">100%</span>
-<button id="zoom-in" type="button" class="pill" aria-label="Zoom in">+</button>
-<button id="zoom-reset" type="button" class="pill">Reset</button>
-</div>
-<button id="notes-toggle" type="button" class="pill">Notes <span id="notes-count" class="muted">0</span></button>
-</header>
-<main class="workspace">
-<section id="canvas" class="canvas" aria-label="Plan canvas">
+<body data-house-plan-viewer="1">
+<section id="canvas" class="stage" aria-label="Plan canvas">
 ${views.join("")}
 </section>
-<aside id="notes-drawer" class="drawer" aria-label="Notes">
-<div class="drawer-head"><h2>Notes</h2></div>
-<div id="drawer-filters" class="drawer-filters" role="group" aria-label="Filter notes"></div>
-<div id="drawer-body" class="drawer-body"></div>
-<div class="drawer-foot">
-<button id="copy-json" type="button" class="btn">Copy JSON</button>
-<button id="download-json" type="button" class="btn">Download JSON</button>
-<span id="webhook-status" class="badge"></span>
+<div class="float-title"><strong>House plan</strong><span id="level-summary">${escapeXml(activeLevelName)} · rev ${input.plan.revision}</span>${singleLevel ? "" : `<div id="level-pill" class="level-pills" role="tablist" aria-label="Levels">${levelButtons}</div>`}</div>
+<div class="dock" role="toolbar" aria-label="Canvas controls">
+<div class="seg" role="group" aria-label="Selection mode">
+<button id="mode-element" type="button" class="active">Select</button>
+<button id="mode-area" type="button">Area</button>
 </div>
-<textarea id="export-fallback" class="muted small" rows="2" aria-label="Exported JSON fallback" style="display:none"></textarea>
+<div class="div"></div>
+<div id="zoom-pill" class="zoom-group" role="group" aria-label="Zoom">
+<button id="zoom-out" type="button" class="dock-btn" aria-label="Zoom out">−</button>
+<span id="zoom-readout" class="zoom-val">100%</span>
+<button id="zoom-in" type="button" class="dock-btn" aria-label="Zoom in">+</button>
+<button id="zoom-reset" type="button" class="dock-btn">Reset</button>
+</div>
+<div class="div"></div>
+<button id="notes-toggle" type="button" class="dock-btn">Notes <span id="notes-count" class="count">0</span></button>
+</div>
+<aside id="notes-drawer" class="inspector" aria-label="Notes">
+<div class="ins-head"><h2>Notes</h2><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><div class="menu-wrap"><button id="export-menu-toggle" type="button" class="more" aria-label="Export JSON" title="Export JSON" aria-haspopup="true" aria-expanded="false">⋯</button><div id="export-menu" class="menu" data-open="false"><button id="copy-json" type="button" class="menu-item">Copy JSON</button><button id="download-json" type="button" class="menu-item">Download JSON</button></div></div></div>
+<div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes"></div>
+<div id="drawer-body" class="stream"></div>
+<div class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" disabled>↑</button></div>
+<textarea id="export-fallback" class="badge" rows="2" aria-label="Exported JSON fallback" style="display:none"></textarea>
 </aside>
-</main>
-</div>
 <div id="note-popover" popover="auto" class="popover" aria-label="New note">
 <div class="popover-body">
 <div class="popover-head"><strong id="popover-title"></strong><button id="popover-close" type="button" class="btn" aria-label="Close">x</button></div>

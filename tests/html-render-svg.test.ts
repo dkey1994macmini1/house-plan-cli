@@ -400,6 +400,33 @@ describe("interactive SVG mode", () => {
     );
   });
 
+  it("omits the verbose header title and disclaimer in interactive mode while keeping scale bar and north marker", () => {
+    const interactive = renderSvg(
+      interactivePlan,
+      interactiveStorey,
+      "presentation",
+      "axis",
+      { interactive: true },
+    );
+    expect(interactive).toContain('<g id="header"');
+    expect(interactive).toContain('class="scale-bar"');
+    expect(interactive).toContain('class="north"');
+    expect(interactive).not.toContain("Rzut poziomu");
+    expect(interactive).not.toContain("Rewizja");
+    expect(interactive).not.toContain("Rysunek roboczy");
+    const plain = renderSvg(
+      interactivePlan,
+      interactiveStorey,
+      "presentation",
+      "axis",
+    );
+    expect(plain).toContain("Rzut poziomu");
+    expect(plain).toContain("Rewizja");
+    expect(plain).toContain("Rysunek roboczy");
+    expect(plain).toContain('class="scale-bar"');
+    expect(plain).toContain('class="north"');
+  });
+
   it("emits transparent clickable face-floor polygons in technical mode when interactive", () => {
     const technical = renderSvg(
       interactivePlan,

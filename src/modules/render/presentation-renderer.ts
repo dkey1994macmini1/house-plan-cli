@@ -46,6 +46,7 @@ import type { RenderSvgOptions } from "./svg-renderer.js";
 /** Deterministic layout metrics: every band is derived from the plan, never from plan names. */
 const paperMargin = 80;
 const headerHeight = 300;
+const interactiveHeaderHeight = 140;
 const headerGap = 70;
 const notesGap = 70;
 const notesLineHeight = 34;
@@ -283,8 +284,10 @@ const renderHeader = (
   contentPaperBounds: Bounds,
   palette: PresentationPalette,
   areaMode: AreaMode,
+  interactive = false,
+  bandHeight = headerHeight,
 ): string => {
-  const top = contentPaperBounds.y - headerGap - headerHeight;
+  const top = contentPaperBounds.y - headerGap - bandHeight;
   const left = contentPaperBounds.x;
   const available = contentPaperBounds.width - 160;
   const titleLines = wrapText(title, 32, available);
@@ -303,7 +306,12 @@ const renderHeader = (
           `<text x="${left}" y="${firstY + index * size * 1.4}" font-size="${size}" fill="${palette.headingMuted}">${escapeXml(line)}</text>`,
       )
       .join("");
-  return `<g id="header" font-family="DejaVu Sans, sans-serif">${renderLines(titleLines, top + 50, 32)}${renderLines(wrapText(subtitle, 18, available), top + 110, 18)}${renderLines(wrapText("Rysunek roboczy — nie projekt budowlany; bez potwierdzenia WT/MPZP i kosztu.", 16, available), top + 178, 16)}${renderScaleBar(left + 12, top + 270, contentPaperBounds.width - 220, palette)}${renderNorthMarker(left + contentPaperBounds.width - 40, top + 200, palette)}</g>`;
+  const heading = interactive
+    ? ""
+    : `${renderLines(titleLines, top + 50, 32)}${renderLines(wrapText(subtitle, 18, available), top + 110, 18)}${renderLines(wrapText("Rysunek roboczy — nie projekt budowlany; bez potwierdzenia WT/MPZP i kosztu.", 16, available), top + 178, 16)}`;
+  const scaleBarY = interactive ? top + 112 : top + 270;
+  const northY = interactive ? top + 100 : top + 200;
+  return `<g id="header" font-family="DejaVu Sans, sans-serif">${heading}${renderScaleBar(left + 12, scaleBarY, contentPaperBounds.width - 220, palette)}${renderNorthMarker(left + contentPaperBounds.width - 40, northY, palette)}</g>`;
 };
 
 const renderNotesPanel = (
@@ -428,8 +436,9 @@ export const renderPresentationSvg = (
   ];
   const notesPanel = renderNotesPanel(notes, contentPaper, palette);
   const width = contentPaper.width + 2 * paperMargin;
-  const height =
-    headerGap + headerHeight + contentPaper.height + notesPanel.height;
+  const headerBandHeight = interactive ? interactiveHeaderHeight : headerHeight;
+  const headerOffset = headerGap + headerBandHeight;
+  const height = headerOffset + contentPaper.height + notesPanel.height;
   const header = renderHeader(
     resolved.rooms.length > 0
       ? `Rzut poziomu — ${plan.levels.find((level) => level.id === storey.levelId)?.name ?? storey.id}`
@@ -438,7 +447,9 @@ export const renderPresentationSvg = (
     contentPaper,
     palette,
     areaMode,
+    interactive,
+    headerBandHeight,
   );
   const siteSvg = renderSiteElementsLayer(storey.sites, interactive, levelId);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${contentPaper.x - paperMargin} ${contentPaper.y - headerGap - headerHeight} ${width} ${height}" font-family="DejaVu Sans, sans-serif"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs><rect x="${contentPaper.x - paperMargin}" y="${contentPaper.y - headerGap - headerHeight}" width="${width}" height="${height}" fill="${palette.background}"/>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="floors">${renderFloorsLayer(topology.faces, resolved.rooms, palette, interactive, levelId)}</g><g id="walls">${storey.walls.map((wall) => renderWall(wall, palette.wall, interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, presentationGraphics, interactive)).join("")}</g><g id="objects">${furnitureLayer.svg}</g><g id="room-labels">${renderFaceLabels(labelGroups, storey, palette, areaMode)}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${dimensionLayer.svg}</g>${header}${notesPanel.svg}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${contentPaper.x - paperMargin} ${contentPaper.y - headerOffset} ${width} ${height}" font-family="DejaVu Sans, sans-serif"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs><rect x="${contentPaper.x - paperMargin}" y="${contentPaper.y - headerOffset}" width="${width}" height="${height}" fill="${palette.background}"/>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="floors">${renderFloorsLayer(topology.faces, resolved.rooms, palette, interactive, levelId)}</g><g id="walls">${storey.walls.map((wall) => renderWall(wall, palette.wall, interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, presentationGraphics, interactive)).join("")}</g><g id="objects">${furnitureLayer.svg}</g><g id="room-labels">${renderFaceLabels(labelGroups, storey, palette, areaMode)}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${dimensionLayer.svg}</g>${header}${notesPanel.svg}</svg>`;
 };

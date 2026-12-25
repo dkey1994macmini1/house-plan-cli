@@ -229,8 +229,10 @@ describe("render --format html CLI", () => {
     expect(html).toContain('<html lang="en" data-house-plan-viewer="1">');
     expect(html).toContain("<svg");
     expect(html).toContain('id="level-pill"');
-    expect(html).toContain("Rewizja 1");
-    expect(html).toContain("--page:#F1EEE9");
+    expect(html).toContain('class="float-title"');
+    expect(html).toContain("ground · rev 1");
+    expect(html).not.toContain("Rewizja 1");
+    expect(html).toContain("--bg:#F5F3EF");
     expect(html.match(/class="level-view"/g)).toHaveLength(2);
 
     const singlePath = join(directory, "upper.html");
