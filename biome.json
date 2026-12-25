@@ -1,7 +1,14 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
   "files": {
-    "includes": ["**", "!**/dist", "!**/out", "!**/coverage", "!**/.scratch"]
+    "includes": [
+      "**",
+      "!**/dist",
+      "!**/out",
+      "!**/coverage",
+      "!**/.scratch",
+      "!**/.claude"
+    ]
   },
   "formatter": {
     "enabled": true,

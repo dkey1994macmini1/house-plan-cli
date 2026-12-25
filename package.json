@@ -1,6 +1,6 @@
 {
   "name": "house-plan-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Deterministic 2D house-plan geometry and validation CLI for LLM agents.",
   "type": "module",

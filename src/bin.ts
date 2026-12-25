@@ -1437,7 +1437,7 @@ const commentsCommand = Command.make("comments").pipe(
   ]),
 );
 
-const cliVersion = "0.1.0";
+const cliVersion = "0.2.0";
 
 const commandsHandler = () =>
   writeSuccess("commands", {
