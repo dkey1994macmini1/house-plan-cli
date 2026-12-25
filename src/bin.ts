@@ -25,11 +25,11 @@ import {
   type CommentEventType,
   CommentsError,
   type CommentsErrorType,
+  type CommentsPaths,
   type CommentThreadField,
   changeThreadStatusOnDisk,
   clearWebhookOnDisk,
   commentEventTypes,
-  commentsPathsFor,
   contextCommentOnDisk,
   importCommentsOnDisk,
   listComments,
@@ -39,9 +39,11 @@ import {
   rejectCommentOnDisk,
   renderHtmlOnDisk,
   replyToCommentOnDisk,
+  type ServedProject,
   setWebhookOnDisk,
   showWebhookOnDisk,
   startCommentsServer,
+  type VersionsServicePort,
   WatcherRegistration,
   watchComments,
   watcherHeartbeatIntervalMs,
@@ -65,6 +67,30 @@ import {
   operationKinds,
   validateOpeningVariants,
 } from "./modules/plan/schema.js";
+import {
+  type AddProjectInput,
+  addProjectOnDisk,
+  defaultRegistryPath,
+  listProjectsView,
+  loadRegistry,
+  type ProjectChanges,
+  type ProjectEntry,
+  type ProjectListField,
+  type ProjectPathSet,
+  ProjectsError,
+  type ProjectsErrorType,
+  type ProjectWatcherDraft,
+  parseProjectListFields,
+  planPathSet,
+  projectIdentityFor,
+  projectPathSetFor,
+  projectViewFor,
+  removeProjectOnDisk,
+  resolveProjectPathSetOnDisk,
+  setProjectOnDisk,
+  showProjectOnDisk,
+  useProjectOnDisk,
+} from "./modules/projects/index.js";
 import { ArtifactSafetyError } from "./modules/render/artifact-fs.js";
 import { parseRenderSettings } from "./modules/render/render-options.js";
 import {
@@ -73,6 +99,17 @@ import {
   renderLevelToFile,
   UnknownLevelError,
 } from "./modules/render/render-service.js";
+import {
+  listVersionsOnDisk,
+  listVersionsView,
+  parseVersionSummaryFields,
+  revertVersionOnDisk,
+  saveVersionOnDisk,
+  showVersionOnDisk,
+  type VersionSummaryField,
+  VersionsError,
+  type VersionsErrorType,
+} from "./modules/versions/index.js";
 
 /** Tagged error used in the `E` channel of CLI handlers. */
 class CommandError extends Data.TaggedError("CommandError")<{
@@ -644,8 +681,6 @@ const renderHandler = ({
     yield* writeSuccess("plan.rendered", rendered, plan.revision, diagnostics);
   });
 
-const commentsFlag = Options.text("comments").pipe(Options.optional);
-
 const isCommentAuthor = (value: string): value is CommentAuthor =>
   value === "owner" || value === "agent";
 
@@ -705,21 +740,202 @@ const commandErrorFromComments = (cause: unknown): CommandError => {
 const commentsEffect = <A>(task: () => Promise<A>) =>
   Effect.tryPromise({ try: task, catch: commandErrorFromComments });
 
-const pathsOf = (plan: string, comments: Option.Option<string>) =>
-  commentsPathsFor(plan, Option.getOrUndefined(comments));
+const exitCodeForProjectsErrorType = (type: ProjectsErrorType): 1 | 2 | 5 => {
+  switch (type) {
+    case "not_found":
+      return 5;
+    case "internal":
+      return 1;
+    case "invalid_input":
+      return 2;
+  }
+};
+
+const commandErrorFromProjects = (cause: unknown): CommandError => {
+  if (cause instanceof ProjectsError)
+    return new CommandError({
+      type: cause.type,
+      message: cause.message,
+      hint: cause.hint,
+      exit: exitCodeForProjectsErrorType(cause.type),
+      cause,
+    });
+  return new CommandError({
+    type: "internal",
+    message: String(cause),
+    hint: "Check paths, permissions and retry.",
+    exit: 1,
+    cause,
+  });
+};
+
+const projectsEffect = <A>(task: () => Promise<A>) =>
+  Effect.tryPromise({ try: task, catch: commandErrorFromProjects });
+
+const exitCodeForVersionsErrorType = (type: VersionsErrorType): 1 | 2 | 5 => {
+  switch (type) {
+    case "revision_conflict":
+    case "not_found":
+      return 5;
+    case "internal":
+      return 1;
+    case "invalid_input":
+      return 2;
+  }
+};
+
+const commandErrorFromVersions = (cause: unknown): CommandError => {
+  if (cause instanceof VersionsError)
+    return new CommandError({
+      type: cause.type,
+      message: cause.message,
+      hint: cause.hint,
+      ...(cause.diagnostics !== undefined
+        ? { diagnostics: cause.diagnostics }
+        : {}),
+      exit: exitCodeForVersionsErrorType(cause.type),
+      cause,
+    });
+  return new CommandError({
+    type: "internal",
+    message: String(cause),
+    hint: "Check paths, permissions and retry.",
+    exit: 1,
+    cause,
+  });
+};
+
+const versionsEffect = <A>(task: () => Promise<A>) =>
+  Effect.tryPromise({ try: task, catch: commandErrorFromVersions });
+
+const commentsFlag = Options.text("comments").pipe(Options.optional);
+const registryFlag = Options.text("registry").pipe(Options.optional);
+const planFlag = Options.file("plan").pipe(Options.optional);
+const projectFlag = Options.text("project").pipe(Options.optional);
+const projectSourceOptions = {
+  plan: planFlag,
+  comments: commentsFlag,
+  project: projectFlag,
+  registry: registryFlag,
+} as const;
+
+type ProjectSourceOptions = Readonly<{
+  plan: Option.Option<string>;
+  comments: Option.Option<string>;
+  project: Option.Option<string>;
+  registry: Option.Option<string>;
+}>;
+
+type ResolvedCommandProject = Readonly<{
+  paths: ProjectPathSet;
+  commentsPaths: CommentsPaths;
+  project?: ProjectEntry;
+  registryPath?: string;
+}>;
+
+const commentsPathsForSource = (
+  paths: ProjectPathSet,
+  project?: ProjectEntry,
+): CommentsPaths => ({
+  planPath: paths.planPath,
+  sidecarPath: paths.sidecarPath,
+  assetsDir: paths.assetsDir,
+  ...(project?.watcher.webhook !== undefined
+    ? { webhookFallback: project.watcher.webhook }
+    : {}),
+});
+
+const resolveProjectSource = Effect.fn("Projects.resolveSource")(function* (
+  input: ProjectSourceOptions,
+) {
+  if (Option.isSome(input.project) && Option.isSome(input.plan))
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: "--project and --plan are mutually exclusive",
+        hint: "Pass either --project SLUG [--registry FILE] or --plan FILE [--comments FILE], not both.",
+        exit: 2,
+      }),
+    );
+  if (Option.isSome(input.plan)) {
+    if (Option.isSome(input.registry))
+      return yield* fail(
+        new CommandError({
+          type: "invalid_input",
+          message: "--registry can only be used with --project",
+          hint: "Use --project SLUG --registry FILE, or legacy --plan FILE [--comments FILE].",
+          exit: 2,
+        }),
+      );
+    const paths = planPathSet(
+      input.plan.value,
+      Option.getOrUndefined(input.comments),
+    );
+    return {
+      paths,
+      commentsPaths: commentsPathsForSource(paths),
+    } satisfies ResolvedCommandProject;
+  }
+  if (Option.isNone(input.project))
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: "A project source is required",
+        hint: "Pass either --project SLUG [--registry FILE] or legacy --plan FILE [--comments FILE].",
+        exit: 2,
+      }),
+    );
+  const projectSlug = input.project.value;
+  if (Option.isSome(input.comments))
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: "--comments can only be used with --plan",
+        hint: "Use --project SLUG [--registry FILE], or legacy --plan FILE [--comments FILE].",
+        exit: 2,
+      }),
+    );
+  const registryPath = Option.getOrElse(input.registry, () =>
+    defaultRegistryPath(),
+  );
+  const resolved = yield* projectsEffect(() =>
+    resolveProjectPathSetOnDisk(registryPath, projectSlug),
+  );
+  return {
+    paths: resolved.paths,
+    commentsPaths: commentsPathsForSource(resolved.paths, resolved.project),
+    project: resolved.project,
+    registryPath: resolved.registryPath,
+  } satisfies ResolvedCommandProject;
+});
+
+const versionsServiceForServer: VersionsServicePort = {
+  list: (paths) => listVersionsOnDisk(paths),
+  save: (paths, input) => saveVersionOnDisk(paths, input),
+  revert: (paths, input) => revertVersionOnDisk(paths, input),
+};
 
 const commentsListHandler = Effect.fn("Comments.list")(function* ({
   plan,
   comments,
+  project,
+  registry,
   limit,
   fields,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly limit: Option.Option<number>;
   readonly fields: Option.Option<string>;
 }) {
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   let selectedFields: readonly CommentThreadField[] | undefined;
   if (Option.isSome(fields)) {
     const parsed = parseCommentThreadFields(fields.value);
@@ -749,13 +965,22 @@ const commentsListHandler = Effect.fn("Comments.list")(function* ({
 const commentsContextHandler = Effect.fn("Comments.context")(function* ({
   plan,
   comments,
+  project,
+  registry,
   thread,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly thread: string;
 }) {
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   const result = yield* commentsEffect(() =>
     contextCommentOnDisk(paths, { threadId: thread }),
   );
@@ -765,12 +990,16 @@ const commentsContextHandler = Effect.fn("Comments.context")(function* ({
 const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
   plan,
   comments,
+  project,
+  registry,
   thread,
   message,
   author,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly thread: string;
   readonly message: string;
   readonly author: string;
@@ -785,7 +1014,12 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
       }),
     );
   }
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   const result = yield* commentsEffect(() =>
     replyToCommentOnDisk(paths, {
       threadId: thread,
@@ -799,13 +1033,17 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
 const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
   plan,
   comments,
+  project,
+  registry,
   thread,
   input,
   expectedRevision,
   message,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly thread: string;
   readonly input: string;
   readonly expectedRevision: Option.Option<number>;
@@ -822,7 +1060,12 @@ const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
     );
   }
   const rawOperations = yield* readOperations(input);
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   const result = yield* commentsEffect(() =>
     proposeCommentOnDisk(paths, {
       threadId: thread,
@@ -837,15 +1080,24 @@ const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
 const commentsApproveHandler = Effect.fn("Comments.approve")(function* ({
   plan,
   comments,
+  project,
+  registry,
   thread,
   proposal,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly thread: string;
   readonly proposal: Option.Option<string>;
 }) {
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   const result = yield* commentsEffect(() =>
     approveCommentOnDisk(paths, {
       threadId: thread,
@@ -859,15 +1111,24 @@ const commentsApproveHandler = Effect.fn("Comments.approve")(function* ({
 const commentsRejectHandler = Effect.fn("Comments.reject")(function* ({
   plan,
   comments,
+  project,
+  registry,
   thread,
   proposal,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly thread: string;
   readonly proposal: Option.Option<string>;
 }) {
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   const result = yield* commentsEffect(() =>
     rejectCommentOnDisk(paths, {
       threadId: thread,
@@ -882,12 +1143,16 @@ const commentsApplyProposalHandler = Effect.fn("Comments.applyProposal")(
   function* ({
     plan,
     comments,
+    project,
+    registry,
     thread,
     proposal,
     expectedRevision,
   }: {
-    readonly plan: string;
+    readonly plan: Option.Option<string>;
     readonly comments: Option.Option<string>;
+    readonly project: Option.Option<string>;
+    readonly registry: Option.Option<string>;
     readonly thread: string;
     readonly proposal: Option.Option<string>;
     readonly expectedRevision: Option.Option<number>;
@@ -902,7 +1167,12 @@ const commentsApplyProposalHandler = Effect.fn("Comments.applyProposal")(
         }),
       );
     }
-    const paths = pathsOf(plan, comments);
+    const { commentsPaths: paths } = yield* resolveProjectSource({
+      plan,
+      comments,
+      project,
+      registry,
+    });
     const result = yield* commentsEffect(() =>
       applyProposalOnDisk(paths, {
         threadId: thread,
@@ -928,13 +1198,22 @@ const commentsStatusHandler = (action: "resolve" | "reopen") =>
   Effect.fn("Comments.status")(function* ({
     plan,
     comments,
+    project,
+    registry,
     thread,
   }: {
-    readonly plan: string;
+    readonly plan: Option.Option<string>;
     readonly comments: Option.Option<string>;
+    readonly project: Option.Option<string>;
+    readonly registry: Option.Option<string>;
     readonly thread: string;
   }) {
-    const paths = pathsOf(plan, comments);
+    const { commentsPaths: paths } = yield* resolveProjectSource({
+      plan,
+      comments,
+      project,
+      registry,
+    });
     const result = yield* commentsEffect(() =>
       changeThreadStatusOnDisk(paths, {
         threadId: thread,
@@ -951,13 +1230,22 @@ const commentsStatusHandler = (action: "resolve" | "reopen") =>
 const commentsImportHandler = Effect.fn("Comments.import")(function* ({
   plan,
   comments,
+  project,
+  registry,
   input,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly input: string;
 }) {
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   const result = yield* commentsEffect(() =>
     importCommentsOnDisk(paths, input),
   );
@@ -978,14 +1266,18 @@ const writeWatchEvent = (result: Awaited<ReturnType<typeof watchComments>>) =>
 const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
   plan,
   comments,
+  project,
+  registry,
   since,
   timeoutMs,
   once,
   types,
   registerPort,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly since: number;
   readonly timeoutMs: Option.Option<number>;
   readonly once: boolean;
@@ -1039,14 +1331,27 @@ const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
     }
     parsedTypes = requested.filter(isCommentEventType);
   }
-  const paths = pathsOf(plan, comments);
+  const source = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
+  const paths = source.commentsPaths;
   const selectedTypes = parsedTypes?.length ? { types: parsedTypes } : {};
   if (Option.isSome(registerPort)) {
     const port = registerPort.value;
+    const sourceSlug = source.project?.slug;
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const registration = yield* Effect.acquireRelease(
-          Effect.sync(() => new WatcherRegistration(paths, port)),
+          Effect.sync(() =>
+            sourceSlug === undefined
+              ? new WatcherRegistration(paths, port)
+              : new WatcherRegistration(paths, port, {
+                  projectSlug: sourceSlug,
+                }),
+          ),
           (watcher) => Effect.sync(() => watcher.close()),
         );
         let cursor = since;
@@ -1065,6 +1370,10 @@ const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
           if (!result.timedOut) {
             yield* writeWatchEvent(result);
             cursor = result.cursor;
+            yield* Effect.tryPromise({
+              try: (signal) => registration.reportDelivered(cursor, signal),
+              catch: commandErrorFromComments,
+            });
           }
           yield* Effect.sleep(watcherHeartbeatIntervalMs);
         }
@@ -1085,10 +1394,14 @@ const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
 const commentsServeHandler = Effect.fn("Comments.serve")(function* ({
   plan,
   comments,
+  project,
+  registry,
   port,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly port: number;
 }) {
   if (port < 0 || port > 65535) {
@@ -1101,25 +1414,7 @@ const commentsServeHandler = Effect.fn("Comments.serve")(function* ({
       }),
     );
   }
-  const runServer = Effect.gen(function* () {
-    const paths = pathsOf(plan, comments);
-    const listed = yield* commentsEffect(() => listComments(paths));
-    const server = yield* Effect.acquireRelease(
-      commentsEffect(() => startCommentsServer({ paths, port })),
-      (running) => Effect.promise(() => running.close()),
-    );
-    yield* writeSuccess(
-      "comments.serve",
-      {
-        url: server.url,
-        host: server.host,
-        port: server.port,
-        plan: paths.planPath,
-        sidecar: paths.sidecarPath,
-        assetsDir: paths.assetsDir,
-      },
-      listed.plan.revision,
-    );
+  const waitForShutdown = Effect.gen(function* () {
     const shutdown = yield* Deferred.make<void>();
     yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -1135,21 +1430,130 @@ const commentsServeHandler = Effect.fn("Comments.serve")(function* ({
     );
     yield* Deferred.await(shutdown);
   });
+  const runServer = Effect.gen(function* () {
+    const registryMode =
+      Option.isSome(registry) && Option.isNone(project) && Option.isNone(plan);
+    if (registryMode) {
+      if (Option.isSome(comments))
+        return yield* fail(
+          new CommandError({
+            type: "invalid_input",
+            message: "--comments can only be used with --plan",
+            hint: "Use comments serve --registry FILE [--port N], or legacy --plan FILE [--comments FILE].",
+            exit: 2,
+          }),
+        );
+      const registryPath = Option.getOrElse(registry, () =>
+        defaultRegistryPath(),
+      );
+      const loaded = yield* projectsEffect(() => loadRegistry(registryPath));
+      if (loaded.projects.length === 0)
+        return yield* fail(
+          new CommandError({
+            type: "invalid_input",
+            message: `The project registry '${registryPath}' has no projects to serve`,
+            hint: "Add a project with `house-plan projects add --registry FILE ...` before starting comments serve --registry.",
+            exit: 2,
+          }),
+        );
+      const servedProjects: readonly ServedProject[] = loaded.projects.map(
+        (entry) => ({
+          ...projectIdentityFor(entry),
+          paths: projectPathSetFor(entry),
+          ...(entry.watcher.webhook !== undefined
+            ? { webhookFallback: entry.watcher.webhook }
+            : {}),
+        }),
+      );
+      const server = yield* Effect.acquireRelease(
+        commentsEffect(() =>
+          startCommentsServer({
+            projects: servedProjects,
+            ...(loaded.activeProject !== undefined
+              ? { activeProject: loaded.activeProject }
+              : {}),
+            versions: versionsServiceForServer,
+            port,
+          }),
+        ),
+        (running) => Effect.promise(() => running.close()),
+      );
+      yield* writeSuccess("comments.serve", {
+        mode: "registry",
+        url: server.url,
+        host: server.host,
+        port: server.port,
+        registry: registryPath,
+        activeProject: loaded.activeProject ?? null,
+        projects: loaded.projects.map(projectViewFor),
+      });
+      yield* waitForShutdown;
+      return;
+    }
+    const source = yield* resolveProjectSource({
+      plan,
+      comments,
+      project,
+      registry,
+    });
+    const paths = source.commentsPaths;
+    const listed = yield* commentsEffect(() => listComments(paths));
+    const projectIdentity =
+      source.project === undefined
+        ? undefined
+        : projectIdentityFor(source.project);
+    const server = yield* Effect.acquireRelease(
+      commentsEffect(() =>
+        startCommentsServer({
+          paths,
+          versionsDir: source.paths.versionsDir,
+          ...(projectIdentity !== undefined
+            ? { project: projectIdentity }
+            : {}),
+          versions: versionsServiceForServer,
+          port,
+        }),
+      ),
+      (running) => Effect.promise(() => running.close()),
+    );
+    yield* writeSuccess(
+      "comments.serve",
+      {
+        url: server.url,
+        host: server.host,
+        port: server.port,
+        plan: source.paths.planPath,
+        sidecar: source.paths.sidecarPath,
+        assetsDir: source.paths.assetsDir,
+      },
+      listed.plan.revision,
+    );
+    yield* waitForShutdown;
+  });
   return yield* Effect.scoped(runServer);
 });
 
 const commentsWebhookSetHandler = Effect.fn("Comments.webhookSet")(function* ({
   plan,
   comments,
+  project,
+  registry,
   url,
   allowRemote,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly url: string;
   readonly allowRemote: boolean;
 }) {
-  const paths = pathsOf(plan, comments);
+  const { commentsPaths: paths } = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
   const result = yield* commentsEffect(() =>
     setWebhookOnDisk(paths, { url, allowRemote }),
   );
@@ -1160,11 +1564,20 @@ const commentsWebhookShowHandler = Effect.fn("Comments.webhookShow")(
   function* ({
     plan,
     comments,
+    project,
+    registry,
   }: {
-    readonly plan: string;
+    readonly plan: Option.Option<string>;
     readonly comments: Option.Option<string>;
+    readonly project: Option.Option<string>;
+    readonly registry: Option.Option<string>;
   }) {
-    const paths = pathsOf(plan, comments);
+    const { commentsPaths: paths } = yield* resolveProjectSource({
+      plan,
+      comments,
+      project,
+      registry,
+    });
     const result = yield* commentsEffect(() => showWebhookOnDisk(paths));
     yield* writeSuccess("comments.webhook_show", result, result.planRevision);
   },
@@ -1174,11 +1587,20 @@ const commentsWebhookClearHandler = Effect.fn("Comments.webhookClear")(
   function* ({
     plan,
     comments,
+    project,
+    registry,
   }: {
-    readonly plan: string;
+    readonly plan: Option.Option<string>;
     readonly comments: Option.Option<string>;
+    readonly project: Option.Option<string>;
+    readonly registry: Option.Option<string>;
   }) {
-    const paths = pathsOf(plan, comments);
+    const { commentsPaths: paths } = yield* resolveProjectSource({
+      plan,
+      comments,
+      project,
+      registry,
+    });
     const result = yield* commentsEffect(() => clearWebhookOnDisk(paths));
     yield* writeSuccess(
       "comments.webhook_cleared",
@@ -1191,37 +1613,34 @@ const commentsWebhookClearHandler = Effect.fn("Comments.webhookClear")(
 const commentsListCommand = Command.make(
   "list",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     limit: Options.integer("limit").pipe(Options.optional),
     fields: Options.text("fields").pipe(Options.optional),
   },
   commentsListHandler,
 ).pipe(
   Command.withDescription(
-    "List comment threads with live-resolved Names and orphan flags. Use --limit N for bounded retrieval and --fields id,status,target for projection.\n\nExamples:\n  house-plan comments list --plan plan.houseplan.json\n  house-plan comments list --plan plan.houseplan.json --limit 5 --fields id,status,target",
+    "List comment threads with live-resolved Names and orphan flags. Use --limit N for bounded retrieval and --fields id,status,target for projection. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments list --plan plan.houseplan.json\n  house-plan comments list --plan plan.houseplan.json --limit 5 --fields id,status,target",
   ),
 );
 
 const commentsContextCommand = Command.make(
   "context",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
   },
   commentsContextHandler,
 ).pipe(
   Command.withDescription(
-    "Render a cropped presentation PNG for an area or item thread and return its elements, messages and PNG path. Use comments list for plan-wide threads (context exits 2).\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
+    "Render a cropped presentation PNG for an area or item thread and return its elements, messages and PNG path. Use comments list for plan-wide threads (context exits 2). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
 const commentsReplyCommand = Command.make(
   "reply",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
     message: Options.text("message"),
     author: Options.text("author").pipe(Options.withDefault("agent")),
@@ -1229,15 +1648,14 @@ const commentsReplyCommand = Command.make(
   commentsReplyHandler,
 ).pipe(
   Command.withDescription(
-    'Append a reply to a comment thread (--author agent|owner, default agent).\n\nExamples:\n  house-plan comments reply --plan plan.houseplan.json --thread THREAD_ID --message "Please widen the door"',
+    'Append a reply to a comment thread (--author agent|owner, default agent). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reply --plan plan.houseplan.json --thread THREAD_ID --message "Please widen the door"',
   ),
 );
 
 const commentsProposeCommand = Command.make(
   "propose",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
     input: operationsFile,
     expectedRevision: revisionFlag,
@@ -1246,45 +1664,42 @@ const commentsProposeCommand = Command.make(
   commentsProposeHandler,
 ).pipe(
   Command.withDescription(
-    'Dry-run an operations document on a thread without mutating the plan; renders after-change preview PNGs and stores a pending proposal.\n\nExamples:\n  house-plan comments propose --plan plan.houseplan.json --thread THREAD_ID --input ops.json --expected-revision 3 --message "Widen the door"',
+    'Dry-run an operations document on a thread without mutating the plan; renders after-change preview PNGs and stores a pending proposal. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments propose --plan plan.houseplan.json --thread THREAD_ID --input ops.json --expected-revision 3 --message "Widen the door"',
   ),
 );
 
 const commentsApproveCommand = Command.make(
   "approve",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
     proposal: Options.text("proposal").pipe(Options.optional),
   },
   commentsApproveHandler,
 ).pipe(
   Command.withDescription(
-    "Approve the latest (or --proposal) pending proposal on a thread. Duplicate approve is idempotent.\n\nExamples:\n  house-plan comments approve --plan plan.houseplan.json --thread THREAD_ID",
+    "Approve the latest (or --proposal) pending proposal on a thread. Duplicate approve is idempotent. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments approve --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
 const commentsRejectCommand = Command.make(
   "reject",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
     proposal: Options.text("proposal").pipe(Options.optional),
   },
   commentsRejectHandler,
 ).pipe(
   Command.withDescription(
-    "Reject the latest (or --proposal) pending proposal on a thread. Duplicate reject is idempotent.\n\nExamples:\n  house-plan comments reject --plan plan.houseplan.json --thread THREAD_ID",
+    "Reject the latest (or --proposal) pending proposal on a thread. Duplicate reject is idempotent. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reject --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
 const commentsApplyProposalCommand = Command.make(
   "apply-proposal",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
     proposal: Options.text("proposal").pipe(Options.optional),
     expectedRevision: revisionFlag,
@@ -1292,57 +1707,53 @@ const commentsApplyProposalCommand = Command.make(
   commentsApplyProposalHandler,
 ).pipe(
   Command.withDescription(
-    "Apply an approved proposal to the plan atomically (requires --expected-revision matching the plan and proposal baseRevision).\n\nExamples:\n  house-plan comments apply-proposal --plan plan.houseplan.json --thread THREAD_ID --expected-revision 3",
+    "Apply an approved proposal to the plan atomically (requires --expected-revision matching the plan and proposal baseRevision). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments apply-proposal --plan plan.houseplan.json --thread THREAD_ID --expected-revision 3",
   ),
 );
 
 const commentsResolveCommand = Command.make(
   "resolve",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
   },
   commentsStatusHandler("resolve"),
 ).pipe(
   Command.withDescription(
-    "Mark a comment thread resolved.\n\nExamples:\n  house-plan comments resolve --plan plan.houseplan.json --thread THREAD_ID",
+    "Mark a comment thread resolved. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments resolve --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
 const commentsReopenCommand = Command.make(
   "reopen",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     thread: Options.text("thread"),
   },
   commentsStatusHandler("reopen"),
 ).pipe(
   Command.withDescription(
-    "Reopen a resolved comment thread.\n\nExamples:\n  house-plan comments reopen --plan plan.houseplan.json --thread THREAD_ID",
+    "Reopen a resolved comment thread. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reopen --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
 const commentsImportCommand = Command.make(
   "import",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     input: Options.file("input"),
   },
   commentsImportHandler,
 ).pipe(
   Command.withDescription(
-    "Merge exported browser comment JSON into the sidecar idempotently (no duplicate message IDs).\n\nExamples:\n  house-plan comments import --plan plan.houseplan.json --input comments.json",
+    "Merge exported browser comment JSON into the sidecar idempotently (no duplicate message IDs). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments import --plan plan.houseplan.json --input comments.json",
   ),
 );
 
 const commentsWatchCommand = Command.make(
   "watch",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     since: Options.integer("since"),
     timeoutMs: Options.integer("timeout-ms").pipe(Options.optional),
     once: Options.boolean("once").pipe(Options.withDefault(false)),
@@ -1352,29 +1763,27 @@ const commentsWatchCommand = Command.make(
   commentsWatchHandler,
 ).pipe(
   Command.withDescription(
-    "Wait for comment/reply/proposal/approval events with seq > --since; exits immediately when events exist, on --timeout-ms, or with --once. Use --register-port PORT for a continuous loopback watcher that emits event batches as JSON Lines.\n\nExamples:\n  house-plan comments watch --plan plan.houseplan.json --since 0 --once\n  house-plan comments watch --plan plan.houseplan.json --since 0 --register-port 7331",
+    "Wait for comment/reply/proposal/approval events with seq > --since; exits immediately when events exist, on --timeout-ms, or with --once. Use --register-port PORT for a continuous loopback watcher that emits event batches as JSON Lines. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments watch --plan plan.houseplan.json --since 0 --once\n  house-plan comments watch --plan plan.houseplan.json --since 0 --register-port 7331",
   ),
 );
 
 const commentsServeCommand = Command.make(
   "serve",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     port: Options.integer("port").pipe(Options.withDefault(0)),
   },
   commentsServeHandler,
 ).pipe(
   Command.withDescription(
-    "Start a 127.0.0.1-only loopback server for the interactive HTML viewer, auto-saving browser comments to the sidecar.\n\nExamples:\n  house-plan comments serve --plan plan.houseplan.json --port 0",
+    "Start a 127.0.0.1-only loopback server for the interactive HTML viewer, auto-saving browser comments to the sidecar. Use --project SLUG [--registry FILE] for one registered project, --registry FILE to serve every registered project, or legacy --plan FILE [--comments FILE]. Registry mode serves / (redirects to active or first project), /p/<slug>/ viewer pages with a title-capsule project switcher and inspector History/Versions panel, and /api/projects/<slug>/comments|versions|assets|watcher project-scoped APIs (GET/POST versions lists, saves and explicitly reverts snapshots through the project runtime); an empty registry exits 2, an unknown slug returns 404 not_found, non-loopback Host/cross-origin Origin return 403 on project routes, asset/version allowlists and paths are confined per project, no webhook URL is embedded, and watcher scope/slug mismatches are rejected per project. Single-plan --plan/--project keeps legacy routes, a non-switching title and /api/versions with the same History/Versions panel.\n\nExamples:\n  house-plan comments serve --plan plan.houseplan.json --port 0\n  house-plan comments serve --registry registry.json --port 0",
   ),
 );
 
 const commentsWebhookSetCommand = Command.make(
   "set",
   {
-    plan: Options.file("plan"),
-    comments: commentsFlag,
+    ...projectSourceOptions,
     url: Options.text("url"),
     allowRemote: Options.boolean("allow-remote").pipe(
       Options.withDefault(false),
@@ -1383,27 +1792,27 @@ const commentsWebhookSetCommand = Command.make(
   commentsWebhookSetHandler,
 ).pipe(
   Command.withDescription(
-    "Register a webhook URL for comment events (http/https; loopback-only unless --allow-remote).\n\nExamples:\n  house-plan comments webhook set --plan plan.houseplan.json --url http://127.0.0.1:8787/hook",
+    "Register a webhook URL for comment events (http/https; loopback-only unless --allow-remote). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments webhook set --plan plan.houseplan.json --url http://127.0.0.1:8787/hook",
   ),
 );
 
 const commentsWebhookShowCommand = Command.make(
   "show",
-  { plan: Options.file("plan"), comments: commentsFlag },
+  { ...projectSourceOptions },
   commentsWebhookShowHandler,
 ).pipe(
   Command.withDescription(
-    "Show the registered comment webhook.\n\nExamples:\n  house-plan comments webhook show --plan plan.houseplan.json",
+    "Show the registered comment webhook. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments webhook show --plan plan.houseplan.json",
   ),
 );
 
 const commentsWebhookClearCommand = Command.make(
   "clear",
-  { plan: Options.file("plan"), comments: commentsFlag },
+  { ...projectSourceOptions },
   commentsWebhookClearHandler,
 ).pipe(
   Command.withDescription(
-    "Clear the registered comment webhook.\n\nExamples:\n  house-plan comments webhook clear --plan plan.houseplan.json",
+    "Clear the registered comment webhook. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments webhook clear --plan plan.houseplan.json",
   ),
 );
 
@@ -1437,6 +1846,519 @@ const commentsCommand = Command.make("comments").pipe(
   ]),
 );
 
+const versionsSaveHandler = Effect.fn("Versions.save")(function* ({
+  plan,
+  comments,
+  project,
+  registry,
+  label,
+}: {
+  readonly plan: Option.Option<string>;
+  readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
+  readonly label: Option.Option<string>;
+}) {
+  const source = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
+  const result = yield* versionsEffect(() =>
+    saveVersionOnDisk(source.paths, {
+      ...(Option.isSome(label) ? { label: label.value } : {}),
+    }),
+  );
+  yield* writeSuccess("versions.saved", result, result.manifest.planRevision);
+});
+
+const versionsListHandler = Effect.fn("Versions.list")(function* ({
+  plan,
+  comments,
+  project,
+  registry,
+  limit,
+  fields,
+}: {
+  readonly plan: Option.Option<string>;
+  readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
+  readonly limit: Option.Option<number>;
+  readonly fields: Option.Option<string>;
+}) {
+  const source = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
+  let selectedFields: readonly VersionSummaryField[] | undefined;
+  if (Option.isSome(fields)) {
+    const parsed = parseVersionSummaryFields(fields.value);
+    if (Either.isLeft(parsed))
+      return yield* fail(commandErrorFromVersions(parsed.left));
+    selectedFields = parsed.right;
+  }
+  const result = yield* versionsEffect(() =>
+    listVersionsView(source.paths, {
+      ...(Option.isSome(limit) ? { limit: limit.value } : {}),
+      ...(selectedFields !== undefined ? { fields: selectedFields } : {}),
+    }),
+  );
+  yield* writeSuccess("versions.list", result);
+});
+
+const versionsShowHandler = Effect.fn("Versions.show")(function* ({
+  plan,
+  comments,
+  project,
+  registry,
+  version,
+}: {
+  readonly plan: Option.Option<string>;
+  readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
+  readonly version: string;
+}) {
+  const source = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
+  const result = yield* versionsEffect(() =>
+    showVersionOnDisk(source.paths, version),
+  );
+  yield* writeSuccess("versions.show", result);
+});
+
+const versionsRevertHandler = Effect.fn("Versions.revert")(function* ({
+  plan,
+  comments,
+  project,
+  registry,
+  version,
+  expectedRevision,
+}: {
+  readonly plan: Option.Option<string>;
+  readonly comments: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
+  readonly version: string;
+  readonly expectedRevision: Option.Option<number>;
+}) {
+  if (Option.isNone(expectedRevision)) {
+    return yield* fail(
+      new CommandError({
+        type: "invalid_input",
+        message: "versions revert requires --expected-revision",
+        hint: "Pass the current live plan revision; a stale value returns revision_conflict and writes nothing.",
+        exit: 2,
+      }),
+    );
+  }
+  const source = yield* resolveProjectSource({
+    plan,
+    comments,
+    project,
+    registry,
+  });
+  const result = yield* versionsEffect(() =>
+    revertVersionOnDisk(source.paths, {
+      versionId: version,
+      expectedRevision: expectedRevision.value,
+    }),
+  );
+  yield* writeSuccess("versions.reverted", result, result.toRevision);
+});
+
+const versionsSaveCommand = Command.make(
+  "save",
+  {
+    ...projectSourceOptions,
+    label: Options.text("label").pipe(Options.optional),
+  },
+  versionsSaveHandler,
+).pipe(
+  Command.withDescription(
+    'Save an immutable version snapshot under <versionsDir>/<versionId>/ (plan copy, comments sidecar copy or empty sidecar, and a checksummed manifest.json) without changing live plan or sidecar bytes/revision. Use --project SLUG [--registry FILE] or --plan FILE [--comments FILE].\n\nExamples:\n  house-plan versions save --plan plan.houseplan.json --label "Before kitchen"\n  house-plan versions save --project dom --registry registry.json --label "Review baseline"',
+  ),
+);
+
+const versionsListCommand = Command.make(
+  "list",
+  {
+    ...projectSourceOptions,
+    limit: Options.integer("limit").pipe(Options.optional),
+    fields: Options.text("fields").pipe(Options.optional),
+  },
+  versionsListHandler,
+).pipe(
+  Command.withDescription(
+    "List saved version summaries newest first. Use --limit N for bounded retrieval and --fields id,label,createdAt,planRevision for projection. Use --project SLUG [--registry FILE] or --plan FILE [--comments FILE].\n\nExamples:\n  node dist/bin.js versions list --plan plan.houseplan.json\n  node dist/bin.js versions list --project dom --registry registry.json --limit 5 --fields id,label,planRevision",
+  ),
+);
+
+const versionsShowCommand = Command.make(
+  "show",
+  {
+    ...projectSourceOptions,
+    version: Options.text("version"),
+  },
+  versionsShowHandler,
+).pipe(
+  Command.withDescription(
+    "Show one saved version's manifest and snapshot path; unknown version ids return not_found (exit 5). Use --project SLUG [--registry FILE] or --plan FILE [--comments FILE].\n\nExamples:\n  house-plan versions show --plan plan.houseplan.json --version VERSION_ID",
+  ),
+);
+
+const versionsRevertCommand = Command.make(
+  "revert",
+  {
+    ...projectSourceOptions,
+    version: Options.text("version"),
+    expectedRevision: revisionFlag,
+  },
+  versionsRevertHandler,
+).pipe(
+  Command.withDescription(
+    "Explicitly restore a saved version's plan content as a new forward revision (current + 1) through the atomic plan write. Verifies snapshot checksums and plan validation, refuses stale --expected-revision (revision_conflict, exit 5) and pending/approved proposals (invalid_input, exit 2) without writing, keeps the live comments sidecar/threads/events byte-for-byte untouched, and writes a version.reverted audit note under <versionsDir>/reverts/.\n\nExamples:\n  house-plan versions revert --plan plan.houseplan.json --version VERSION_ID --expected-revision 3",
+  ),
+);
+
+const versionsCommand = Command.make("versions").pipe(
+  Command.withDescription(
+    "Save, list, show and explicitly revert immutable project version snapshots. Snapshots live under <versionsDir>/<versionId>/ (default <plan>.versions) with manifest.json, plan.houseplan.json and comments.json; reverts restore plan content as current revision + 1 and record a version.reverted audit note in the version store without touching the comments sidecar.",
+  ),
+  Command.withSubcommands([
+    versionsSaveCommand,
+    versionsListCommand,
+    versionsShowCommand,
+    versionsRevertCommand,
+  ]),
+);
+
+const watcherDraftFromOptions = (input: {
+  readonly registerPort: Option.Option<number>;
+  readonly cursorPath: Option.Option<string>;
+  readonly webhookUrl: Option.Option<string>;
+  readonly allowRemote: boolean;
+}): ProjectWatcherDraft | CommandError => {
+  if (Option.isNone(input.webhookUrl) && input.allowRemote)
+    return new CommandError({
+      type: "invalid_input",
+      message: "--allow-remote requires --webhook-url",
+      hint: "Pass --webhook-url URL together with --allow-remote.",
+      exit: 2,
+    });
+  return {
+    ...(Option.isSome(input.registerPort)
+      ? { registerPort: input.registerPort.value }
+      : {}),
+    ...(Option.isSome(input.cursorPath)
+      ? { cursorPath: input.cursorPath.value }
+      : {}),
+    ...(Option.isSome(input.webhookUrl)
+      ? {
+          webhook: {
+            url: input.webhookUrl.value,
+            allowRemote: input.allowRemote,
+          },
+        }
+      : {}),
+  };
+};
+
+const projectsAddHandler = Effect.fn("Projects.add")(function* ({
+  slug,
+  name,
+  plan,
+  comments,
+  versionsDir,
+  agentLabel,
+  agentInstructions,
+  registerPort,
+  cursorPath,
+  webhookUrl,
+  allowRemote,
+  registry,
+}: {
+  readonly slug: string;
+  readonly name: string;
+  readonly plan: string;
+  readonly comments: Option.Option<string>;
+  readonly versionsDir: Option.Option<string>;
+  readonly agentLabel: string;
+  readonly agentInstructions: Option.Option<string>;
+  readonly registerPort: Option.Option<number>;
+  readonly cursorPath: Option.Option<string>;
+  readonly webhookUrl: Option.Option<string>;
+  readonly allowRemote: boolean;
+  readonly registry: Option.Option<string>;
+}) {
+  const watcher = watcherDraftFromOptions({
+    registerPort,
+    cursorPath,
+    webhookUrl,
+    allowRemote,
+  });
+  if (watcher instanceof CommandError) return yield* fail(watcher);
+  const input: AddProjectInput = {
+    slug,
+    name,
+    planPath: plan,
+    ...(Option.isSome(comments) ? { commentsPath: comments.value } : {}),
+    ...(Option.isSome(versionsDir) ? { versionsDir: versionsDir.value } : {}),
+    agent: {
+      label: agentLabel,
+      ...(Option.isSome(agentInstructions)
+        ? { instructions: agentInstructions.value }
+        : {}),
+    },
+    watcher,
+  };
+  const result = yield* projectsEffect(() =>
+    addProjectOnDisk(Option.getOrUndefined(registry), input),
+  );
+  yield* writeSuccess("projects.added", result);
+});
+
+const projectsListHandler = Effect.fn("Projects.list")(function* ({
+  registry,
+  limit,
+  fields,
+}: {
+  readonly registry: Option.Option<string>;
+  readonly limit: Option.Option<number>;
+  readonly fields: Option.Option<string>;
+}) {
+  let selectedFields: readonly ProjectListField[] | undefined;
+  if (Option.isSome(fields)) {
+    const parsed = parseProjectListFields(fields.value);
+    if (Either.isLeft(parsed))
+      return yield* fail(commandErrorFromProjects(parsed.left));
+    selectedFields = parsed.right;
+  }
+  const result = yield* projectsEffect(() =>
+    listProjectsView(Option.getOrUndefined(registry), {
+      ...(Option.isSome(limit) ? { limit: limit.value } : {}),
+      ...(selectedFields !== undefined ? { fields: selectedFields } : {}),
+    }),
+  );
+  yield* writeSuccess("projects.list", result);
+});
+
+const projectsShowHandler = Effect.fn("Projects.show")(function* ({
+  slug,
+  registry,
+}: {
+  readonly slug: string;
+  readonly registry: Option.Option<string>;
+}) {
+  const result = yield* projectsEffect(() =>
+    showProjectOnDisk(Option.getOrUndefined(registry), slug),
+  );
+  yield* writeSuccess("projects.show", result);
+});
+
+const projectsSetHandler = Effect.fn("Projects.set")(function* ({
+  slug,
+  name,
+  plan,
+  comments,
+  versionsDir,
+  agentLabel,
+  agentInstructions,
+  registerPort,
+  cursorPath,
+  webhookUrl,
+  allowRemote,
+  registry,
+}: {
+  readonly slug: string;
+  readonly name: Option.Option<string>;
+  readonly plan: Option.Option<string>;
+  readonly comments: Option.Option<string>;
+  readonly versionsDir: Option.Option<string>;
+  readonly agentLabel: Option.Option<string>;
+  readonly agentInstructions: Option.Option<string>;
+  readonly registerPort: Option.Option<number>;
+  readonly cursorPath: Option.Option<string>;
+  readonly webhookUrl: Option.Option<string>;
+  readonly allowRemote: boolean;
+  readonly registry: Option.Option<string>;
+}) {
+  const watcher = watcherDraftFromOptions({
+    registerPort,
+    cursorPath,
+    webhookUrl,
+    allowRemote,
+  });
+  if (watcher instanceof CommandError) return yield* fail(watcher);
+  const changes: ProjectChanges = {
+    ...(Option.isSome(name) ? { name: name.value } : {}),
+    ...(Option.isSome(plan) ? { planPath: plan.value } : {}),
+    ...(Option.isSome(comments) ? { commentsPath: comments.value } : {}),
+    ...(Option.isSome(versionsDir) ? { versionsDir: versionsDir.value } : {}),
+    ...(Option.isSome(agentLabel) ? { agentLabel: agentLabel.value } : {}),
+    ...(Option.isSome(agentInstructions)
+      ? { agentInstructions: agentInstructions.value }
+      : {}),
+    ...(watcher.registerPort !== undefined
+      ? { registerPort: watcher.registerPort }
+      : {}),
+    ...(watcher.cursorPath !== undefined
+      ? { cursorPath: watcher.cursorPath }
+      : {}),
+    ...(watcher.webhook !== undefined ? { webhook: watcher.webhook } : {}),
+  };
+  const result = yield* projectsEffect(() =>
+    setProjectOnDisk(Option.getOrUndefined(registry), slug, changes),
+  );
+  yield* writeSuccess("projects.updated", result);
+});
+
+const projectsRemoveHandler = Effect.fn("Projects.remove")(function* ({
+  slug,
+  registry,
+}: {
+  readonly slug: string;
+  readonly registry: Option.Option<string>;
+}) {
+  const result = yield* projectsEffect(() =>
+    removeProjectOnDisk(Option.getOrUndefined(registry), slug),
+  );
+  yield* writeSuccess("projects.removed", result);
+});
+
+const projectsUseHandler = Effect.fn("Projects.use")(function* ({
+  slug,
+  registry,
+}: {
+  readonly slug: string;
+  readonly registry: Option.Option<string>;
+}) {
+  const result = yield* projectsEffect(() =>
+    useProjectOnDisk(Option.getOrUndefined(registry), slug),
+  );
+  yield* writeSuccess("projects.used", result);
+});
+
+const projectsAddCommand = Command.make(
+  "add",
+  {
+    slug: Options.text("slug"),
+    name: Options.text("name"),
+    plan: Options.text("plan"),
+    comments: commentsFlag,
+    versionsDir: Options.text("versions-dir").pipe(Options.optional),
+    agentLabel: Options.text("agent-label").pipe(Options.withDefault("agent")),
+    agentInstructions: Options.text("agent-instructions").pipe(
+      Options.optional,
+    ),
+    registerPort: Options.integer("register-port").pipe(Options.optional),
+    cursorPath: Options.text("cursor-path").pipe(Options.optional),
+    webhookUrl: Options.text("webhook-url").pipe(Options.optional),
+    allowRemote: Options.boolean("allow-remote").pipe(
+      Options.withDefault(false),
+    ),
+    registry: registryFlag,
+  },
+  projectsAddHandler,
+).pipe(
+  Command.withDescription(
+    "Register a project in the explicit JSON registry (default ~/.local/share/house-plan/registry.json). Stores absolute paths, attached-agent label/instructions and watcher settings without moving or rewriting plan, sidecar or version files.\n\nExamples:\n  house-plan projects add --slug dom --name Dom --plan plan.houseplan.json --agent-label Claude --registry registry.json\n  house-plan projects add --slug dom --name Dom --plan plan.houseplan.json --register-port 7331 --webhook-url http://127.0.0.1:8787/hook",
+  ),
+);
+
+const projectsListCommand = Command.make(
+  "list",
+  {
+    registry: registryFlag,
+    limit: Options.integer("limit").pipe(Options.optional),
+    fields: Options.text("fields").pipe(Options.optional),
+  },
+  projectsListHandler,
+).pipe(
+  Command.withDescription(
+    "List registered projects with resolved plan, sidecar, assets and versions paths, active project and per-project agent/watcher settings. Use --limit N for bounded retrieval and --fields slug,name,paths for projection.\n\nExamples:\n  house-plan projects list --registry registry.json\n  house-plan projects list --registry registry.json --limit 5 --fields slug,name,paths",
+  ),
+);
+
+const projectsShowCommand = Command.make(
+  "show",
+  { slug: Options.text("slug"), registry: registryFlag },
+  projectsShowHandler,
+).pipe(
+  Command.withDescription(
+    "Show one registered project and its resolved project path set.\n\nExamples:\n  house-plan projects show --slug dom --registry registry.json",
+  ),
+);
+
+const projectsSetCommand = Command.make(
+  "set",
+  {
+    slug: Options.text("slug"),
+    name: Options.text("name").pipe(Options.optional),
+    plan: Options.text("plan").pipe(Options.optional),
+    comments: Options.text("comments").pipe(Options.optional),
+    versionsDir: Options.text("versions-dir").pipe(Options.optional),
+    agentLabel: Options.text("agent-label").pipe(Options.optional),
+    agentInstructions: Options.text("agent-instructions").pipe(
+      Options.optional,
+    ),
+    registerPort: Options.integer("register-port").pipe(Options.optional),
+    cursorPath: Options.text("cursor-path").pipe(Options.optional),
+    webhookUrl: Options.text("webhook-url").pipe(Options.optional),
+    allowRemote: Options.boolean("allow-remote").pipe(
+      Options.withDefault(false),
+    ),
+    registry: registryFlag,
+  },
+  projectsSetHandler,
+).pipe(
+  Command.withDescription(
+    'Update a registered project\'s name, paths, attached-agent label/instructions or watcher settings (register port, cursor path, loopback-restricted webhook).\n\nExamples:\n  house-plan projects set --slug dom --agent-label Codex --agent-instructions "Use metric units" --registry registry.json\n  house-plan projects set --slug dom --register-port 7332 --webhook-url http://127.0.0.1:8787/hook --registry registry.json',
+  ),
+);
+
+const projectsRemoveCommand = Command.make(
+  "remove",
+  { slug: Options.text("slug"), registry: registryFlag },
+  projectsRemoveHandler,
+).pipe(
+  Command.withDescription(
+    "Remove a project registry entry. Deletes only the registry entry and never plan, sidecar or version files.\n\nExamples:\n  house-plan projects remove --slug dom --registry registry.json",
+  ),
+);
+
+const projectsUseCommand = Command.make(
+  "use",
+  { slug: Options.text("slug"), registry: registryFlag },
+  projectsUseHandler,
+).pipe(
+  Command.withDescription(
+    "Set the registry active project.\n\nExamples:\n  house-plan projects use --slug dom --registry registry.json",
+  ),
+);
+
+const projectsCommand = Command.make("projects").pipe(
+  Command.withDescription(
+    "Manage the explicit JSON project registry: add, list, show, set, remove and activate projects with per-project attached-agent and watcher settings.",
+  ),
+  Command.withSubcommands([
+    projectsAddCommand,
+    projectsListCommand,
+    projectsShowCommand,
+    projectsSetCommand,
+    projectsRemoveCommand,
+    projectsUseCommand,
+  ]),
+);
+
 const cliVersion = "0.3.0";
 
 const commandsHandler = () =>
@@ -1464,9 +2386,40 @@ const commandsHandler = () =>
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
+      "comments serve --registry FILE [--port N]",
       "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
       "comments webhook show --plan FILE [--comments FILE]",
       "comments webhook clear --plan FILE [--comments FILE]",
+      "comments list --project SLUG [--registry FILE] [--limit N] [--fields LIST]",
+      "comments context --project SLUG --thread ID [--registry FILE]",
+      "comments reply --project SLUG --thread ID --message TEXT [--author agent|owner] [--registry FILE]",
+      "comments propose --project SLUG --thread ID --input FILE --expected-revision N --message TEXT [--registry FILE]",
+      "comments approve --project SLUG --thread ID [--proposal ID] [--registry FILE]",
+      "comments reject --project SLUG --thread ID [--proposal ID] [--registry FILE]",
+      "comments apply-proposal --project SLUG --thread ID [--proposal ID] --expected-revision N [--registry FILE]",
+      "comments resolve --project SLUG --thread ID [--registry FILE]",
+      "comments reopen --project SLUG --thread ID [--registry FILE]",
+      "comments import --project SLUG --input FILE [--registry FILE]",
+      "comments watch --project SLUG --since N [--timeout-ms N] [--once] [--types LIST] [--registry FILE]",
+      "comments watch --project SLUG --since N --register-port PORT [--types LIST] [--registry FILE]",
+      "comments serve --project SLUG [--port N] [--registry FILE]",
+      "comments webhook set --project SLUG --url URL [--allow-remote] [--registry FILE]",
+      "comments webhook show --project SLUG [--registry FILE]",
+      "comments webhook clear --project SLUG [--registry FILE]",
+      "projects add --slug SLUG --name NAME --plan FILE [--comments FILE] [--versions-dir DIR] [--agent-label LABEL] [--agent-instructions TEXT] [--register-port PORT] [--cursor-path FILE] [--webhook-url URL] [--allow-remote] [--registry FILE]",
+      "projects list [--registry FILE] [--limit N] [--fields LIST]",
+      "projects show --slug SLUG [--registry FILE]",
+      "projects set --slug SLUG [--name NAME] [--plan FILE] [--comments FILE] [--versions-dir DIR] [--agent-label LABEL] [--agent-instructions TEXT] [--register-port PORT] [--cursor-path FILE] [--webhook-url URL] [--allow-remote] [--registry FILE]",
+      "projects remove --slug SLUG [--registry FILE]",
+      "projects use --slug SLUG [--registry FILE]",
+      "versions save --project SLUG [--registry FILE] [--label TEXT]",
+      "versions save --plan FILE [--comments FILE] [--label TEXT]",
+      "versions list --project SLUG [--registry FILE] [--limit N] [--fields LIST]",
+      "versions list --plan FILE [--comments FILE] [--limit N] [--fields LIST]",
+      "versions show --project SLUG --version ID [--registry FILE]",
+      "versions show --plan FILE --version ID [--comments FILE]",
+      "versions revert --project SLUG --version ID --expected-revision N [--registry FILE]",
+      "versions revert --plan FILE --version ID --expected-revision N [--comments FILE]",
       "report --plan FILE",
       "survey --plan FILE",
       "commands",
@@ -1476,7 +2429,7 @@ const commandsHandler = () =>
       "0": "success",
       "1": "internal error",
       "2": "invalid input or plan has validation errors",
-      "5": "revision conflict or unknown level, thread, proposal or asset",
+      "5": "revision conflict or unknown project, level, thread, proposal, version or asset",
     },
   });
 
@@ -1604,6 +2557,8 @@ const housePlanCommand = Command.make("house-plan").pipe(
     validateCommand,
     renderCommand,
     commentsCommand,
+    projectsCommand,
+    versionsCommand,
     reportCommand,
     surveyCommand,
     commandsCommand,

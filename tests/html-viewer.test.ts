@@ -222,6 +222,21 @@ const runViewerScript = (
     innerHeight?: number;
     visualViewport?: { height: number; offsetTop?: number };
     plan?: HousePlan;
+    assetsBase?: string;
+    apiBase?: string;
+    versionsApi?: string;
+    reloadPage?: () => void;
+    project?: Readonly<{
+      slug: string;
+      name: string;
+      agentLabel: string;
+      agentInstructions?: string;
+    }>;
+    projects?: readonly Readonly<{
+      slug: string;
+      name: string;
+      agentLabel: string;
+    }>[];
   }> = {},
 ) => {
   const plan = options.plan ?? groundPlan();
@@ -230,17 +245,35 @@ const runViewerScript = (
     sidecar: emptySidecar(plan.revision),
     style: "presentation",
     served: options.served ?? false,
-    assetsBase: "./",
+    assetsBase: options.assetsBase ?? "./",
+    ...(options.apiBase !== undefined ? { apiBase: options.apiBase } : {}),
+    ...(options.versionsApi !== undefined
+      ? { versionsApi: options.versionsApi }
+      : {}),
+    ...(options.project !== undefined ? { project: options.project } : {}),
+    ...(options.projects !== undefined ? { projects: options.projects } : {}),
   });
   const script = html.slice(
     html.indexOf("<script>") + "<script>".length,
     html.lastIndexOf("</script>"),
   );
+  const embeddedState = (() => {
+    const marker = 'id="house-plan-state">';
+    const start = html.indexOf(marker);
+    const end = html.indexOf("</script>", start);
+    if (start < 0 || end < 0) return {} as Record<string, unknown>;
+    return JSON.parse(html.slice(start + marker.length, end)) as Record<
+      string,
+      unknown
+    >;
+  })();
   const levelId = plan.levels[0]?.id ?? "";
   const state = {
+    ...embeddedState,
     planRevision: plan.revision,
     served: options.served ?? false,
-    assetsBase: "./",
+    assetsBase: options.assetsBase ?? "./",
+    ...(options.apiBase !== undefined ? { apiBase: options.apiBase } : {}),
     levels: plan.levels.map((level) => ({
       id: level.id,
       name: level.name,
@@ -298,6 +331,15 @@ const runViewerScript = (
     "notes-close",
     "gesture-hint",
     "gesture-hint-dismiss",
+    "error-banner",
+    "error-message",
+    "error-dismiss",
+    "delivery-status",
+    "revert-dialog",
+    "revert-dialog-title",
+    "revert-dialog-message",
+    "revert-confirm",
+    "revert-cancel",
   ]) {
     const element = new FakeSvgElement("div");
     element.setAttribute("id", id);
@@ -344,11 +386,17 @@ const runViewerScript = (
       offsetTop: number;
       addEventListener: (type: string, listener: ViewerListener) => void;
     };
+    location: { reload: () => void };
   } = {
     CSS: undefined,
     console,
     innerWidth: options.innerWidth ?? 1000,
     innerHeight: options.innerHeight ?? 800,
+    location: {
+      reload: () => {
+        options.reloadPage?.();
+      },
+    },
     matchMedia: (query: string) => ({
       media: query,
       get matches() {
@@ -421,6 +469,7 @@ const runViewerScript = (
   return {
     svg,
     levelId,
+    html,
     elements,
     getElement,
     documentEvents,
@@ -460,6 +509,22 @@ const findTag = (
   }
   return undefined;
 };
+
+const findAllTags = (
+  node: FakeSvgElement,
+  tagName: string,
+): FakeSvgElement[] => {
+  const found: FakeSvgElement[] = [];
+  if (node.tagName === tagName) found.push(node);
+  for (const child of node.children) found.push(...findAllTags(child, tagName));
+  return found;
+};
+
+const findButtonWithText = (
+  node: FakeSvgElement,
+  label: string,
+): FakeSvgElement | undefined =>
+  findAllTags(node, "button").find((button) => button.textContent === label);
 
 const findAllClass = (
   node: FakeSvgElement,
@@ -788,6 +853,12 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     await tick();
     expect(copied[0]).toContain(
       "comments watch --plan PLAN_FILE --since CURSOR --register-port VIEWER_PORT",
+    );
+    expect(copied[0]).toContain("versions save --plan PLAN_FILE");
+    expect(copied[0]).toContain("versions list --plan PLAN_FILE");
+    expect(copied[0]).toContain("versions show --plan PLAN_FILE --version ID");
+    expect(copied[0]).toContain(
+      "versions revert --plan PLAN_FILE --version ID --expected-revision REVISION",
     );
     expect(get("note-prompt-status").textContent).toBe("Copied");
     get("popover-text").value = "Draft note";
@@ -2148,5 +2219,1251 @@ describe("mobile interactive HTML viewer", () => {
     browser.getElement("popover-text").value = "Blocked mobile note";
     browser.getElement("popover-submit").dispatch("click");
     expect(browser.getElement("note-popover").popoverOpen).toBe(true);
+  });
+});
+
+describe("served approval delivery and watcher acknowledgement", () => {
+  const pendingThreadAt = (
+    plan: HousePlan,
+    revision: number,
+    ids: { thread?: string; proposal?: string } = {},
+  ): CommentThread => {
+    const [base] = streamFixture(plan).threads;
+    if (!base) throw new Error("Missing stream fixture thread");
+    const proposal = base.proposals[0];
+    if (!proposal) throw new Error("Missing stream fixture proposal");
+    return {
+      ...base,
+      id: ThreadIdSchema.make(ids.thread ?? "thread-1"),
+      planRevision: revision,
+      proposals: [
+        {
+          ...proposal,
+          id: ProposalIdSchema.make(ids.proposal ?? "p-1"),
+          baseRevision: revision,
+        },
+      ],
+    };
+  };
+
+  const decidedThread = (
+    thread: CommentThread,
+    status: "approved" | "rejected",
+  ): CommentThread => ({
+    ...thread,
+    proposals: thread.proposals.map((proposal) => ({
+      ...proposal,
+      status,
+    })),
+  });
+
+  const tick = async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  it("refreshes the live plan revision from polling and mutation responses before approving", async () => {
+    const plan = groundPlan();
+    const rev2 = plan.revision + 1;
+    const rev3 = plan.revision + 2;
+    const firstPending = pendingThreadAt(plan, rev2, {
+      thread: "thread-1",
+      proposal: "p-1",
+    });
+    const secondPending = pendingThreadAt(plan, rev3, {
+      thread: "thread-2",
+      proposal: "p-2",
+    });
+    const firstApproved = decidedThread(firstPending, "approved");
+    const secondApproved = decidedThread(secondPending, "approved");
+    const posts: Record<string, unknown>[] = [];
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          posts.push(JSON.parse(init.body) as Record<string, unknown>);
+          if (posts.length === 1) {
+            return Response.json({
+              ok: true,
+              data: {
+                planRevision: rev3,
+                eventSeq: 2,
+                watcherConnected: true,
+                watcherDeliveredSeq: null,
+                threads: [firstApproved, secondPending],
+                thread: firstApproved,
+                proposal: firstApproved.proposals[0],
+                idempotent: false,
+              },
+            });
+          }
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: rev3,
+              eventSeq: 3,
+              watcherConnected: true,
+              watcherDeliveredSeq: null,
+              threads: [firstApproved, secondApproved],
+              thread: secondApproved,
+              proposal: secondApproved.proposals[0],
+              idempotent: false,
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: rev2,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [firstPending],
+          },
+        });
+      },
+    });
+    await tick();
+    const approveFirst = findButtonWithText(
+      browser.getElement("drawer-body"),
+      "Approve",
+    );
+    expect(approveFirst).toBeTruthy();
+    approveFirst?.dispatch("click");
+    await tick();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({
+      action: "approve",
+      threadId: "thread-1",
+      proposalId: "p-1",
+      baseRevision: rev2,
+    });
+    const afterFirst = browser.getElement("drawer-body");
+    expect(
+      collectText(cardFor(afterFirst, "thread-1") ?? afterFirst),
+    ).toContain("approved");
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${rev3}`,
+    );
+    const approveSecond = findButtonWithText(afterFirst, "Approve");
+    expect(approveSecond).toBeTruthy();
+    approveSecond?.dispatch("click");
+    await tick();
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toMatchObject({
+      action: "approve",
+      threadId: "thread-2",
+      proposalId: "p-2",
+      baseRevision: rev3,
+    });
+  });
+
+  it("disables approve and reject controls while a decision is in flight and prevents duplicates", async () => {
+    const plan = groundPlan();
+    const pending = pendingThreadAt(plan, plan.revision);
+    const approved = decidedThread(pending, "approved");
+    const posts: Record<string, unknown>[] = [];
+    const tasks: Array<() => void> = [];
+    let resolvePost: ((response: Response) => void) | undefined;
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [pending],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          posts.push(JSON.parse(init.body) as Record<string, unknown>);
+          return await new Promise<Response>((resolve) => {
+            resolvePost = resolve;
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [pending],
+          },
+        });
+      },
+    });
+    await tick();
+    findButtonWithText(browser.getElement("drawer-body"), "Approve")?.dispatch(
+      "click",
+    );
+    const duringBody = browser.getElement("drawer-body");
+    const approveDuring = findButtonWithText(duringBody, "Approve");
+    const rejectDuring = findButtonWithText(duringBody, "Reject");
+    expect(approveDuring?.disabled).toBe(true);
+    expect(rejectDuring?.disabled).toBe(true);
+    approveDuring?.dispatch("click");
+    rejectDuring?.dispatch("click");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({
+      action: "approve",
+      baseRevision: plan.revision,
+    });
+    resolvePost?.(
+      Response.json({
+        ok: true,
+        data: {
+          planRevision: plan.revision,
+          eventSeq: 2,
+          watcherConnected: true,
+          watcherDeliveredSeq: null,
+          threads: [approved],
+          thread: approved,
+          proposal: approved.proposals[0],
+          idempotent: false,
+        },
+      }),
+    );
+    await tick();
+    const afterBody = browser.getElement("drawer-body");
+    expect(findButtonWithText(afterBody, "Approve")).toBeUndefined();
+    expect(collectText(cardFor(afterBody, "thread-1") ?? afterBody)).toContain(
+      "approved",
+    );
+  });
+
+  it("shows a dismissible inline error banner for revision conflicts, invalid transitions and connection failures", async () => {
+    const plan = groundPlan();
+    const pending = pendingThreadAt(plan, plan.revision);
+    let mode: "conflict" | "invalid" | "network" = "conflict";
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [pending],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          if (mode === "network") throw new Error("Network unreachable");
+          if (mode === "invalid") {
+            return Response.json(
+              {
+                ok: false,
+                error: {
+                  type: "invalid_input",
+                  message: "Cannot approve a rejected proposal",
+                  hint: "Only a pending proposal can be approved.",
+                },
+              },
+              { status: 400 },
+            );
+          }
+          return Response.json(
+            {
+              ok: false,
+              error: {
+                type: "revision_conflict",
+                message: "Expected revision 1; plan is 2",
+                hint: "Reload the plan and re-review the proposal preview.",
+              },
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [pending],
+          },
+        });
+      },
+    });
+    await tick();
+    findButtonWithText(browser.getElement("drawer-body"), "Approve")?.dispatch(
+      "click",
+    );
+    await tick();
+    expect(browser.getElement("error-banner").hidden).toBe(false);
+    expect(browser.getElement("error-message").textContent).toContain(
+      "Expected revision 1; plan is 2",
+    );
+    browser.getElement("error-dismiss").dispatch("click");
+    expect(browser.getElement("error-banner").hidden).toBe(true);
+
+    mode = "invalid";
+    findButtonWithText(browser.getElement("drawer-body"), "Approve")?.dispatch(
+      "click",
+    );
+    await tick();
+    expect(browser.getElement("error-message").textContent).toContain(
+      "Cannot approve a rejected proposal",
+    );
+
+    mode = "network";
+    findButtonWithText(browser.getElement("drawer-body"), "Approve")?.dispatch(
+      "click",
+    );
+    await tick();
+    expect(browser.getElement("error-banner").hidden).toBe(false);
+    expect(browser.getElement("error-message").textContent).toContain(
+      "Network unreachable",
+    );
+    expect(
+      findButtonWithText(browser.getElement("drawer-body"), "Approve"),
+    ).toBeTruthy();
+  });
+
+  it("shows the error banner for watcher-unavailable note and reply failures without dropping drafts", async () => {
+    const plan = groundPlan();
+    const [thread] = streamFixture(plan).threads;
+    if (!thread) throw new Error("Missing fixture thread");
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [thread],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          return Response.json(
+            {
+              ok: false,
+              code: "watcher_unavailable",
+              error: {
+                type: "invalid_input",
+                message: "Connect a watcher",
+                hint: "Start a registered comments watcher and retry.",
+              },
+            },
+            { status: 503 },
+          );
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [thread],
+          },
+        });
+      },
+    });
+    await tick();
+    browser.getElement("reply-input").value = "Keep reply draft";
+    browser.getElement("reply-send").dispatch("click");
+    await tick();
+    expect(browser.getElement("error-banner").hidden).toBe(false);
+    expect(browser.getElement("error-message").textContent).toContain(
+      "Connect a watcher",
+    );
+    expect(browser.getElement("reply-input").value).toBe("Keep reply draft");
+
+    tasks.shift()?.();
+    await tick();
+    browser.getElement("new-note").dispatch("click");
+    browser.getElement("popover-text").value = "Keep note draft";
+    browser.getElement("popover-submit").dispatch("click");
+    await tick();
+    expect(browser.getElement("error-message").textContent).toContain(
+      "Connect a watcher",
+    );
+    expect(browser.getElement("popover-text").value).toBe("Keep note draft");
+    expect(browser.getElement("note-popover").popoverOpen).toBe(true);
+  });
+
+  it("shows waiting delivery after an offline decision and updates when the watcher acknowledges the event", async () => {
+    const plan = groundPlan();
+    const pending = pendingThreadAt(plan, plan.revision);
+    const approved = decidedThread(pending, "approved");
+    let committed = false;
+    let watcherOnline = false;
+    let deliveredSeq: number | null = null;
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [pending],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          committed = true;
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: plan.revision,
+              eventSeq: 2,
+              watcherConnected: watcherOnline,
+              watcherDeliveredSeq: deliveredSeq,
+              threads: [approved],
+              thread: approved,
+              proposal: approved.proposals[0],
+              idempotent: false,
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: committed ? 2 : 1,
+            watcherConnected: watcherOnline,
+            watcherDeliveredSeq: deliveredSeq,
+            threads: committed ? [approved] : [pending],
+          },
+        });
+      },
+    });
+    await tick();
+    findButtonWithText(browser.getElement("drawer-body"), "Approve")?.dispatch(
+      "click",
+    );
+    await tick();
+    expect(browser.getElement("delivery-status").hidden).toBe(false);
+    expect(browser.getElement("delivery-status").textContent).toBe(
+      "saved — waiting for agent watcher",
+    );
+    expect(collectText(browser.getElement("drawer-body"))).toContain(
+      "approved",
+    );
+
+    watcherOnline = true;
+    deliveredSeq = 2;
+    tasks.shift()?.();
+    await tick();
+    expect(browser.getElement("delivery-status").textContent).toBe(
+      "agent watcher received event #2",
+    );
+    expect(collectText(browser.getElement("drawer-body"))).toContain(
+      "agent watcher received event #2",
+    );
+  });
+
+  it("shows an idempotent decision's existing state without adding a duplicate event", async () => {
+    const plan = groundPlan();
+    const pending = pendingThreadAt(plan, plan.revision);
+    const approved = decidedThread(pending, "approved");
+    const posts: Record<string, unknown>[] = [];
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [pending],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          posts.push(JSON.parse(init.body) as Record<string, unknown>);
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: plan.revision,
+              eventSeq: 1,
+              watcherConnected: true,
+              watcherDeliveredSeq: 1,
+              threads: [approved],
+              thread: approved,
+              proposal: approved.proposals[0],
+              idempotent: true,
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: 1,
+            threads: [pending],
+          },
+        });
+      },
+    });
+    await tick();
+    findButtonWithText(browser.getElement("drawer-body"), "Approve")?.dispatch(
+      "click",
+    );
+    await tick();
+    expect(posts).toHaveLength(1);
+    const body = browser.getElement("drawer-body");
+    expect(collectText(cardFor(body, "thread-1") ?? body)).toContain(
+      "approved",
+    );
+    expect(findButtonWithText(body, "Approve")).toBeUndefined();
+    expect(browser.getElement("delivery-status").textContent).toContain(
+      "already approved",
+    );
+    expect(browser.getElement("delivery-status").textContent).toContain(
+      "no new event",
+    );
+  });
+
+  it("sends the current revision on reject and shows the offline waiting state", async () => {
+    const plan = groundPlan();
+    const pending = pendingThreadAt(plan, plan.revision);
+    const rejected = decidedThread(pending, "rejected");
+    const posts: Record<string, unknown>[] = [];
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [pending],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          posts.push(JSON.parse(init.body) as Record<string, unknown>);
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: plan.revision,
+              eventSeq: 2,
+              watcherConnected: false,
+              watcherDeliveredSeq: null,
+              threads: [rejected],
+              thread: rejected,
+              proposal: rejected.proposals[0],
+              idempotent: false,
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 1,
+            watcherConnected: false,
+            watcherDeliveredSeq: null,
+            threads: [pending],
+          },
+        });
+      },
+    });
+    await tick();
+    findButtonWithText(browser.getElement("drawer-body"), "Reject")?.dispatch(
+      "click",
+    );
+    await tick();
+    expect(posts[0]).toMatchObject({
+      action: "reject",
+      threadId: "thread-1",
+      proposalId: "p-1",
+      baseRevision: plan.revision,
+    });
+    expect(collectText(browser.getElement("drawer-body"))).toContain(
+      "rejected",
+    );
+    expect(browser.getElement("delivery-status").textContent).toBe(
+      "saved — waiting for agent watcher",
+    );
+  });
+
+  it("keeps the dismissible error banner and delivery status reachable in the mobile sheet", async () => {
+    const plan = groundPlan();
+    const pending = pendingThreadAt(plan, plan.revision);
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [pending],
+      innerWidth: 390,
+      innerHeight: 844,
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          return Response.json(
+            {
+              ok: false,
+              error: {
+                type: "revision_conflict",
+                message: "Expected revision 1; plan is 2",
+                hint: "Reload the plan and re-review the proposal preview.",
+              },
+            },
+            { status: 409 },
+          );
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [pending],
+          },
+        });
+      },
+    });
+    await tick();
+    browser.getElement("notes-toggle").dispatch("click");
+    findButtonWithText(browser.getElement("drawer-body"), "Approve")?.dispatch(
+      "click",
+    );
+    await tick();
+    expect(browser.getElement("error-banner").hidden).toBe(false);
+    expect(browser.getElement("error-message").textContent).toContain(
+      "Expected revision 1; plan is 2",
+    );
+    browser.getElement("error-dismiss").dispatch("click");
+    expect(browser.getElement("error-banner").hidden).toBe(true);
+  });
+});
+
+describe("viewer History/Versions panel", () => {
+  const servedVersionsFixture = () => {
+    const plan = groundPlan();
+    const createdAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    return {
+      plan,
+      createdAt,
+      versions: [
+        {
+          id: "20260101T000000000Z-version1",
+          label: "Before kitchen",
+          createdAt,
+          planRevision: plan.revision,
+        },
+        {
+          id: "20260101T000000000Z-version0",
+          createdAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+          planRevision: 0,
+        },
+      ],
+    };
+  };
+
+  it("exposes the History tab, versions API base and confirmation dialog in served registry and single-plan documents", () => {
+    const plan = groundPlan();
+    const registry = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/projects/dom/assets/",
+      apiBase: "/api/projects/dom/comments",
+      versionsApi: "/api/projects/dom/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+      projects: [
+        { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+    });
+    expect(registry).toContain('data-filter="history"');
+    expect(registry).toContain("History");
+    expect(registry).toContain('id="revert-dialog"');
+    expect(registry).toContain('"versionsApi":"/api/projects/dom/versions"');
+
+    const singlePlan = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/assets/",
+      apiBase: "/api/comments",
+      versionsApi: "/api/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+    });
+    expect(singlePlan).toContain('data-filter="history"');
+    expect(singlePlan).toContain('"versionsApi":"/api/versions"');
+    expect(singlePlan).not.toContain('id="project-switcher"');
+
+    const offline = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    expect(offline).not.toContain('data-filter="history"');
+    expect(offline).not.toContain('id="revert-dialog"');
+  });
+
+  it("lists versions, saves with an optional label, confirms revert and reloads after success", async () => {
+    const { plan, createdAt, versions } = servedVersionsFixture();
+    let currentVersions = versions.slice();
+    const requests: Array<{
+      url: string;
+      method: string;
+      body: Record<string, unknown> | null;
+    }> = [];
+    let reloads = 0;
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      apiBase: "/api/projects/dom/comments",
+      versionsApi: "/api/projects/dom/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+      projects: [
+        { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+      schedule: (callback) => tasks.push(callback),
+      reloadPage: () => {
+        reloads += 1;
+      },
+      fetch: async (url, init) => {
+        const requestUrl = String(url);
+        const method = init?.method ?? "GET";
+        const body =
+          typeof init?.body === "string"
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : null;
+        requests.push({ url: requestUrl, method, body });
+        if (requestUrl === "/api/projects/dom/versions") {
+          if (method === "POST" && body?.action === "save") {
+            const saved = {
+              id: "20260101T000010000Z-version2",
+              ...(typeof body.label === "string" ? { label: body.label } : {}),
+              createdAt: new Date().toISOString(),
+              planRevision: plan.revision,
+            };
+            currentVersions = [saved, ...currentVersions];
+            return Response.json({
+              ok: true,
+              type: "versions.saved",
+              data: {
+                id: saved.id,
+                versionsDir: "/tmp/dom.versions",
+                versionDir: `/tmp/dom.versions/${saved.id}`,
+                manifestPath: `/tmp/dom.versions/${saved.id}/manifest.json`,
+                manifest: saved,
+              },
+            });
+          }
+          if (method === "POST" && body?.action === "revert") {
+            return Response.json({
+              ok: true,
+              type: "versions.reverted",
+              data: {
+                versionId: body.versionId,
+                fromRevision: plan.revision,
+                toRevision: plan.revision + 1,
+                planRevision: plan.revision + 1,
+              },
+            });
+          }
+          return Response.json({
+            ok: true,
+            type: "versions.list",
+            data: {
+              versionsDir: "/tmp/dom.versions",
+              versions: currentVersions,
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: false,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    const tick = async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await tick();
+    expect(
+      requests.some(
+        (request) =>
+          request.url === "/api/projects/dom/versions" &&
+          request.method === "GET",
+      ),
+    ).toBe(true);
+    const filters = browser.getElement("drawer-filters");
+    const historyTab = filters.children.find(
+      (child) => child.getAttribute("data-filter") === "history",
+    );
+    expect(historyTab?.textContent).toBe("History");
+    historyTab?.dispatch("click");
+    const body = browser.getElement("drawer-body");
+    const text = collectText(body);
+    expect(text).toContain("Before kitchen");
+    expect(text).toContain(`rev ${plan.revision}`);
+    expect(text).toContain("5m");
+    expect(findButtonWithText(body, "Save version")).toBeTruthy();
+
+    const labelInput = findTag(body, "input");
+    expect(labelInput).toBeTruthy();
+    if (labelInput) labelInput.value = "Review baseline";
+    findButtonWithText(body, "Save version")?.dispatch("click");
+    await tick();
+    const savePost = requests.find(
+      (request) =>
+        request.url === "/api/projects/dom/versions" &&
+        request.body?.action === "save",
+    );
+    expect(savePost?.body).toEqual({
+      action: "save",
+      label: "Review baseline",
+    });
+    expect(collectText(browser.getElement("drawer-body"))).toContain(
+      "Review baseline",
+    );
+
+    const item = findAllClass(
+      browser.getElement("drawer-body"),
+      "version-item",
+    ).find((candidate) => collectText(candidate).includes("Before kitchen"));
+    expect(item).toBeTruthy();
+    findButtonWithText(item ?? body, "Revert")?.dispatch("click");
+    const dialog = browser.getElement("revert-dialog");
+    expect(dialog.hidden).toBe(false);
+    const dialogText = browser.getElement("revert-dialog-message").textContent;
+    expect(dialogText).toContain("Before kitchen");
+    expect(dialogText).toMatch(/forward/iu);
+    expect(dialogText).toMatch(/pending/iu);
+    expect(dialogText).toMatch(/approved/iu);
+    expect(dialogText.toLowerCase()).toContain("new forward revision");
+    expect(dialogText).toContain(`(${plan.revision} → ${plan.revision + 1})`);
+
+    browser.getElement("revert-confirm").dispatch("click");
+    await tick();
+    const revertPost = requests.find(
+      (request) =>
+        request.url === "/api/projects/dom/versions" &&
+        request.body?.action === "revert",
+    );
+    expect(revertPost?.body).toEqual({
+      action: "revert",
+      versionId: "20260101T000000000Z-version1",
+      expectedRevision: plan.revision,
+    });
+    expect(reloads).toBe(1);
+    expect(dialog.hidden).toBe(true);
+    expect(createdAt).toBeTruthy();
+  });
+
+  it("displays save and revert failures in the inline error banner without reloading", async () => {
+    const { plan, versions } = servedVersionsFixture();
+    let reloads = 0;
+    let failRevert = false;
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      apiBase: "/api/comments",
+      versionsApi: "/api/versions",
+      schedule: (callback) => tasks.push(callback),
+      reloadPage: () => {
+        reloads += 1;
+      },
+      fetch: async (url, init) => {
+        if (String(url) === "/api/versions") {
+          if (typeof init?.body === "string") {
+            if (failRevert) {
+              return Response.json(
+                {
+                  ok: false,
+                  error: {
+                    type: "invalid_input",
+                    message:
+                      "Cannot revert while pending or approved proposals exist: pending proposal 'p-1' on thread 't-1'",
+                    hint: "Apply, reject or supersede every pending/approved proposal before reverting.",
+                  },
+                },
+                { status: 400 },
+              );
+            }
+            return Response.json(
+              {
+                ok: false,
+                error: {
+                  type: "invalid_input",
+                  message: "Version label must not be empty",
+                  hint: "Pass a non-empty label.",
+                },
+              },
+              { status: 400 },
+            );
+          }
+          return Response.json({
+            ok: true,
+            type: "versions.list",
+            data: { versionsDir: "/tmp/v", versions },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: false,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    const tick = async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await tick();
+    browser
+      .getElement("drawer-filters")
+      .children.find((child) => child.getAttribute("data-filter") === "history")
+      ?.dispatch("click");
+    findButtonWithText(
+      browser.getElement("drawer-body"),
+      "Save version",
+    )?.dispatch("click");
+    await tick();
+    expect(browser.getElement("error-banner").hidden).toBe(false);
+    expect(browser.getElement("error-message").textContent).toContain(
+      "Version label must not be empty",
+    );
+
+    failRevert = true;
+    const item = findAllClass(
+      browser.getElement("drawer-body"),
+      "version-item",
+    ).find((candidate) => collectText(candidate).includes("Before kitchen"));
+    findButtonWithText(
+      item ?? browser.getElement("drawer-body"),
+      "Revert",
+    )?.dispatch("click");
+    browser.getElement("revert-confirm").dispatch("click");
+    await tick();
+    expect(browser.getElement("error-banner").hidden).toBe(false);
+    expect(browser.getElement("error-message").textContent).toContain(
+      "pending or approved proposals exist",
+    );
+    expect(reloads).toBe(0);
+    expect(browser.getElement("revert-dialog").hidden).toBe(true);
+  });
+
+  it("renders hostile version labels as text through textContent and keeps single-plan API scoping", async () => {
+    const plan = groundPlan();
+    const hostileLabel = '<img src=x onerror="window.__xss=1">';
+    const hostileIdLabel = "</script><script>window.__xss=2</script>";
+    const urls: string[] = [];
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      apiBase: "/api/comments",
+      versionsApi: "/api/versions",
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (url) => {
+        urls.push(String(url));
+        if (String(url) === "/api/versions") {
+          return Response.json({
+            ok: true,
+            type: "versions.list",
+            data: {
+              versionsDir: "/tmp/v",
+              versions: [
+                {
+                  id: "v-1",
+                  label: hostileLabel,
+                  createdAt: new Date().toISOString(),
+                  planRevision: plan.revision,
+                },
+                {
+                  id: "v-2",
+                  label: hostileIdLabel,
+                  createdAt: new Date().toISOString(),
+                  planRevision: plan.revision,
+                },
+              ],
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: false,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    browser
+      .getElement("drawer-filters")
+      .children.find((child) => child.getAttribute("data-filter") === "history")
+      ?.dispatch("click");
+    const body = browser.getElement("drawer-body");
+    expect(urls).toContain("/api/versions");
+    expect(collectText(body)).toContain(hostileLabel);
+    expect(collectText(body)).toContain(hostileIdLabel);
+    expect(findAllTags(body, "img")).toHaveLength(0);
+    expect(findAllTags(body, "script")).toHaveLength(0);
+    expect(browser.html).not.toContain("</script><script>window.__xss=2");
+  });
+
+  it("keeps History/Versions controls reachable in the mobile sheet with 44 px targets and safe-area dialog", async () => {
+    const { plan, versions } = servedVersionsFixture();
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      apiBase: "/api/projects/dom/comments",
+      versionsApi: "/api/projects/dom/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+      projects: [
+        { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+      innerWidth: 390,
+      innerHeight: 844,
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (url) => {
+        if (String(url) === "/api/projects/dom/versions") {
+          return Response.json({
+            ok: true,
+            type: "versions.list",
+            data: { versionsDir: "/tmp/v", versions },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: false,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(browser.html).toContain("viewport-fit=cover");
+    expect(browser.html).toContain(".history-panel");
+    expect(browser.html).toContain(".confirm-dialog");
+    expect(browser.html).toMatch(
+      /\.history-panel input\{[^}]*min-height:44px[^}]*\}/u,
+    );
+    expect(browser.html).toMatch(
+      /\.confirm-dialog\{[^}]*env\(safe-area-inset/u,
+    );
+    expect(browser.getElement("notes-drawer").className).toContain("collapsed");
+    browser.getElement("notes-toggle").dispatch("click");
+    expect(browser.getElement("notes-drawer").className).not.toContain(
+      "collapsed",
+    );
+    const historyTab = browser
+      .getElement("drawer-filters")
+      .children.find(
+        (child) => child.getAttribute("data-filter") === "history",
+      );
+    expect(historyTab?.textContent).toBe("History");
+    historyTab?.dispatch("click");
+    const body = browser.getElement("drawer-body");
+    expect(findButtonWithText(body, "Save version")).toBeTruthy();
+    expect(findTag(body, "input")).toBeTruthy();
+    const item = findAllClass(body, "version-item").find((candidate) =>
+      collectText(candidate).includes("Before kitchen"),
+    );
+    expect(item).toBeTruthy();
+    findButtonWithText(item ?? body, "Revert")?.dispatch("click");
+    expect(browser.getElement("revert-dialog").hidden).toBe(false);
+    expect(browser.getElement("revert-dialog-message").textContent).toContain(
+      "Before kitchen",
+    );
+  });
+});
+
+describe("registry-mode project switcher and identity", () => {
+  it("embeds project identity, list, scoped API base and escaped switcher markup", () => {
+    const plan = groundPlan();
+    const hostileName = 'Dom <img src=x onerror="window.__xss=1">';
+    const hostileAgent = "Claude </script><script>window.__xss=2</script>";
+    const hostileInstructions = "Use </script> safely";
+    const html = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/projects/dom/assets/",
+      apiBase: "/api/projects/dom/comments",
+      project: {
+        slug: "dom",
+        name: hostileName,
+        agentLabel: hostileAgent,
+        agentInstructions: hostileInstructions,
+      },
+      projects: [
+        { slug: "dom", name: hostileName, agentLabel: hostileAgent },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+    });
+    expect(html).toContain('id="project-switcher"');
+    expect(html).toContain('class="project-switcher"');
+    expect(html).toContain('href="/p/dom/"');
+    expect(html).toContain('href="/p/cabin/"');
+    expect(html).toContain('aria-current="page"');
+    expect(html).not.toContain("<img src=x");
+    expect(html).not.toContain("</script><script>");
+    expect(html).toContain("\\u003cimg src=x");
+    expect(html).toContain("&lt;img src=x");
+    const marker = 'id="house-plan-state">';
+    const start = html.indexOf(marker);
+    const end = html.indexOf("</script>", start);
+    const state = JSON.parse(html.slice(start + marker.length, end)) as {
+      apiBase: string;
+      project: { slug: string; name: string; agentLabel: string };
+      projects: Array<{ slug: string; name: string; agentLabel: string }>;
+      watcherPrompt: string;
+    };
+    expect(state.apiBase).toBe("/api/projects/dom/comments");
+    expect(state.project).toMatchObject({
+      slug: "dom",
+      name: hostileName,
+      agentLabel: hostileAgent,
+    });
+    expect(state.projects).toEqual([
+      { slug: "dom", name: hostileName, agentLabel: hostileAgent },
+      { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+    ]);
+    expect(state.watcherPrompt).toContain(
+      "comments watch --project dom --registry REGISTRY_FILE --since CURSOR --register-port VIEWER_PORT",
+    );
+    expect(state.watcherPrompt).toContain(
+      "versions save --project dom --registry REGISTRY_FILE",
+    );
+    expect(state.watcherPrompt).toContain(
+      "versions list --project dom --registry REGISTRY_FILE",
+    );
+    expect(state.watcherPrompt).toContain(
+      "versions show --project dom --registry REGISTRY_FILE --version ID",
+    );
+    expect(state.watcherPrompt).toContain(
+      "versions revert --project dom --registry REGISTRY_FILE --version ID --expected-revision REVISION",
+    );
+    expect(state.watcherPrompt).toContain(hostileAgent);
+    expect(state.watcherPrompt).toContain(hostileInstructions);
+  });
+
+  it("keeps single-plan titles non-switching while showing project identity when known", () => {
+    const plan = groundPlan();
+    const projectSingle = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/assets/",
+      apiBase: "/api/comments",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+    });
+    expect(projectSingle).not.toContain('id="project-switcher"');
+    expect(projectSingle).not.toContain('href="/p/');
+    expect(projectSingle).toContain("<strong>Dom</strong>");
+    expect(projectSingle).toContain("Claude");
+
+    const anonymous = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/assets/",
+    });
+    expect(anonymous).not.toContain('id="project-switcher"');
+    expect(anonymous).toContain("<strong>House plan</strong>");
+  });
+
+  it("polls, posts and previews through the project-scoped API base and copies the project prompt", async () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const urls: string[] = [];
+    const copied: string[] = [];
+    const tasks: Array<() => void> = [];
+    let watcherOnline = false;
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: fixture.threads,
+      entities: fixture.entities,
+      project: {
+        slug: "dom",
+        name: "Dom",
+        agentLabel: "Claude",
+        agentInstructions: "Keep metric units",
+      },
+      projects: [
+        { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+      apiBase: "/api/projects/dom/comments",
+      assetsBase: "/api/projects/dom/assets/",
+      schedule: (callback) => tasks.push(callback),
+      copyPrompt: async (text) => {
+        copied.push(text);
+      },
+      fetch: async (url, init) => {
+        urls.push(String(url));
+        if (typeof init?.body === "string") {
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: plan.revision,
+              eventSeq: 1,
+              watcherConnected: watcherOnline,
+              watcherDeliveredSeq: null,
+              threads: fixture.threads,
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: watcherOnline,
+            watcherDeliveredSeq: null,
+            threads: fixture.threads,
+          },
+        });
+      },
+    });
+    const tick = async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await tick();
+    expect(urls[0]).toBe("/api/projects/dom/comments");
+    expect(
+      findTag(
+        findClass(browser.getElement("drawer-body"), "preview-box") ??
+          browser.getElement("drawer-body"),
+        "img",
+      )?.src,
+    ).toBe("/api/projects/dom/assets/after-1.png");
+
+    browser.getElement("new-note").dispatch("click");
+    browser.getElement("note-copy-prompt").dispatch("click");
+    await tick();
+    expect(copied[0]).toContain(
+      "comments watch --project dom --registry REGISTRY_FILE --since CURSOR --register-port VIEWER_PORT",
+    );
+    expect(copied[0]).toContain(
+      "versions revert --project dom --registry REGISTRY_FILE --version ID --expected-revision REVISION",
+    );
+    expect(copied[0]).toContain("Claude");
+    expect(copied[0]).toContain("Keep metric units");
+    expect(copied[0]).not.toContain("cabin");
+
+    watcherOnline = true;
+    tasks.shift()?.();
+    await tick();
+    expect(browser.getElement("watcher-status").textContent).toBe(
+      "Watcher connected",
+    );
+    browser.getElement("reply-input").value = "Scoped reply";
+    browser.getElement("reply-send").dispatch("click");
+    await tick();
+    expect(urls.at(-1)).toBe("/api/projects/dom/comments");
   });
 });

@@ -8,8 +8,13 @@ import type { AddressInfo } from "node:net";
 import { Match, pipe } from "effect";
 import * as Either from "effect/Either";
 import * as Schema from "effect/Schema";
+import type { Diagnostic } from "../plan/index.js";
 import { failure, success } from "../plan/index.js";
-import { renderHtmlDocument } from "./html-viewer.js";
+import type { ProjectIdentity, ProjectPathSet } from "../projects/index.js";
+import {
+  type ProjectSwitcherEntry,
+  renderHtmlDocument,
+} from "./html-viewer.js";
 import {
   type CommentAuthor,
   CommentsError,
@@ -17,6 +22,7 @@ import {
   type CommentsResult,
   commentFailure,
   commentSuccess,
+  type WebhookConfig,
 } from "./model.js";
 import {
   CommentAuthorSchema,
@@ -39,22 +45,79 @@ import {
 import {
   WatcherPresence,
   WatcherUnavailable,
+  watcherDeliveredHeader,
   watcherRoute,
   watcherScopeHeader,
   watcherTimeoutMs,
 } from "./watcher-presence.js";
 import { isLoopbackHostname } from "./webhook.js";
 
-export type CommentsServerOptions = Readonly<{
+export type ServedProject = ProjectIdentity &
+  Readonly<{
+    paths: ProjectPathSet;
+    webhookFallback?: WebhookConfig;
+  }>;
+
+/**
+ * Structural versions error returned through the injected versions port; kept
+ * local so comments never imports versions (versions depends on comments).
+ */
+export type VersionsServiceError = Readonly<{
+  type: CommentsErrorType;
+  message: string;
+  hint: string;
+  diagnostics?: readonly Diagnostic[];
+}>;
+
+export type VersionsServicePort = Readonly<{
+  list: (paths: ProjectPathSet) => Promise<unknown>;
+  save: (
+    paths: ProjectPathSet,
+    input: Readonly<{ label?: string }>,
+  ) => Promise<unknown>;
+  revert: (
+    paths: ProjectPathSet,
+    input: Readonly<{ versionId: string; expectedRevision: number }>,
+  ) => Promise<unknown>;
+}>;
+
+export type SinglePlanServerOptions = Readonly<{
   paths: CommentsPaths;
+  versionsDir?: string;
+  project?: ProjectIdentity;
+  versions: VersionsServicePort;
   port?: number;
 }>;
+
+export type RegistryServerOptions = Readonly<{
+  projects: readonly ServedProject[];
+  activeProject?: string;
+  versions: VersionsServicePort;
+  port?: number;
+}>;
+
+export type CommentsServerOptions =
+  | SinglePlanServerOptions
+  | RegistryServerOptions;
 
 export type CommentsServer = Readonly<{
   url: string;
   host: "127.0.0.1";
   port: number;
   close: () => Promise<void>;
+}>;
+
+type ProjectRuntime = Readonly<{
+  identity: ProjectIdentity | null;
+  paths: ProjectPathSet;
+  commentsPaths: CommentsPaths;
+  presence: WatcherPresence;
+  watcherState: () => Readonly<{
+    watcherConnected: boolean;
+    watcherDeliveredSeq: number | null;
+  }>;
+  requireWatcher: () => void;
+  enqueue: <T>(task: () => Promise<T>) => Promise<T>;
 }>;
 
 const maxBodyBytes = 1_000_000;
@@ -135,7 +198,26 @@ const RequestBodySchema = Schema.Union(
   ReopenRequestSchema,
 );
 
+const SaveVersionRequestSchema = Schema.Struct({
+  action: Schema.Literal("save"),
+  label: Schema.optionalWith(Schema.String, { exact: true }),
+});
+
+const RevertVersionRequestSchema = Schema.Struct({
+  action: Schema.Literal("revert"),
+  versionId: NonEmptyString,
+  expectedRevision: Schema.Number,
+});
+
+const VersionsRequestBodySchema = Schema.Union(
+  SaveVersionRequestSchema,
+  RevertVersionRequestSchema,
+);
+
 const decodeRequestBody = Schema.decodeUnknownEither(RequestBodySchema);
+const decodeVersionsRequestBody = Schema.decodeUnknownEither(
+  VersionsRequestBodySchema,
+);
 
 const jsonResponse = (
   res: ServerResponse,
@@ -163,6 +245,15 @@ const textResponse = (
     "cache-control": "no-store",
   });
   res.end(body);
+};
+
+const redirectResponse = (res: ServerResponse, location: string): void => {
+  res.writeHead(302, {
+    location,
+    "content-length": 0,
+    "cache-control": "no-store",
+  });
+  res.end();
 };
 
 const errorEnvelope = (
@@ -270,12 +361,109 @@ const httpStatusFor = (type: CommentsErrorType): number => {
   }
 };
 
+const commentsErrorOutcome = (
+  runtime: ProjectRuntime,
+  cause: unknown,
+): Readonly<{ status: number; payload: unknown }> => {
+  if (cause instanceof WatcherUnavailable)
+    return {
+      status: 503,
+      payload: {
+        ...failure(
+          "invalid_input",
+          cause.message,
+          "Start a registered comments watcher and retry.",
+        ),
+        code: "watcher_unavailable",
+      },
+    };
+  if (cause instanceof CommentsError && cause.type !== "internal") {
+    const message = cause.message
+      .replaceAll(runtime.commentsPaths.sidecarPath, "the comments sidecar")
+      .replaceAll(runtime.commentsPaths.planPath, "the plan");
+    return {
+      status: httpStatusFor(cause.type),
+      payload: errorEnvelope(cause.type, message, cause.hint),
+    };
+  }
+  return {
+    status: 500,
+    payload: errorEnvelope(
+      "internal",
+      "The loopback viewer could not complete this request",
+      "Check the plan and sidecar using the comments CLI.",
+    ),
+  };
+};
+
 const respondCommentsError = (
   res: ServerResponse,
-  paths: CommentsPaths,
+  runtime: ProjectRuntime,
   cause: unknown,
 ): void => {
-  const outcome = commentsErrorOutcome(paths, cause);
+  const outcome = commentsErrorOutcome(runtime, cause);
+  jsonResponse(res, outcome.status, outcome.payload);
+};
+
+const redactVersionPaths = (runtime: ProjectRuntime, message: string): string =>
+  message
+    .replaceAll(runtime.paths.planPath, "the plan")
+    .replaceAll(runtime.commentsPaths.sidecarPath, "the comments sidecar")
+    .replaceAll(runtime.paths.versionsDir, "the versions directory");
+
+const versionsServiceErrorTypes: readonly CommentsErrorType[] = [
+  "invalid_input",
+  "revision_conflict",
+  "not_found",
+  "internal",
+];
+
+const isVersionsServiceErrorType = (
+  value: unknown,
+): value is CommentsErrorType =>
+  typeof value === "string" &&
+  (versionsServiceErrorTypes as readonly string[]).includes(value);
+
+const isVersionsServiceError = (
+  cause: unknown,
+): cause is Error & VersionsServiceError =>
+  cause instanceof Error &&
+  "type" in cause &&
+  isVersionsServiceErrorType(cause.type) &&
+  "hint" in cause &&
+  typeof cause.hint === "string" &&
+  (!("diagnostics" in cause) ||
+    cause.diagnostics === undefined ||
+    Array.isArray(cause.diagnostics));
+
+const versionsErrorOutcome = (
+  runtime: ProjectRuntime,
+  cause: unknown,
+): Readonly<{ status: number; payload: unknown }> => {
+  if (isVersionsServiceError(cause)) {
+    const message = redactVersionPaths(runtime, cause.message);
+    const hint = redactVersionPaths(runtime, cause.hint);
+    return {
+      status: httpStatusFor(cause.type),
+      payload: failure(cause.type, message, hint, cause.diagnostics),
+    };
+  }
+  return {
+    status: 500,
+    payload: errorEnvelope(
+      "internal",
+      "The loopback viewer could not complete this request",
+      "Check the plan and version store using the versions CLI.",
+    ),
+  };
+};
+
+const respondVersionsError = (
+  res: ServerResponse,
+  runtime: ProjectRuntime,
+  cause: unknown,
+): void => {
+  const outcome = versionsErrorOutcome(runtime, cause);
   jsonResponse(res, outcome.status, outcome.payload);
 };
 
@@ -312,36 +500,42 @@ const expectedRevisionProperty = (
   baseRevision === undefined ? {} : { expectedRevision: baseRevision };
 
 const stateEnvelopeData = async (
-  paths: CommentsPaths,
+  runtime: ProjectRuntime,
 ): Promise<
-  Readonly<{ threads: unknown; eventSeq: number; planRevision: number }>
+  Readonly<{
+    threads: unknown;
+    eventSeq: number;
+    planRevision: number;
+    watcherConnected: boolean;
+    watcherDeliveredSeq: number | null;
+  }>
 > => {
-  const listed = await listComments(paths);
+  const listed = await listComments(runtime.commentsPaths);
   return {
     threads: listed.sidecar.threads,
     eventSeq: listed.sidecar.eventSeq,
     planRevision: listed.plan.revision,
+    ...runtime.watcherState(),
   };
 };
 
 const createCommentResponse = async (
-  paths: CommentsPaths,
+  runtime: ProjectRuntime,
   body: Schema.Schema.Type<typeof CreateRequestSchema>,
-  requireWatcher: () => void,
 ): Promise<Readonly<{ status: number; payload: unknown }>> => {
   try {
-    requireWatcher();
+    runtime.requireWatcher();
     const result = await createCommentOnDisk(
-      paths,
+      runtime.commentsPaths,
       {
         target: body.target,
         text: body.text,
         ...authorProperty(body.author),
       },
       undefined,
-      requireWatcher,
+      runtime.requireWatcher,
     );
-    const state = await stateEnvelopeData(paths);
+    const state = await stateEnvelopeData(runtime);
     return {
       status: 201,
       payload: success("comments.created", {
@@ -352,28 +546,27 @@ const createCommentResponse = async (
       }),
     };
   } catch (cause) {
-    return commentsErrorOutcome(paths, cause);
+    return commentsErrorOutcome(runtime, cause);
   }
 };
 
 const replyToCommentResponse = async (
-  paths: CommentsPaths,
+  runtime: ProjectRuntime,
   body: Schema.Schema.Type<typeof ReplyRequestSchema>,
-  requireWatcher: () => void,
 ): Promise<Readonly<{ status: number; payload: unknown }>> => {
   try {
-    requireWatcher();
+    runtime.requireWatcher();
     const result = await replyToCommentOnDisk(
-      paths,
+      runtime.commentsPaths,
       {
         threadId: body.threadId,
         text: body.text,
         ...authorProperty(body.author),
       },
       undefined,
-      requireWatcher,
+      runtime.requireWatcher,
     );
-    const state = await stateEnvelopeData(paths);
+    const state = await stateEnvelopeData(runtime);
     return {
       status: 200,
       payload: success("comments.replied", {
@@ -384,12 +577,12 @@ const replyToCommentResponse = async (
       }),
     };
   } catch (cause) {
-    return commentsErrorOutcome(paths, cause);
+    return commentsErrorOutcome(runtime, cause);
   }
 };
 
 const decideProposalResponse = async (
-  paths: CommentsPaths,
+  runtime: ProjectRuntime,
   body:
     | Schema.Schema.Type<typeof ApproveRequestSchema>
     | Schema.Schema.Type<typeof RejectRequestSchema>,
@@ -402,12 +595,12 @@ const decideProposalResponse = async (
     };
     const result =
       body.action === "approve"
-        ? await approveCommentOnDisk(paths, {
+        ? await approveCommentOnDisk(runtime.commentsPaths, {
             ...input,
             ...expectedRevisionProperty(body.baseRevision),
           })
-        : await rejectCommentOnDisk(paths, input);
-    const state = await stateEnvelopeData(paths);
+        : await rejectCommentOnDisk(runtime.commentsPaths, input);
+    const state = await stateEnvelopeData(runtime);
     return {
       status: 200,
       payload: success(
@@ -422,23 +615,23 @@ const decideProposalResponse = async (
       ),
     };
   } catch (cause) {
-    return commentsErrorOutcome(paths, cause);
+    return commentsErrorOutcome(runtime, cause);
   }
 };
 
 const changeThreadStatusResponse = async (
-  paths: CommentsPaths,
+  runtime: ProjectRuntime,
   body:
     | Schema.Schema.Type<typeof ResolveRequestSchema>
     | Schema.Schema.Type<typeof ReopenRequestSchema>,
 ): Promise<Readonly<{ status: number; payload: unknown }>> => {
   try {
-    const result = await changeThreadStatusOnDisk(paths, {
+    const result = await changeThreadStatusOnDisk(runtime.commentsPaths, {
       threadId: body.threadId,
       action: body.action,
       ...actorProperty(body.actor),
     });
-    const state = await stateEnvelopeData(paths);
+    const state = await stateEnvelopeData(runtime);
     return {
       status: 200,
       payload: success(
@@ -452,86 +645,131 @@ const changeThreadStatusResponse = async (
       ),
     };
   } catch (cause) {
-    return commentsErrorOutcome(paths, cause);
+    return commentsErrorOutcome(runtime, cause);
   }
-};
-
-const commentsErrorOutcome = (
-  paths: CommentsPaths,
-  cause: unknown,
-): Readonly<{ status: number; payload: unknown }> => {
-  if (cause instanceof WatcherUnavailable)
-    return {
-      status: 503,
-      payload: {
-        ...failure(
-          "invalid_input",
-          cause.message,
-          "Start a registered comments watcher and retry.",
-        ),
-        code: "watcher_unavailable",
-      },
-    };
-  if (cause instanceof CommentsError && cause.type !== "internal") {
-    const message = cause.message
-      .replaceAll(paths.sidecarPath, "the comments sidecar")
-      .replaceAll(paths.planPath, "the plan");
-    return {
-      status: httpStatusFor(cause.type),
-      payload: errorEnvelope(cause.type, message, cause.hint),
-    };
-  }
-  return {
-    status: 500,
-    payload: errorEnvelope(
-      "internal",
-      "The loopback viewer could not complete this request",
-      "Check the plan and sidecar using the comments CLI.",
-    ),
-  };
 };
 
 const postBodyOutcome = (
-  paths: CommentsPaths,
+  runtime: ProjectRuntime,
   body: Schema.Schema.Type<typeof RequestBodySchema>,
-  requireWatcher: () => void,
 ): Promise<Readonly<{ status: number; payload: unknown }>> =>
   pipe(
     body,
     Match.value,
     Match.discriminator("action")("create", (request) =>
-      createCommentResponse(paths, request, requireWatcher),
+      createCommentResponse(runtime, request),
     ),
     Match.discriminator("action")("reply", (request) =>
-      replyToCommentResponse(paths, request, requireWatcher),
+      replyToCommentResponse(runtime, request),
     ),
     Match.discriminator("action")("approve", (request) =>
-      decideProposalResponse(paths, request),
+      decideProposalResponse(runtime, request),
     ),
     Match.discriminator("action")("reject", (request) =>
-      decideProposalResponse(paths, request),
+      decideProposalResponse(runtime, request),
     ),
     Match.discriminator("action")("resolve", (request) =>
-      changeThreadStatusResponse(paths, request),
+      changeThreadStatusResponse(runtime, request),
     ),
     Match.discriminator("action")("reopen", (request) =>
-      changeThreadStatusResponse(paths, request),
+      changeThreadStatusResponse(runtime, request),
     ),
     Match.exhaustive,
   );
 
-export const startCommentsServer = async (
-  options: CommentsServerOptions,
-): Promise<CommentsServer> => {
-  const { paths } = options;
-  const presence = new WatcherPresence(paths);
-  const watcherConnected = () => presence.isConnected(performance.now());
-  const requireWatcher = () => {
-    if (!watcherConnected()) throw new WatcherUnavailable();
-  };
-  // Concurrent sidecar read-modify-write requests would otherwise overwrite each other's changes.
+const listVersionsResponse = async (
+  runtime: ProjectRuntime,
+  versions: VersionsServicePort,
+  res: ServerResponse,
+): Promise<void> => {
+  try {
+    const listed = await versions.list(runtime.paths);
+    jsonResponse(res, 200, success("versions.list", listed));
+  } catch (cause) {
+    respondVersionsError(res, runtime, cause);
+  }
+};
+
+const versionsPostOutcome = (
+  runtime: ProjectRuntime,
+  versions: VersionsServicePort,
+  body: Schema.Schema.Type<typeof VersionsRequestBodySchema>,
+): Promise<Readonly<{ status: number; payload: unknown }>> =>
+  pipe(
+    body,
+    Match.value,
+    Match.discriminator("action")("save", async (request) => {
+      try {
+        const saved = await versions.save(
+          runtime.paths,
+          request.label === undefined ? {} : { label: request.label },
+        );
+        return {
+          status: 200,
+          payload: success("versions.saved", saved),
+        };
+      } catch (cause) {
+        return versionsErrorOutcome(runtime, cause);
+      }
+    }),
+    Match.discriminator("action")("revert", async (request) => {
+      try {
+        const reverted = await versions.revert(runtime.paths, {
+          versionId: request.versionId,
+          expectedRevision: request.expectedRevision,
+        });
+        return {
+          status: 200,
+          payload: success("versions.reverted", reverted),
+        };
+      } catch (cause) {
+        return versionsErrorOutcome(runtime, cause);
+      }
+    }),
+    Match.exhaustive,
+  );
+
+const postVersionsResponse = async (
+  runtime: ProjectRuntime,
+  versions: VersionsServicePort,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> => {
+  const parsed = await readJsonBody(req);
+  if (Either.isLeft(parsed)) {
+    jsonResponse(
+      res,
+      400,
+      errorEnvelope(parsed.left.type, parsed.left.message, parsed.left.hint),
+    );
+    return;
+  }
+  const decoded = decodeVersionsRequestBody(parsed.right);
+  if (Either.isLeft(decoded)) {
+    jsonResponse(
+      res,
+      400,
+      errorEnvelope(
+        "invalid_input",
+        `Request body does not match the versions API schema: ${String(decoded.left)}`,
+        "Send { action: 'save', label? } or { action: 'revert', versionId, expectedRevision }.",
+      ),
+    );
+    return;
+  }
+  try {
+    const outcome = await runtime.enqueue(() =>
+      versionsPostOutcome(runtime, versions, decoded.right),
+    );
+    jsonResponse(res, outcome.status, outcome.payload);
+  } catch (cause) {
+    respondVersionsError(res, runtime, cause);
+  }
+};
+
+const createMutationQueue = () => {
   let queue: Promise<unknown> = Promise.resolve();
-  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+  return <T>(task: () => Promise<T>): Promise<T> => {
     const next = queue.then(task, task);
     queue = next.then(
       () => undefined,
@@ -539,166 +777,813 @@ export const startCommentsServer = async (
     );
     return next;
   };
+};
 
-  const postCommentsResponse = async (
-    req: IncomingMessage,
-    res: ServerResponse,
-  ): Promise<void> => {
-    const parsed = await readJsonBody(req);
-    if (Either.isLeft(parsed)) {
+const projectRuntimeFor = (input: {
+  readonly identity: ProjectIdentity | null;
+  readonly paths: ProjectPathSet;
+  readonly commentsPaths: CommentsPaths;
+}): ProjectRuntime => {
+  const presence = new WatcherPresence(input.commentsPaths);
+  const watcherConnected = () => presence.isConnected(performance.now());
+  return {
+    identity: input.identity,
+    paths: input.paths,
+    commentsPaths: input.commentsPaths,
+    presence,
+    watcherState: () => ({
+      watcherConnected: watcherConnected(),
+      watcherDeliveredSeq: presence.deliveredSeq(),
+    }),
+    requireWatcher: () => {
+      if (!watcherConnected()) throw new WatcherUnavailable();
+    },
+    enqueue: createMutationQueue(),
+  };
+};
+
+const commentsPathsForServedProject = (
+  project: ServedProject,
+): CommentsPaths => ({
+  planPath: project.paths.planPath,
+  sidecarPath: project.paths.sidecarPath,
+  assetsDir: project.paths.assetsDir,
+  ...(project.webhookFallback !== undefined
+    ? { webhookFallback: project.webhookFallback }
+    : {}),
+});
+
+const singlePlanRuntime = (
+  options: SinglePlanServerOptions,
+): ProjectRuntime => {
+  const versionsDir =
+    options.versionsDir ?? `${options.paths.planPath}.versions`;
+  return projectRuntimeFor({
+    identity: options.project ?? null,
+    paths: {
+      planPath: options.paths.planPath,
+      sidecarPath: options.paths.sidecarPath,
+      assetsDir: options.paths.assetsDir,
+      versionsDir,
+    },
+    commentsPaths: options.paths,
+  });
+};
+
+const serveProjectPage = async (
+  runtime: ProjectRuntime,
+  res: ServerResponse,
+  page: Readonly<{
+    assetsBase: string;
+    apiBase: string;
+    versionsApi: string;
+    project?: ProjectIdentity;
+    projects?: readonly ProjectSwitcherEntry[];
+  }>,
+): Promise<void> => {
+  try {
+    const listed = await listComments(runtime.commentsPaths);
+    const html = renderHtmlDocument({
+      plan: listed.plan,
+      sidecar: listed.sidecar,
+      style: "presentation",
+      served: true,
+      assetsBase: page.assetsBase,
+      apiBase: page.apiBase,
+      versionsApi: page.versionsApi,
+      ...(page.project !== undefined ? { project: page.project } : {}),
+      ...(page.projects !== undefined ? { projects: page.projects } : {}),
+    });
+    textResponse(res, 200, html, "text/html; charset=utf-8");
+  } catch (cause) {
+    respondCommentsError(res, runtime, cause);
+  }
+};
+
+const serveState = async (
+  runtime: ProjectRuntime,
+  res: ServerResponse,
+): Promise<void> => {
+  try {
+    const listed = await listComments(runtime.commentsPaths);
+    jsonResponse(
+      res,
+      200,
+      success("comments.state", {
+        planRevision: listed.plan.revision,
+        eventSeq: listed.sidecar.eventSeq,
+        threads: listed.sidecar.threads,
+        ...runtime.watcherState(),
+      }),
+    );
+  } catch (cause) {
+    respondCommentsError(res, runtime, cause);
+  }
+};
+
+const serveAsset = async (
+  runtime: ProjectRuntime,
+  encodedFilename: string,
+  res: ServerResponse,
+): Promise<void> => {
+  let filename: string;
+  try {
+    filename = decodeURIComponent(encodedFilename);
+  } catch {
+    jsonResponse(
+      res,
+      400,
+      errorEnvelope(
+        "invalid_input",
+        "Asset name is not valid URL encoding",
+        "Use a plain PNG filename inside the comments assets directory.",
+      ),
+    );
+    return;
+  }
+  if (!assetPathAllowlist.test(filename)) {
+    jsonResponse(
+      res,
+      400,
+      errorEnvelope(
+        "invalid_input",
+        `Asset name '${filename}' is not an allowlisted PNG filename`,
+        "Asset names may only contain letters, digits, dots, underscores and hyphens and end in .png.",
+      ),
+    );
+    return;
+  }
+  const resolved = commentAssetPath(runtime.commentsPaths, filename);
+  if (Either.isLeft(resolved)) {
+    jsonResponse(
+      res,
+      400,
+      errorEnvelope(
+        resolved.left.type,
+        resolved.left.message,
+        resolved.left.hint,
+      ),
+    );
+    return;
+  }
+  try {
+    const bytes = await readFile(resolved.right);
+    res.writeHead(200, {
+      "content-type": "image/png",
+      "content-length": bytes.length,
+      "cache-control": "no-store",
+    });
+    res.end(bytes);
+  } catch (cause) {
+    if ((cause as { code?: string }).code === "ENOENT") {
       jsonResponse(
         res,
-        400,
-        errorEnvelope(parsed.left.type, parsed.left.message, parsed.left.hint),
+        404,
+        errorEnvelope(
+          "not_found",
+          `Asset '${filename}' not found`,
+          "Generate the preview or context image first.",
+        ),
       );
       return;
     }
-    const decoded = decodeRequestBody(parsed.right);
-    if (Either.isLeft(decoded)) {
+    jsonResponse(
+      res,
+      500,
+      errorEnvelope(
+        "internal",
+        `Cannot read asset '${filename}'`,
+        "Check filesystem permissions.",
+      ),
+    );
+  }
+};
+
+const postCommentsResponse = async (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> => {
+  const parsed = await readJsonBody(req);
+  if (Either.isLeft(parsed)) {
+    jsonResponse(
+      res,
+      400,
+      errorEnvelope(parsed.left.type, parsed.left.message, parsed.left.hint),
+    );
+    return;
+  }
+  const decoded = decodeRequestBody(parsed.right);
+  if (Either.isLeft(decoded)) {
+    jsonResponse(
+      res,
+      400,
+      errorEnvelope(
+        "invalid_input",
+        `Request body does not match the comments API schema: ${String(decoded.left)}`,
+        "Send { action: 'create' | 'reply' | 'approve' | 'reject' | 'resolve' | 'reopen', ... } with valid target, ids and author.",
+      ),
+    );
+    return;
+  }
+  try {
+    const outcome = await runtime.enqueue(() =>
+      postBodyOutcome(runtime, decoded.right),
+    );
+    jsonResponse(res, outcome.status, outcome.payload);
+  } catch (cause) {
+    respondCommentsError(res, runtime, cause);
+  }
+};
+
+const watcherResponse = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+  res: ServerResponse,
+): void => {
+  const scope = req.headers[watcherScopeHeader];
+  const deliveredHeader = req.headers[watcherDeliveredHeader];
+  if (
+    req.headers.origin !== undefined ||
+    typeof scope !== "string" ||
+    !runtime.presence.heartbeat(scope, req.socket, performance.now())
+  ) {
+    jsonResponse(
+      res,
+      403,
+      errorEnvelope(
+        "invalid_input",
+        "Watcher registration was rejected",
+        "Run comments watch with the same plan and sidecar and the loopback viewer port.",
+      ),
+    );
+    return;
+  }
+  if (deliveredHeader !== undefined) {
+    const deliveredText =
+      typeof deliveredHeader === "string" ? deliveredHeader.trim() : "";
+    if (!/^[0-9]+$/.test(deliveredText)) {
       jsonResponse(
         res,
         400,
         errorEnvelope(
           "invalid_input",
-          `Request body does not match the comments API schema: ${String(decoded.left)}`,
-          "Send { action: 'create' | 'reply' | 'approve' | 'reject' | 'resolve' | 'reopen', ... } with valid target, ids and author.",
+          "Watcher delivered cursor must be a non-negative integer",
+          "Report the last delivered event seq with the same watcher scope.",
         ),
       );
       return;
     }
-    try {
-      const outcome = await enqueue(() =>
-        postBodyOutcome(paths, decoded.right, requireWatcher),
+    if (!runtime.presence.recordDelivered(scope, Number(deliveredText))) {
+      jsonResponse(
+        res,
+        403,
+        errorEnvelope(
+          "invalid_input",
+          "Watcher delivered cursor was rejected",
+          "Run comments watch with the same plan and sidecar and the loopback viewer port.",
+        ),
       );
-      jsonResponse(res, outcome.status, outcome.payload);
-    } catch (cause) {
-      respondCommentsError(res, paths, cause);
+      return;
     }
-  };
+  }
+  res.writeHead(204, { "cache-control": "no-store" }).end();
+};
 
-  const getCommentsResponse = async (
-    url: URL,
-    res: ServerResponse,
-  ): Promise<void> => {
-    if (url.pathname === "/") {
-      try {
-        const listed = await listComments(paths);
-        const html = renderHtmlDocument({
-          plan: listed.plan,
-          sidecar: listed.sidecar,
-          style: "presentation",
-          served: true,
-          assetsBase: "/api/assets/",
-        });
-        textResponse(res, 200, html, "text/html; charset=utf-8");
-      } catch (cause) {
-        respondCommentsError(res, paths, cause);
-      }
-      return;
-    }
-    if (url.pathname === "/api/comments") {
-      try {
-        const listed = await listComments(paths);
-        jsonResponse(
-          res,
-          200,
-          success("comments.state", {
-            planRevision: listed.plan.revision,
-            eventSeq: listed.sidecar.eventSeq,
-            threads: listed.sidecar.threads,
-            watcherConnected: watcherConnected(),
-          }),
-        );
-      } catch (cause) {
-        respondCommentsError(res, paths, cause);
-      }
-      return;
-    }
-    if (url.pathname.startsWith("/api/assets/")) {
-      const encoded = url.pathname.slice("/api/assets/".length);
-      let filename: string;
-      try {
-        filename = decodeURIComponent(encoded);
-      } catch {
-        jsonResponse(
-          res,
-          400,
-          errorEnvelope(
-            "invalid_input",
-            "Asset name is not valid URL encoding",
-            "Use a plain PNG filename inside the comments assets directory.",
-          ),
-        );
-        return;
-      }
-      if (!assetPathAllowlist.test(filename)) {
-        jsonResponse(
-          res,
-          400,
-          errorEnvelope(
-            "invalid_input",
-            `Asset name '${filename}' is not an allowlisted PNG filename`,
-            "Asset names may only contain letters, digits, dots, underscores and hyphens and end in .png.",
-          ),
-        );
-        return;
-      }
-      const resolved = commentAssetPath(paths, filename);
-      if (Either.isLeft(resolved)) {
-        jsonResponse(
-          res,
-          400,
-          errorEnvelope(
-            resolved.left.type,
-            resolved.left.message,
-            resolved.left.hint,
-          ),
-        );
-        return;
-      }
-      try {
-        const bytes = await readFile(resolved.right);
-        res.writeHead(200, {
-          "content-type": "image/png",
-          "content-length": bytes.length,
-          "cache-control": "no-store",
-        });
-        res.end(bytes);
-      } catch (cause) {
-        if ((cause as { code?: string }).code === "ENOENT") {
-          jsonResponse(
-            res,
-            404,
-            errorEnvelope(
-              "not_found",
-              `Asset '${filename}' not found`,
-              "Generate the preview or context image first.",
-            ),
-          );
-          return;
-        }
-        jsonResponse(
-          res,
-          500,
-          errorEnvelope(
-            "internal",
-            `Cannot read asset '${filename}'`,
-            "Check filesystem permissions.",
-          ),
-        );
-      }
-      return;
-    }
-    jsonResponse(
-      res,
-      404,
-      errorEnvelope(
-        "not_found",
-        `Unknown route '${url.pathname}'`,
-        "Use /, /api/comments or /api/assets/<file>.png.",
-      ),
-    );
+const methodNotAllowed = (
+  res: ServerResponse,
+  method: string | undefined,
+  path: string,
+  hint: string,
+): void => {
+  jsonResponse(
+    res,
+    405,
+    errorEnvelope(
+      "invalid_input",
+      `Method ${method ?? ""} not allowed on ${path}`,
+      hint,
+    ),
+  );
+};
+
+const singleProjectWatcherPath = (runtime: ProjectRuntime): string | null =>
+  runtime.identity === null
+    ? null
+    : `/api/projects/${encodeURIComponent(runtime.identity.slug)}/watcher`;
+
+type SinglePlanRoute =
+  | Readonly<{ kind: "registerWatcher" }>
+  | Readonly<{ kind: "serveViewerPage" }>
+  | Readonly<{ kind: "serveCommentState" }>
+  | Readonly<{ kind: "listVersions" }>
+  | Readonly<{ kind: "serveAsset"; encodedFilename: string }>
+  | Readonly<{ kind: "mutateComments" }>
+  | Readonly<{ kind: "mutateVersions" }>
+  | Readonly<{ kind: "methodNotAllowed"; hint: string }>
+  | Readonly<{ kind: "unknownRoute"; message: string; hint: string }>;
+
+const singlePlanWatcherRequestMatches = (
+  runtime: ProjectRuntime,
+  method: string | undefined,
+  pathname: string,
+): boolean => {
+  if (method !== "POST") return false;
+  const projectWatcher = singleProjectWatcherPath(runtime);
+  return pathname === watcherRoute || pathname === projectWatcher;
+};
+
+const resolveSinglePlanRoute = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+  pathname: string,
+): SinglePlanRoute => {
+  if (singlePlanWatcherRequestMatches(runtime, req.method, pathname))
+    return { kind: "registerWatcher" };
+  if (req.method === "GET") return resolveSinglePlanGetRoute(pathname);
+  if (req.method === "POST") return resolveSinglePlanPostRoute(pathname);
+  return singlePlanMethodNotAllowedRoute();
+};
+
+const resolveSinglePlanGetRoute = (pathname: string): SinglePlanRoute => {
+  if (pathname === "/") return { kind: "serveViewerPage" };
+  if (pathname === "/api/comments") return { kind: "serveCommentState" };
+  if (pathname === "/api/versions") return { kind: "listVersions" };
+  if (pathname.startsWith("/api/assets/"))
+    return {
+      kind: "serveAsset",
+      encodedFilename: pathname.slice("/api/assets/".length),
+    };
+  return {
+    kind: "unknownRoute",
+    message: `Unknown route '${pathname}'`,
+    hint: "Use /, /api/comments, /api/versions or /api/assets/<file>.png.",
   };
+};
+
+const resolveSinglePlanPostRoute = (pathname: string): SinglePlanRoute => {
+  if (pathname === "/api/comments") return { kind: "mutateComments" };
+  if (pathname === "/api/versions") return { kind: "mutateVersions" };
+  return singlePlanMethodNotAllowedRoute();
+};
+
+const singlePlanMethodNotAllowedRoute = (): SinglePlanRoute => ({
+  kind: "methodNotAllowed",
+  hint: "Use GET for pages/assets/versions and POST /api/comments or /api/versions for mutations.",
+});
+
+const serveSinglePlanRequest = async (
+  runtime: ProjectRuntime,
+  versions: VersionsServicePort,
+  req: IncomingMessage,
+  url: URL,
+  res: ServerResponse,
+): Promise<void> => {
+  const route = resolveSinglePlanRoute(runtime, req, url.pathname);
+  await respondToSinglePlanRoute(
+    runtime,
+    versions,
+    route,
+    req,
+    url.pathname,
+    res,
+  );
+};
+
+const serveSinglePlanViewerPage = async (
+  runtime: ProjectRuntime,
+  res: ServerResponse,
+): Promise<void> => {
+  const identity = runtime.identity;
+  await serveProjectPage(runtime, res, {
+    assetsBase: "/api/assets/",
+    apiBase: "/api/comments",
+    versionsApi: "/api/versions",
+    ...(identity !== null ? { project: identity } : {}),
+  });
+};
+
+const respondToSinglePlanRoute = async (
+  runtime: ProjectRuntime,
+  versions: VersionsServicePort,
+  route: SinglePlanRoute,
+  req: IncomingMessage,
+  pathname: string,
+  res: ServerResponse,
+): Promise<void> => {
+  await pipe(
+    route,
+    Match.value,
+    Match.discriminator("kind")("registerWatcher", async () => {
+      watcherResponse(runtime, req, res);
+    }),
+    Match.discriminator("kind")("serveViewerPage", async () =>
+      serveSinglePlanViewerPage(runtime, res),
+    ),
+    Match.discriminator("kind")("serveCommentState", async () =>
+      serveState(runtime, res),
+    ),
+    Match.discriminator("kind")("listVersions", async () =>
+      listVersionsResponse(runtime, versions, res),
+    ),
+    Match.discriminator("kind")("serveAsset", async (resolved) =>
+      serveAsset(runtime, resolved.encodedFilename, res),
+    ),
+    Match.discriminator("kind")("mutateComments", async () =>
+      postCommentsResponse(runtime, req, res),
+    ),
+    Match.discriminator("kind")("mutateVersions", async () =>
+      postVersionsResponse(runtime, versions, req, res),
+    ),
+    Match.discriminator("kind")("methodNotAllowed", async (resolved) => {
+      methodNotAllowed(res, req.method, pathname, resolved.hint);
+    }),
+    Match.discriminator("kind")("unknownRoute", async (resolved) => {
+      jsonResponse(
+        res,
+        404,
+        errorEnvelope("not_found", resolved.message, resolved.hint),
+      );
+    }),
+    Match.exhaustive,
+  );
+};
+
+type RegistryContext = Readonly<{
+  ordered: readonly ProjectRuntime[];
+  bySlug: ReadonlyMap<string, ProjectRuntime>;
+  activeSlug: string | null;
+}>;
+
+type RegistryRoute =
+  | Readonly<{ kind: "redirectToActiveProject" }>
+  | Readonly<{ kind: "redirectToProjectPage"; slug: string }>
+  | Readonly<{
+      kind: "serveViewerPage";
+      slug: string;
+      runtime: ProjectRuntime;
+      project: ProjectIdentity;
+    }>
+  | Readonly<{ kind: "serveCommentState"; runtime: ProjectRuntime }>
+  | Readonly<{ kind: "mutateComments"; runtime: ProjectRuntime }>
+  | Readonly<{ kind: "listVersions"; runtime: ProjectRuntime }>
+  | Readonly<{ kind: "mutateVersions"; runtime: ProjectRuntime }>
+  | Readonly<{
+      kind: "serveAsset";
+      runtime: ProjectRuntime;
+      encodedFilename: string;
+    }>
+  | Readonly<{ kind: "registerWatcher"; runtime: ProjectRuntime }>
+  | Readonly<{ kind: "methodNotAllowed"; hint: string }>
+  | Readonly<{
+      kind: "problem";
+      status: number;
+      type: CommentsErrorType;
+      message: string;
+      hint: string;
+    }>;
+
+const registryProjectSwitcherEntries = (
+  context: RegistryContext,
+): readonly ProjectSwitcherEntry[] =>
+  context.ordered.flatMap((runtime) =>
+    runtime.identity === null
+      ? []
+      : [
+          {
+            slug: runtime.identity.slug,
+            name: runtime.identity.name,
+            agentLabel: runtime.identity.agentLabel,
+          },
+        ],
+  );
+
+type RegistryProblemRoute = Extract<RegistryRoute, { kind: "problem" }>;
+
+const registryProjectNotFoundRoute = (slug: string): RegistryProblemRoute => ({
+  kind: "problem",
+  status: 404,
+  type: "not_found",
+  message: `Unknown project '${slug}'`,
+  hint: "Open / for the active project or run `house-plan projects list` to inspect slugs.",
+});
+
+const invalidProjectSlugEncodingRoute = (): RegistryProblemRoute => ({
+  kind: "problem",
+  status: 400,
+  type: "invalid_input",
+  message: "Project slug is not valid URL encoding",
+  hint: "Use a registered project slug from `house-plan projects list`.",
+});
+
+const resolveRegistryRoute = (
+  context: RegistryContext,
+  req: IncomingMessage,
+  pathname: string,
+): RegistryRoute => {
+  if (req.method === "GET" && pathname === "/")
+    return { kind: "redirectToActiveProject" };
+  const pageRoute = resolveRegistryProjectPageRoute(context, req, pathname);
+  if (pageRoute !== undefined) return pageRoute;
+  const apiRoute = resolveRegistryProjectApiRoute(context, req, pathname);
+  if (apiRoute !== undefined) return apiRoute;
+  return resolveUnmatchedRegistryRoute(req, pathname);
+};
+
+const resolveRegistryProjectPageRoute = (
+  context: RegistryContext,
+  req: IncomingMessage,
+  pathname: string,
+): RegistryRoute | undefined => {
+  if (!pathname.startsWith("/p/")) return undefined;
+  const rest = pathname.slice("/p/".length);
+  if (rest.endsWith("/")) {
+    const slug = rest.slice(0, -1);
+    if (slug.length === 0 || slug.includes("/")) return undefined;
+    const runtime = context.bySlug.get(slug);
+    if (runtime === undefined) return registryProjectNotFoundRoute(slug);
+    if (req.method === "GET" && runtime.identity !== null)
+      return {
+        kind: "serveViewerPage",
+        slug,
+        runtime,
+        project: runtime.identity,
+      };
+    return {
+      kind: "methodNotAllowed",
+      hint: "Use GET for the project viewer page.",
+    };
+  }
+  if (rest.length > 0 && !rest.includes("/")) {
+    if (req.method === "GET")
+      return { kind: "redirectToProjectPage", slug: rest };
+    return {
+      kind: "methodNotAllowed",
+      hint: "Use GET for the project viewer page.",
+    };
+  }
+  return undefined;
+};
+
+const resolveRegistryProjectApiRoute = (
+  context: RegistryContext,
+  req: IncomingMessage,
+  pathname: string,
+): RegistryRoute | undefined => {
+  if (!pathname.startsWith("/api/projects/")) return undefined;
+  const rest = pathname.slice("/api/projects/".length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0) return undefined;
+  const rawSlug = rest.slice(0, slash);
+  const suffix = rest.slice(slash);
+  let slug: string;
+  try {
+    slug = decodeURIComponent(rawSlug);
+  } catch {
+    return invalidProjectSlugEncodingRoute();
+  }
+  const runtime = context.bySlug.get(slug);
+  if (runtime === undefined) return registryProjectNotFoundRoute(slug);
+  return resolveProjectApiSuffix(runtime, req, suffix, pathname, slug);
+};
+
+const resolveProjectApiSuffix = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+  suffix: string,
+  pathname: string,
+  slug: string,
+): RegistryRoute => {
+  if (suffix === "/comments")
+    return resolveProjectCommentsApiRoute(runtime, req);
+  if (suffix === "/versions")
+    return resolveProjectVersionsApiRoute(runtime, req);
+  if (suffix === "/watcher") return resolveProjectWatcherApiRoute(runtime, req);
+  if (suffix.startsWith("/assets/"))
+    return resolveProjectAssetApiRoute(
+      runtime,
+      req,
+      suffix.slice("/assets/".length),
+    );
+  return {
+    kind: "problem",
+    status: 404,
+    type: "not_found",
+    message: `Unknown route '${pathname}'`,
+    hint: `Use /api/projects/${slug}/comments, /api/projects/${slug}/versions, /api/projects/${slug}/assets/<file>.png or /api/projects/${slug}/watcher.`,
+  };
+};
+
+const resolveProjectCommentsApiRoute = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+): RegistryRoute => {
+  if (req.method === "GET") return { kind: "serveCommentState", runtime };
+  if (req.method === "POST") return { kind: "mutateComments", runtime };
+  return {
+    kind: "methodNotAllowed",
+    hint: "Use GET for project state and POST for comment mutations.",
+  };
+};
+
+const resolveProjectVersionsApiRoute = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+): RegistryRoute => {
+  if (req.method === "GET") return { kind: "listVersions", runtime };
+  if (req.method === "POST") return { kind: "mutateVersions", runtime };
+  return {
+    kind: "methodNotAllowed",
+    hint: "Use GET for the version list and POST { action: 'save' | 'revert', ... } for version mutations.",
+  };
+};
+
+const resolveProjectWatcherApiRoute = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+): RegistryRoute =>
+  req.method === "POST"
+    ? { kind: "registerWatcher", runtime }
+    : {
+        kind: "methodNotAllowed",
+        hint: "Use POST for watcher registration.",
+      };
+
+const resolveProjectAssetApiRoute = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+  encodedFilename: string,
+): RegistryRoute =>
+  req.method === "GET"
+    ? { kind: "serveAsset", runtime, encodedFilename }
+    : {
+        kind: "methodNotAllowed",
+        hint: "Use GET for project assets.",
+      };
+
+const resolveUnmatchedRegistryRoute = (
+  req: IncomingMessage,
+  pathname: string,
+): RegistryRoute => {
+  if (req.method === "GET" || req.method === "POST")
+    return {
+      kind: "problem",
+      status: 404,
+      type: "not_found",
+      message: `Unknown route '${pathname}'`,
+      hint: "Use /p/<slug>/ for a project viewer or /api/projects/<slug>/... for project APIs.",
+    };
+  return {
+    kind: "methodNotAllowed",
+    hint: "Use /p/<slug>/ for a project viewer or /api/projects/<slug>/... for project APIs.",
+  };
+};
+
+const serveRegistryRequest = async (
+  context: RegistryContext,
+  versions: VersionsServicePort,
+  req: IncomingMessage,
+  url: URL,
+  res: ServerResponse,
+): Promise<void> => {
+  const route = resolveRegistryRoute(context, req, url.pathname);
+  await respondToRegistryRoute(
+    context,
+    versions,
+    route,
+    req,
+    url.pathname,
+    res,
+  );
+};
+
+const redirectToActiveRegistryProject = (
+  context: RegistryContext,
+  res: ServerResponse,
+): void => {
+  const target =
+    (context.activeSlug !== null
+      ? context.bySlug.get(context.activeSlug)
+      : undefined) ?? context.ordered[0];
+  if (target === undefined || target.identity === null) {
+    writeRegistryProblem(res, registryProjectNotFoundRoute(""));
+    return;
+  }
+  redirectResponse(res, `/p/${encodeURIComponent(target.identity.slug)}/`);
+};
+
+const serveRegistryViewerPage = async (
+  context: RegistryContext,
+  route: Readonly<{
+    slug: string;
+    runtime: ProjectRuntime;
+    project: ProjectIdentity;
+  }>,
+  res: ServerResponse,
+): Promise<void> => {
+  const encodedSlug = encodeURIComponent(route.slug);
+  await serveProjectPage(route.runtime, res, {
+    assetsBase: `/api/projects/${encodedSlug}/assets/`,
+    apiBase: `/api/projects/${encodedSlug}/comments`,
+    versionsApi: `/api/projects/${encodedSlug}/versions`,
+    project: route.project,
+    projects: registryProjectSwitcherEntries(context),
+  });
+};
+
+const writeRegistryProblem = (
+  res: ServerResponse,
+  problem: RegistryProblemRoute,
+): void => {
+  jsonResponse(
+    res,
+    problem.status,
+    errorEnvelope(problem.type, problem.message, problem.hint),
+  );
+};
+
+const respondToRegistryRoute = async (
+  context: RegistryContext,
+  versions: VersionsServicePort,
+  route: RegistryRoute,
+  req: IncomingMessage,
+  pathname: string,
+  res: ServerResponse,
+): Promise<void> => {
+  await pipe(
+    route,
+    Match.value,
+    Match.discriminator("kind")("redirectToActiveProject", async () => {
+      redirectToActiveRegistryProject(context, res);
+    }),
+    Match.discriminator("kind")("redirectToProjectPage", async (resolved) => {
+      redirectResponse(res, `/p/${encodeURIComponent(resolved.slug)}/`);
+    }),
+    Match.discriminator("kind")("serveViewerPage", async (resolved) => {
+      await serveRegistryViewerPage(context, resolved, res);
+    }),
+    Match.discriminator("kind")("serveCommentState", async (resolved) => {
+      await serveState(resolved.runtime, res);
+    }),
+    Match.discriminator("kind")("mutateComments", async (resolved) => {
+      await postCommentsResponse(resolved.runtime, req, res);
+    }),
+    Match.discriminator("kind")("listVersions", async (resolved) => {
+      await listVersionsResponse(resolved.runtime, versions, res);
+    }),
+    Match.discriminator("kind")("mutateVersions", async (resolved) => {
+      await postVersionsResponse(resolved.runtime, versions, req, res);
+    }),
+    Match.discriminator("kind")("serveAsset", async (resolved) => {
+      await serveAsset(resolved.runtime, resolved.encodedFilename, res);
+    }),
+    Match.discriminator("kind")("registerWatcher", async (resolved) => {
+      watcherResponse(resolved.runtime, req, res);
+    }),
+    Match.discriminator("kind")("methodNotAllowed", async (resolved) => {
+      methodNotAllowed(res, req.method, pathname, resolved.hint);
+    }),
+    Match.discriminator("kind")("problem", async (resolved) => {
+      writeRegistryProblem(res, resolved);
+    }),
+    Match.exhaustive,
+  );
+};
+
+export const startCommentsServer = async (
+  options: CommentsServerOptions,
+): Promise<CommentsServer> => {
+  const versions = options.versions;
+  const registryMode = "projects" in options;
+
+  let registryContext: RegistryContext | null = null;
+  let singleRuntime: ProjectRuntime | null = null;
+  if (registryMode) {
+    if (options.projects.length === 0)
+      throw new CommentsError(
+        "invalid_input",
+        "The project registry has no projects to serve",
+        "Add a project with `house-plan projects add` before starting comments serve --registry.",
+      );
+    const runtimes = options.projects.map((project) =>
+      projectRuntimeFor({
+        identity: project,
+        paths: project.paths,
+        commentsPaths: commentsPathsForServedProject(project),
+      }),
+    );
+    const bySlug = new Map<string, ProjectRuntime>();
+    for (const runtime of runtimes) {
+      if (runtime.identity !== null) bySlug.set(runtime.identity.slug, runtime);
+    }
+    registryContext = {
+      ordered: runtimes,
+      bySlug,
+      activeSlug: options.activeProject ?? null,
+    };
+  } else {
+    singleRuntime = singlePlanRuntime(options);
+  }
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -720,47 +1605,29 @@ export const startCommentsServer = async (
         return;
       }
       const url = new URL(req.url ?? "/", `http://${hostHeader}`);
-      if (req.method === "POST" && url.pathname === watcherRoute) {
-        const scope = req.headers[watcherScopeHeader];
-        if (
-          originHeader !== undefined ||
-          typeof scope !== "string" ||
-          !presence.heartbeat(scope, req.socket, performance.now())
-        ) {
+      if (registryContext !== null) {
+        await serveRegistryRequest(registryContext, versions, req, url, res);
+      } else if (singleRuntime !== null) {
+        await serveSinglePlanRequest(singleRuntime, versions, req, url, res);
+      }
+    })().catch((cause) => {
+      if (!res.headersSent) {
+        if (registryContext !== null) {
           jsonResponse(
             res,
-            403,
+            500,
             errorEnvelope(
-              "invalid_input",
-              "Watcher registration was rejected",
-              "Run comments watch with the same plan and sidecar and the loopback viewer port.",
+              "internal",
+              "The loopback viewer could not complete this request",
+              "Check the plan and sidecar using the comments CLI.",
             ),
           );
-          return;
+        } else if (singleRuntime !== null) {
+          respondCommentsError(res, singleRuntime, cause);
+        } else {
+          res.end();
         }
-        res.writeHead(204, { "cache-control": "no-store" }).end();
-        return;
-      }
-      if (req.method === "GET") {
-        await getCommentsResponse(url, res);
-        return;
-      }
-      if (req.method === "POST" && url.pathname === "/api/comments") {
-        await postCommentsResponse(req, res);
-        return;
-      }
-      jsonResponse(
-        res,
-        405,
-        errorEnvelope(
-          "invalid_input",
-          `Method ${req.method ?? ""} not allowed on ${url.pathname}`,
-          "Use GET for pages/assets and POST /api/comments for mutations.",
-        ),
-      );
-    })().catch((cause) => {
-      if (!res.headersSent) respondCommentsError(res, paths, cause);
-      else res.end();
+      } else res.end();
     });
   });
 

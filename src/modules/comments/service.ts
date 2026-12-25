@@ -24,6 +24,8 @@ import {
   decideProposal,
   type ImportSummary,
   importComments,
+  type PendingOrApprovedProposal,
+  pendingOrApprovedProposals,
   proposeChanges,
   type ReplyInput,
   type ThreadStatusInput,
@@ -88,12 +90,13 @@ const loadBoth = async (paths: CommentsPaths) => {
 };
 
 const deliverEvent = async (
+  paths: CommentsPaths,
   sidecar: CommentSidecar,
   event: CommentEvent | undefined,
 ): Promise<WebhookDelivery> => {
   if (!event) return { attempted: false, ok: true, attempts: 0 };
   return deliverWebhook(
-    sidecar.webhook,
+    sidecar.webhook ?? paths.webhookFallback,
     webhookEnvelope(event, event.planRevision),
   );
 };
@@ -128,6 +131,34 @@ export const listComments = async (
 ): Promise<ListedComments> => {
   const { plan, sidecar } = await loadBoth(paths);
   return { plan, sidecar, threads: resolveThreads(plan, sidecar.threads) };
+};
+
+export type ProposalGuardResult = Readonly<{
+  blocked: boolean;
+  pendingOrApproved: readonly PendingOrApprovedProposal[];
+}>;
+
+/**
+ * Comments-owned guard query reporting whether any thread has a pending or
+ * approved proposal.
+ */
+export const pendingOrApprovedProposalGuard = async (
+  paths: CommentsPaths,
+): Promise<ProposalGuardResult> => {
+  let sidecar: CommentSidecar;
+  try {
+    sidecar = await loadSidecarFile(paths.sidecarPath);
+  } catch (cause) {
+    throw new CommentsError(
+      "invalid_input",
+      cause instanceof Error ? cause.message : String(cause),
+      "Fix or remove the malformed comments sidecar file, then retry.",
+      undefined,
+      cause,
+    );
+  }
+  const pendingOrApproved = pendingOrApprovedProposals(sidecar);
+  return { blocked: pendingOrApproved.length > 0, pendingOrApproved };
 };
 
 export const commentThreadFieldNames = [
@@ -230,7 +261,11 @@ export const createCommentOnDisk = async (
   const { plan, sidecar } = await loadBoth(paths);
   const created = unwrap(createThread(plan, sidecar, input, context));
   await saveSidecarOrThrow(paths, created.sidecar, beforeCommit);
-  const webhookDelivery = await deliverEvent(created.sidecar, created.event);
+  const webhookDelivery = await deliverEvent(
+    paths,
+    created.sidecar,
+    created.event,
+  );
   return {
     thread: resolveThread(plan, created.thread),
     event: created.event,
@@ -253,7 +288,11 @@ export const replyToCommentOnDisk = async (
   const { plan, sidecar } = await loadBoth(paths);
   const replied = unwrap(appendReply(plan, sidecar, input, context));
   await saveSidecarOrThrow(paths, replied.sidecar, beforeCommit);
-  const webhookDelivery = await deliverEvent(replied.sidecar, replied.event);
+  const webhookDelivery = await deliverEvent(
+    paths,
+    replied.sidecar,
+    replied.event,
+  );
   return {
     thread: resolveThread(plan, replied.thread),
     event: replied.event,
@@ -401,6 +440,7 @@ export const proposeCommentOnDisk = async (
   );
   await saveSidecarOrThrow(paths, sidecarWithPreviews);
   const webhookDelivery = await deliverEvent(
+    paths,
     sidecarWithPreviews,
     proposed.event,
   );
@@ -437,7 +477,11 @@ const decideOnDisk = async (
   const { plan, sidecar } = await loadBoth(paths);
   const decided = unwrap(decideProposal(plan, sidecar, input, context));
   if (!decided.idempotent) await saveSidecarOrThrow(paths, decided.sidecar);
-  const webhookDelivery = await deliverEvent(decided.sidecar, decided.event);
+  const webhookDelivery = await deliverEvent(
+    paths,
+    decided.sidecar,
+    decided.event,
+  );
   return {
     thread: resolveThread(plan, decided.thread),
     proposal: decided.proposal,
@@ -511,7 +555,11 @@ export const applyProposalOnDisk = async (
       cause,
     );
   }
-  const webhookDelivery = await deliverEvent(applied.sidecar, applied.event);
+  const webhookDelivery = await deliverEvent(
+    paths,
+    applied.sidecar,
+    applied.event,
+  );
   return {
     planRevision: applied.plan.revision,
     plan: applied.plan,
@@ -536,7 +584,11 @@ export const changeThreadStatusOnDisk = async (
   const { plan, sidecar } = await loadBoth(paths);
   const changed = unwrap(changeThreadStatus(plan, sidecar, input, context));
   if (!changed.idempotent) await saveSidecarOrThrow(paths, changed.sidecar);
-  const webhookDelivery = await deliverEvent(changed.sidecar, changed.event);
+  const webhookDelivery = await deliverEvent(
+    paths,
+    changed.sidecar,
+    changed.event,
+  );
   return {
     thread: resolveThread(plan, changed.thread),
     idempotent: changed.idempotent,
@@ -573,7 +625,7 @@ export const importCommentsOnDisk = async (
   await saveSidecarOrThrow(paths, imported.sidecar);
   const webhookDeliveries: WebhookDelivery[] = [];
   for (const event of imported.events)
-    webhookDeliveries.push(await deliverEvent(imported.sidecar, event));
+    webhookDeliveries.push(await deliverEvent(paths, imported.sidecar, event));
   return {
     summary: imported.summary,
     threads: resolveThreads(plan, imported.sidecar.threads),
