@@ -261,6 +261,9 @@ const findMatchingBrace = (source: string, openIndex: number): number => {
   return -1;
 };
 
+const DARK_OS_SCOPE = ':root:not([data-theme="light"])';
+const DARK_FORCED_SCOPE = ':root[data-theme="dark"]';
+
 const darkPlanCssOf = (html: string): string => {
   const style = viewerStyleOf(html);
   const marker = "@media (prefers-color-scheme: dark)";
@@ -281,6 +284,32 @@ const darkPlanCssOf = (html: string): string => {
   }
   return blocks.join("");
 };
+
+const forcedDarkPlanCssOf = (html: string): string => {
+  const style = viewerStyleOf(html);
+  const rules: string[] = [];
+  let cursor = 0;
+  while (cursor < style.length) {
+    const open = style.indexOf("{", cursor);
+    if (open < 0) break;
+    const close = findMatchingBrace(style, open);
+    if (close < 0) break;
+    const prelude = style.slice(cursor, open).trim();
+    const body = style.slice(open + 1, close);
+    if (
+      prelude.startsWith(DARK_FORCED_SCOPE) &&
+      prelude.includes("[data-theme-role~=")
+    )
+      rules.push(`${prelude}{${body}}`);
+    cursor = close + 1;
+  }
+  return rules.join("");
+};
+
+const selectorsOfCss = (css: string): readonly string[] =>
+  [...css.matchAll(/([^{}]+)\{/g)].flatMap((match) =>
+    (match[1] ?? "").split(",").map((selector) => selector.trim()),
+  );
 
 type RoleOverride = Readonly<{
   selfFill?: string;
@@ -307,9 +336,10 @@ const parseDarkPlanRules = (darkCss: string): DarkPlanRules => {
     const fill = /(?:^|;)fill:([^;]+)/.exec(declarations)?.[1];
     const stroke = /(?:^|;)stroke:([^;]+)/.exec(declarations)?.[1];
     for (const selector of selectors) {
-      const parsed = /^\[data-theme-role~="([^"]+)"\](?: (.+))?$/.exec(
-        selector,
-      );
+      const parsed =
+        /^(?:(?::root:not\(\[data-theme="light"\]\)|:root\[data-theme="dark"\])\s+)?\[data-theme-role~="([^"]+)"\](?: (.+))?$/.exec(
+          selector,
+        );
       if (!parsed) continue;
       const token = parsed[1] ?? "";
       const descendant = parsed[2];
@@ -540,6 +570,55 @@ describe("dark plan SVG theme (Ink Soft)", () => {
       presentation.indexOf("@media (prefers-color-scheme: dark)"),
     ).toBeGreaterThan(presentation.indexOf(".plan-svg{width:100%"));
     expect(htmlFor(planOf(richStorey), "presentation")).toBe(presentation);
+  });
+
+  it("scopes dark plan rules to OS media preference and forced data-theme from one Ink Soft palette", () => {
+    const html = htmlFor(planOf(richStorey), "presentation");
+    const style = viewerStyleOf(html);
+    const osCss = darkPlanCssOf(html);
+    const forcedCss = forcedDarkPlanCssOf(html);
+    expect(osCss).not.toBe("");
+    expect(forcedCss).not.toBe("");
+    const osSelectors = selectorsOfCss(osCss);
+    const forcedSelectors = selectorsOfCss(forcedCss);
+    expect(osSelectors.length).toBeGreaterThan(0);
+    expect(forcedSelectors.length).toBeGreaterThan(0);
+    for (const selector of osSelectors)
+      expect(selector.startsWith(`${DARK_OS_SCOPE} `), selector).toBe(true);
+    for (const selector of forcedSelectors)
+      expect(selector.startsWith(`${DARK_FORCED_SCOPE} `), selector).toBe(true);
+    const osRules = parseDarkPlanRules(osCss);
+    const forcedRules = parseDarkPlanRules(forcedCss);
+    expect([...forcedRules.entries()].sort()).toEqual(
+      [...osRules.entries()].sort(),
+    );
+    expect(osRules.get("plan-background")?.selfFill).toBe("#212327");
+    expect(forcedRules.get("plan-background")?.selfFill).toBe("#212327");
+    const forcedBackgroundRule = `${DARK_FORCED_SCOPE} [data-theme-role~="plan-background"]{fill:#212327}`;
+    expect(osCss).toContain(
+      `${DARK_OS_SCOPE} [data-theme-role~="plan-background"]{fill:#212327}`,
+    );
+    expect(forcedCss).toContain(forcedBackgroundRule);
+    expect(style.indexOf(forcedBackgroundRule)).toBeGreaterThan(
+      style.indexOf("@media (prefers-color-scheme: dark)"),
+    );
+  });
+
+  it("keeps non-interactive SVG output free of theme scoping and byte-identical across calls", () => {
+    for (const style of ["presentation", "technical"] as const) {
+      const omitted = renderSvg(planOf(richStorey), richStorey, style, "axis");
+      const explicitFalse = renderSvg(
+        planOf(richStorey),
+        richStorey,
+        style,
+        "axis",
+        { interactive: false },
+      );
+      expect(explicitFalse).toBe(omitted);
+      expect(omitted).not.toContain("data-theme-role");
+      expect(omitted).not.toContain("prefers-color-scheme");
+      expect(omitted).not.toContain("data-theme");
+    }
   });
 
   it("emits theme role markers only on interactive SVG", () => {

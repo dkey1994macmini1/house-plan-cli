@@ -226,6 +226,12 @@ const runViewerScript = (
     apiBase?: string;
     versionsApi?: string;
     reloadPage?: () => void;
+    prefersDark?: boolean;
+    storage?: Readonly<{
+      initial?: Readonly<Record<string, string>>;
+      blocked?: boolean;
+      unavailable?: boolean;
+    }>;
     project?: Readonly<{
       slug: string;
       name: string;
@@ -298,6 +304,9 @@ const runViewerScript = (
     "zoom-out",
     "zoom-reset",
     "notes-toggle",
+    "theme-toggle",
+    "theme-icon-moon",
+    "theme-icon-sun",
     "notes-drawer",
     "drawer-filters",
     "drawer-body",
@@ -366,12 +375,35 @@ const runViewerScript = (
     execCommand: () => true,
     addEventListener: documentEvents.addEventListener.bind(documentEvents),
   };
-  const matchListeners: Array<(event: { matches: boolean }) => void> = [];
+  const mediaListeners = new Map<
+    string,
+    Array<(event: { matches: boolean }) => void>
+  >();
+  const prefersDarkState = { value: options.prefersDark ?? false };
+  const storageValues: Record<string, string> = {
+    ...(options.storage?.initial ?? {}),
+  };
+  const localStorageStub = {
+    getItem: (key: string) => {
+      if (options.storage?.blocked) throw new Error("storage blocked");
+      return Object.hasOwn(storageValues, key)
+        ? (storageValues[key] ?? null)
+        : null;
+    },
+    setItem: (key: string, value: string) => {
+      if (options.storage?.blocked) throw new Error("storage blocked");
+      storageValues[key] = String(value);
+    },
+  };
   const windowStub: {
     CSS: undefined;
     console: typeof console;
     innerWidth: number;
     innerHeight: number;
+    localStorage?: {
+      getItem: (key: string) => string | null;
+      setItem: (key: string, value: string) => void;
+    };
     matchMedia: (query: string) => {
       media: string;
       readonly matches: boolean;
@@ -379,7 +411,10 @@ const runViewerScript = (
         type: string,
         listener: (event: { matches: boolean }) => void,
       ) => void;
-      removeEventListener: () => void;
+      removeEventListener: (
+        type: string,
+        listener: (event: { matches: boolean }) => void,
+      ) => void;
     };
     visualViewport?: {
       height: number;
@@ -400,17 +435,31 @@ const runViewerScript = (
     matchMedia: (query: string) => ({
       media: query,
       get matches() {
+        if (query === "(prefers-color-scheme: dark)")
+          return prefersDarkState.value;
         return windowStub.innerWidth <= 767 || windowStub.innerHeight <= 500;
       },
       addEventListener: (
         _type: string,
         listener: (event: { matches: boolean }) => void,
       ) => {
-        matchListeners.push(listener);
+        const bucket = mediaListeners.get(query) ?? [];
+        bucket.push(listener);
+        mediaListeners.set(query, bucket);
       },
-      removeEventListener: () => {},
+      removeEventListener: (
+        _type: string,
+        listener: (event: { matches: boolean }) => void,
+      ) => {
+        const bucket = mediaListeners.get(query) ?? [];
+        mediaListeners.set(
+          query,
+          bucket.filter((entry) => entry !== listener),
+        );
+      },
     }),
   };
+  if (!options.storage?.unavailable) windowStub.localStorage = localStorageStub;
   const visualViewportListeners = new Map<string, ViewerListener[]>();
   const visualViewport = options.visualViewport
     ? {
@@ -452,7 +501,16 @@ const runViewerScript = (
     windowStub.innerWidth = width;
     windowStub.innerHeight = height;
     const matches = width <= 767 || height <= 500;
-    for (const listener of matchListeners.slice()) listener({ matches });
+    const mobile = mediaListeners.get(
+      "(max-width: 767px), (max-height: 500px)",
+    );
+    for (const listener of mobile?.slice() ?? []) listener({ matches });
+  }
+  function setPrefersDark(prefersDark: boolean) {
+    prefersDarkState.value = prefersDark;
+    const listeners = mediaListeners.get("(prefers-color-scheme: dark)");
+    for (const listener of listeners?.slice() ?? [])
+      listener({ matches: prefersDark });
   }
   function dispatchVisualViewport(
     type: string,
@@ -476,6 +534,8 @@ const runViewerScript = (
     documentElement,
     body,
     setViewport,
+    setPrefersDark,
+    storageValues,
     dispatchVisualViewport,
   };
 };
@@ -763,6 +823,88 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(html).not.toContain("innerHTML");
     expect(html).toContain("data-room-ids=");
     expect(html).toContain('id="export-menu" class="menu" data-open="false"');
+  });
+
+  it("renders the compact #theme-toggle button inside the dock right of #notes-toggle in every HTML variant", () => {
+    const plan = groundPlan();
+    const variants = [
+      renderTwo(),
+      renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served: true,
+        assetsBase: "/api/assets/",
+        apiBase: "/api/comments",
+        versionsApi: "/api/versions",
+        project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+      }),
+      renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served: true,
+        assetsBase: "/api/projects/dom/assets/",
+        apiBase: "/api/projects/dom/comments",
+        versionsApi: "/api/projects/dom/versions",
+        project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        projects: [
+          { slug: "dom", name: "Dom", agentLabel: "Claude" },
+          { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+        ],
+      }),
+      renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "technical",
+        served: false,
+        assetsBase: "./",
+      }),
+    ];
+    for (const html of variants) {
+      const dockStart = html.indexOf('<div class="dock"');
+      const dockEnd = html.indexOf('<div id="gesture-hint"', dockStart);
+      expect(dockStart).toBeGreaterThan(-1);
+      expect(dockEnd).toBeGreaterThan(dockStart);
+      const dock = html.slice(dockStart, dockEnd);
+      const notesAt = dock.indexOf('id="notes-toggle"');
+      const toggleAt = dock.indexOf('id="theme-toggle"');
+      expect(notesAt).toBeGreaterThan(-1);
+      expect(toggleAt).toBeGreaterThan(notesAt);
+      expect(dock.slice(notesAt, toggleAt)).toContain(
+        '<div class="div"></div>',
+      );
+      const toggleMarkup = dock.slice(toggleAt);
+      expect(toggleMarkup).toContain(
+        'id="theme-toggle" type="button" class="dock-btn theme-toggle"',
+      );
+      expect(toggleMarkup).toContain('aria-pressed="false"');
+      expect(toggleMarkup).toContain('aria-label="Switch to dark theme"');
+      expect(toggleMarkup).toContain('title="Switch to dark theme"');
+      const icons = [...toggleMarkup.matchAll(/<svg\b[^>]*>/g)].map(
+        (match) => match[0],
+      );
+      expect(icons).toHaveLength(2);
+      for (const icon of icons) {
+        expect(icon).toContain('aria-hidden="true"');
+        expect(icon).toContain('focusable="false"');
+        expect(icon).toContain("currentColor");
+      }
+      expect(icons[0]).toContain('id="theme-icon-moon"');
+      expect(icons[0]).not.toContain(" hidden");
+      expect(icons[1]).toContain('id="theme-icon-sun"');
+      expect(icons[1]).toContain(" hidden");
+      expect(html).not.toContain("innerHTML");
+      expect(html.match(/<script\b/g)).toHaveLength(2);
+    }
+    const html = variants[0] ?? "";
+    expect(html).toContain(
+      ".theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:6px}",
+    );
+    expect(html).toContain(
+      ".theme-toggle svg{width:16px;height:16px;display:block}",
+    );
+    expect(html).toContain(".theme-toggle svg[hidden]{display:none}");
   });
 
   it("keeps webhook configuration out of served and offline HTML", () => {
@@ -1423,6 +1565,15 @@ const cssTopOffsetPx = (html: string, className: string): number =>
   );
 
 const DARK_MEDIA_QUERY = "@media (prefers-color-scheme: dark)";
+const DARK_OS_SCOPE = ':root:not([data-theme="light"])';
+const DARK_FORCED_SCOPE = ':root[data-theme="dark"]';
+
+const stripDarkScope = (selector: string): string =>
+  selector === DARK_OS_SCOPE || selector === DARK_FORCED_SCOPE
+    ? ":root"
+    : selector
+        .replace(`${DARK_OS_SCOPE} `, "")
+        .replace(`${DARK_FORCED_SCOPE} `, "");
 
 type StyleTextBlock = { prelude: string; body: string };
 type CssDeclaration = { property: string; value: string };
@@ -1602,7 +1753,7 @@ describe("mobile interactive HTML viewer", () => {
     );
     expect(html).toContain("window.matchMedia");
     expect(html).not.toContain("innerHTML");
-    expect(html).not.toContain("localStorage");
+    expect(html).toContain('id="theme-toggle"');
     expect(html).not.toContain("https://");
     expect(html.match(/<script/g)).toHaveLength(2);
   });
@@ -2454,7 +2605,13 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     const darkBlock = darkChromeBlockOf(html);
     expect(darkBlock).toBeDefined();
     if (!darkBlock) return;
-    const darkRules = parseNestedStyleRules(darkBlock.prelude, darkBlock.body);
+    const darkRules = parseNestedStyleRules(
+      darkBlock.prelude,
+      darkBlock.body,
+    ).map((rule) => ({
+      ...rule,
+      selectors: rule.selectors.map(stripDarkScope),
+    }));
     const darkDeclarations = declarationsBySelector(darkRules);
     const darkRootValues = new Map(
       (darkDeclarations.get(":root") ?? []).map((declaration) => [
@@ -2490,13 +2647,70 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     );
   });
 
+  it("scopes dark chrome rules to OS media preference and forced data-theme from one rule set", () => {
+    const html = renderTwo();
+    const style = styleContentOf(html);
+    const darkBlock = darkChromeBlockOf(html);
+    expect(darkBlock).toBeDefined();
+    if (!darkBlock) return;
+    const osRules = parseNestedStyleRules(darkBlock.prelude, darkBlock.body);
+    const isScoped = (scope: string, selector: string): boolean =>
+      selector === scope || selector.startsWith(`${scope} `);
+    for (const rule of osRules)
+      for (const selector of rule.selectors)
+        expect(isScoped(DARK_OS_SCOPE, selector), selector).toBe(true);
+    const osBySelector = new Map<string, string>();
+    for (const rule of osRules)
+      for (const selector of rule.selectors)
+        osBySelector.set(
+          stripDarkScope(selector),
+          JSON.stringify(rule.declarations),
+        );
+    const forcedBlocks = topLevelStyleBlocks(style).filter(
+      (block) =>
+        block.prelude.startsWith(DARK_FORCED_SCOPE) &&
+        !block.prelude.includes("[data-theme-role~="),
+    );
+    expect(forcedBlocks.length).toBeGreaterThan(0);
+    for (const block of forcedBlocks)
+      for (const selector of block.prelude.split(","))
+        expect(isScoped(DARK_FORCED_SCOPE, selector.trim()), selector).toBe(
+          true,
+        );
+    const forcedBySelector = new Map<string, string[]>();
+    for (const block of forcedBlocks) {
+      const declarations = JSON.stringify(parseStyleDeclarations(block.body));
+      for (const selector of block.prelude.split(",")) {
+        const key = stripDarkScope(selector.trim());
+        forcedBySelector.set(key, [
+          ...(forcedBySelector.get(key) ?? []),
+          declarations,
+        ]);
+      }
+    }
+    for (const [selector, declarations] of osBySelector)
+      expect(forcedBySelector.get(selector), selector).toContain(declarations);
+    expect(osBySelector.size).toBeGreaterThan(0);
+    expect(html).toContain(`${DARK_OS_SCOPE} .stage{`);
+    expect(html).toContain(`${DARK_FORCED_SCOPE} .stage{`);
+    expect(style.indexOf(`${DARK_FORCED_SCOPE} .stage{`)).toBeGreaterThan(
+      style.indexOf(DARK_MEDIA_QUERY),
+    );
+  });
+
   it("overrides every light chrome colour literal and token in the dark block", () => {
     const html = renderTwo();
     const darkBlock = darkChromeBlockOf(html);
     expect(darkBlock).toBeDefined();
     if (!darkBlock) return;
     const lightRules = lightStyleRulesOf(html);
-    const darkRules = parseNestedStyleRules(darkBlock.prelude, darkBlock.body);
+    const darkRules = parseNestedStyleRules(
+      darkBlock.prelude,
+      darkBlock.body,
+    ).map((rule) => ({
+      ...rule,
+      selectors: rule.selectors.map(stripDarkScope),
+    }));
     const darkDeclarations = declarationsBySelector(darkRules);
     const lightRoot = lightRules.find((rule) =>
       rule.selectors.includes(":root"),
@@ -2626,7 +2840,7 @@ describe("dark Ink Soft HTML viewer chrome", () => {
       expect(darkChromeCssOf(html)).not.toBe("");
       expect(darkPlanCssOf(html)).not.toBe("");
       expect(html).not.toContain("innerHTML");
-      expect(html).not.toContain("localStorage");
+      expect(html).toContain('id="theme-toggle"');
       expect(html).not.toContain("https://");
       expect(html.match(/<script\b/g)).toHaveLength(2);
     }
@@ -2636,7 +2850,7 @@ describe("dark Ink Soft HTML viewer chrome", () => {
       '[data-theme-role~="plan-background"]{fill:#212327}',
     );
     expect(planCss[0]).toContain(
-      '[data-theme-role~="wall"],[data-theme-role~="wall-virtual"]{stroke:#d8d8d8}',
+      `${DARK_OS_SCOPE} [data-theme-role~="wall"],${DARK_OS_SCOPE} [data-theme-role~="wall-virtual"]{stroke:#d8d8d8}`,
     );
     expect(planCss[0]).toContain(
       '[data-theme-role~="technical-door-stroke"]{stroke:#85a8f3}',
@@ -2674,19 +2888,194 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     expect(technical).toContain('data-theme-role="technical-object-stroke"');
   });
 
-  it("keeps theme switching CSS-only without a toggle, new script, storage or external URLs", () => {
+  it("ships the manual theme toggle inside the existing inline script without innerHTML, external URLs or extra scripts", () => {
     const html = renderTwo();
     expect(html).not.toContain("innerHTML");
-    expect(html).not.toContain("localStorage");
     expect(html).not.toContain("https://");
     expect(html.match(/<script\b/g)).toHaveLength(2);
+    expect(html).toContain('id="theme-toggle"');
+    expect(html).toContain("house-plan-theme");
+    expect(html).toContain("prefers-color-scheme");
     const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
       .map((match) => match[1] ?? "")
       .join("");
-    expect(scripts).not.toContain("prefers-color-scheme");
-    expect(html).not.toMatch(
-      /theme-toggle|theme-switch|data-theme-toggle|id="theme"/i,
+    expect(scripts).toContain("house-plan-theme");
+    expect(scripts).toContain("(prefers-color-scheme: dark)");
+    expect(scripts).toContain("theme-toggle");
+    expect(scripts).toContain("localStorage");
+    expect(scripts).not.toContain("innerHTML");
+  });
+});
+
+describe("manual theme toggle controller", () => {
+  it("follows the OS prefers-color-scheme until the first explicit click and updates aria state and icons", () => {
+    const browser = runViewerScript({ prefersDark: false });
+    expect(browser.documentElement.getAttribute("data-theme")).toBeNull();
+    const toggle = browser.getElement("theme-toggle");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe("Switch to dark theme");
+    expect(toggle.getAttribute("title")).toBe("Switch to dark theme");
+    expect(browser.getElement("theme-icon-moon").hidden).toBe(false);
+    expect(browser.getElement("theme-icon-sun").hidden).toBe(true);
+    expect(
+      browser.getElement("theme-icon-moon").getAttribute("hidden"),
+    ).toBeNull();
+    expect(browser.getElement("theme-icon-sun").getAttribute("hidden")).toBe(
+      "",
     );
+
+    browser.setPrefersDark(true);
+    expect(browser.documentElement.getAttribute("data-theme")).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Switch to light theme");
+    expect(toggle.getAttribute("title")).toBe("Switch to light theme");
+    expect(browser.getElement("theme-icon-moon").hidden).toBe(true);
+    expect(browser.getElement("theme-icon-sun").hidden).toBe(false);
+    expect(browser.getElement("theme-icon-moon").getAttribute("hidden")).toBe(
+      "",
+    );
+    expect(
+      browser.getElement("theme-icon-sun").getAttribute("hidden"),
+    ).toBeNull();
+
+    browser.setPrefersDark(false);
+    expect(browser.documentElement.getAttribute("data-theme")).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(browser.getElement("theme-icon-moon").hidden).toBe(false);
+    expect(browser.getElement("theme-icon-sun").hidden).toBe(true);
+    expect(
+      browser.getElement("theme-icon-moon").getAttribute("hidden"),
+    ).toBeNull();
+    expect(browser.getElement("theme-icon-sun").getAttribute("hidden")).toBe(
+      "",
+    );
+  });
+
+  it("boots from the stored house-plan-theme preference in either direction", () => {
+    const dark = runViewerScript({
+      prefersDark: false,
+      storage: { initial: { "house-plan-theme": "dark" } },
+    });
+    expect(dark.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(dark.getElement("theme-toggle").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(dark.getElement("theme-toggle").getAttribute("aria-label")).toBe(
+      "Switch to light theme",
+    );
+    expect(dark.getElement("theme-icon-sun").hidden).toBe(false);
+    dark.setPrefersDark(true);
+    dark.setPrefersDark(false);
+    expect(dark.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(dark.getElement("theme-toggle").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+
+    const light = runViewerScript({
+      prefersDark: true,
+      storage: { initial: { "house-plan-theme": "light" } },
+    });
+    expect(light.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(light.getElement("theme-toggle").getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+    expect(light.getElement("theme-toggle").getAttribute("aria-label")).toBe(
+      "Switch to dark theme",
+    );
+    expect(light.getElement("theme-icon-moon").hidden).toBe(false);
+    light.setPrefersDark(false);
+    light.setPrefersDark(true);
+    expect(light.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(light.getElement("theme-toggle").getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+  });
+
+  it("ignores an invalid stored house-plan-theme value and keeps tracking OS preference", () => {
+    const browser = runViewerScript({
+      prefersDark: false,
+      storage: { initial: { "house-plan-theme": "system" } },
+    });
+    const toggle = browser.getElement("theme-toggle");
+    expect(browser.documentElement.getAttribute("data-theme")).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe("Switch to dark theme");
+
+    browser.setPrefersDark(true);
+    expect(browser.documentElement.getAttribute("data-theme")).toBeNull();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Switch to light theme");
+    expect(browser.getElement("theme-icon-sun").hidden).toBe(false);
+  });
+
+  it("clicks toggle the resolved theme, persist house-plan-theme and stop OS live tracking", () => {
+    const browser = runViewerScript({
+      prefersDark: true,
+      storage: { initial: {} },
+    });
+    const toggle = browser.getElement("theme-toggle");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(browser.documentElement.getAttribute("data-theme")).toBeNull();
+    expect(browser.getElement("theme-icon-moon").getAttribute("hidden")).toBe(
+      "",
+    );
+    expect(
+      browser.getElement("theme-icon-sun").getAttribute("hidden"),
+    ).toBeNull();
+
+    toggle.dispatch("click");
+    expect(browser.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe("Switch to dark theme");
+    expect(toggle.getAttribute("title")).toBe("Switch to dark theme");
+    expect(browser.getElement("theme-icon-moon").hidden).toBe(false);
+    expect(browser.getElement("theme-icon-sun").hidden).toBe(true);
+    expect(
+      browser.getElement("theme-icon-moon").getAttribute("hidden"),
+    ).toBeNull();
+    expect(browser.getElement("theme-icon-sun").getAttribute("hidden")).toBe(
+      "",
+    );
+    expect(browser.storageValues["house-plan-theme"]).toBe("light");
+
+    browser.setPrefersDark(false);
+    browser.setPrefersDark(true);
+    expect(browser.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    toggle.dispatch("click");
+    expect(browser.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Switch to light theme");
+    expect(toggle.getAttribute("title")).toBe("Switch to light theme");
+    expect(browser.getElement("theme-icon-moon").hidden).toBe(true);
+    expect(browser.getElement("theme-icon-sun").hidden).toBe(false);
+    expect(browser.getElement("theme-icon-moon").getAttribute("hidden")).toBe(
+      "",
+    );
+    expect(
+      browser.getElement("theme-icon-sun").getAttribute("hidden"),
+    ).toBeNull();
+    expect(browser.storageValues["house-plan-theme"]).toBe("dark");
+  });
+
+  it("keeps toggling in memory when localStorage is blocked or unavailable", () => {
+    for (const storage of [{ blocked: true }, { unavailable: true }] as const) {
+      const browser = runViewerScript({ prefersDark: true, storage });
+      const toggle = browser.getElement("theme-toggle");
+      expect(browser.documentElement.getAttribute("data-theme")).toBeNull();
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+      toggle.dispatch("click");
+      expect(browser.documentElement.getAttribute("data-theme")).toBe("light");
+      expect(toggle.getAttribute("aria-pressed")).toBe("false");
+      expect(browser.getElement("theme-icon-moon").hidden).toBe(false);
+
+      toggle.dispatch("click");
+      expect(browser.documentElement.getAttribute("data-theme")).toBe("dark");
+      expect(toggle.getAttribute("aria-pressed")).toBe("true");
+      expect(browser.getElement("theme-icon-sun").hidden).toBe(false);
+    }
   });
 });
 
