@@ -1,10 +1,41 @@
+# Dependencies
 node_modules/
+
+# Build & test outputs
 dist/
 out/
 coverage/
+*.tsbuildinfo
+.vitest/
+
+# Environment
 .env
 .env.*
 !.env.example
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS & editors
 .DS_Store
+._*
+.AppleDouble
+.LSOverride
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local agent & scratch directories
 .scratch/
+.ai/
+.claude/
+.cursor/
+.codex/
+
+# Python caches
 __pycache__/
+*.pyc
+.pytest_cache/
