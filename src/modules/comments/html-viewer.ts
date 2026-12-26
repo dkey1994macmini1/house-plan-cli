@@ -515,6 +515,15 @@ const viewerCoreScript = `
     if (show) { hint.hidden = false; hint.removeAttribute("hidden"); }
     else { hint.hidden = true; hint.setAttribute("hidden", ""); }
   }
+  function desktopCanvasWidth(vw){
+    var drawer = document.getElementById("notes-drawer");
+    if (!drawer || !isSheetOpen()) return vw;
+    if (typeof drawer.getBoundingClientRect === "function") {
+      var rect = drawer.getBoundingClientRect();
+      if (rect && typeof rect.left === "number" && rect.left > 0 && rect.left < vw) return rect.left;
+    }
+    return Math.max(320, vw - 376);
+  }
   function placePopover(){
     if (!popover) return;
     if (isMobile) {
@@ -528,9 +537,10 @@ const viewerCoreScript = `
     if (isArea && !popoverCustomPosition) {
       var vw = window.innerWidth || 1280;
       var vh = window.innerHeight || 800;
-      var width = Math.round(Math.min(Math.max(360, vw * (2 / 3)), Math.max(320, vw - 48)));
-      var height = Math.round(Math.min(Math.max(360, vh * 0.8), Math.max(320, vh - 80)));
-      var centeredLeft = Math.max(12, Math.round((vw - width) / 2));
+      var canvasWidth = desktopCanvasWidth(vw);
+      var width = Math.round(Math.min(Math.max(360, canvasWidth * 0.75), Math.max(320, canvasWidth - 48)));
+      var height = Math.round(Math.min(Math.max(360, vh * 0.75), Math.max(320, vh - 80)));
+      var centeredLeft = Math.max(12, Math.round((canvasWidth - width) / 2));
       var centeredTop = Math.max(12, Math.round((vh - height) / 2));
       popover.style.width = width + "px";
       popover.style.height = height + "px";

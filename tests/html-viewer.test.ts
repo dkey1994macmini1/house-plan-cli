@@ -6132,15 +6132,24 @@ describe("area note drawing composer and thread attachments", () => {
     expect(findClass(preview, "preview-caption")).toBeUndefined();
   });
 
-  it("opens the desktop area popover centered at ~2/3 viewport width ignoring the chat drawer", () => {
+  it("opens the desktop area popover centered at 3/4 of the plan canvas excluding the open chat drawer", () => {
     const plan = groundPlan();
     const browser = runViewerScript({
       plan,
       served: true,
-      innerWidth: 1500,
-      innerHeight: 900,
+      innerWidth: 1600,
+      innerHeight: 1000,
     });
     const notePopover = browser.getElement("note-popover");
+    const drawer = browser.getElement("notes-drawer");
+    drawer.getBoundingClientRect = () => ({
+      left: 1200,
+      top: 16,
+      width: 384,
+      height: 968,
+      right: 1584,
+      bottom: 984,
+    });
 
     browser.svg.dispatch("pointerdown", {
       button: 0,
@@ -6163,9 +6172,9 @@ describe("area note drawing composer and thread attachments", () => {
 
     expect(notePopover.popoverOpen).toBe(true);
     expect(notePopover.classList.contains("area-mode")).toBe(true);
-    expect(notePopover.style.width).toBe("1000px");
-    expect(notePopover.style.height).toBe("720px");
-    expect(notePopover.style.left).toBe("250px");
-    expect(notePopover.style.top).toBe("90px");
+    expect(notePopover.style.width).toBe("900px");
+    expect(notePopover.style.height).toBe("750px");
+    expect(notePopover.style.left).toBe("150px");
+    expect(notePopover.style.top).toBe("125px");
   });
 });
