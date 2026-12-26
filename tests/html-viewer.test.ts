@@ -1297,7 +1297,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     if (!preview) return;
     expect(findTag(preview, "img")?.src).toBe("./after-1.png");
     const previewText = collectText(preview);
-    expect(previewText).toContain("Shift door");
+    expect(findClass(preview, "preview-caption")).toBeUndefined();
     expect(previewText).toContain(
       `Preview · rev ${plan.revision}→${plan.revision + 1}`,
     );
@@ -2557,7 +2557,7 @@ describe("mobile interactive HTML viewer", () => {
     );
     let body = getElement("drawer-body");
     expect(collectText(body)).toContain("Widen island passage");
-    expect(collectText(body)).toContain("Shift door");
+    expect(findClass(body, "preview-caption")).toBeUndefined();
     const filters = getElement("drawer-filters");
     expect(
       filters.children.map((child) => child.getAttribute("data-filter")),
@@ -5726,12 +5726,8 @@ describe("area note drawing composer and thread attachments", () => {
     expect(drawnImg?.src).toBe(
       "/api/assets/note-area-drawn-11111111-22222222.png",
     );
-    expect(collectText(drawnCard)).toContain(
-      "drawing attached · note-area-drawn-11111111-22222222.png",
-    );
-    expect(collectText(cleanCard)).toContain(
-      "area preview · note-area-clean-33333333-44444444.png",
-    );
+    expect(findClass(drawnCard, "note-attachment-caption")).toBeUndefined();
+    expect(findClass(cleanCard, "note-attachment-caption")).toBeUndefined();
     expect(findClass(drawnCard, "area-preview")).toBeUndefined();
 
     const offline = runViewerScript({
@@ -5841,9 +5837,7 @@ describe("area note drawing composer and thread attachments", () => {
     expect(attachmentImage?.src).toBe(
       "./assets/note-area-upper-11111111-22222222.png",
     );
-    expect(collectText(attachedCard)).toContain(
-      "drawing attached · note-area-upper-11111111-22222222.png",
-    );
+    expect(findClass(attachedCard, "note-attachment-caption")).toBeUndefined();
 
     const placeholderCard = cardFor("area-upper-placeholder");
     expect(placeholderCard).toBeTruthy();
@@ -6135,6 +6129,7 @@ describe("area note drawing composer and thread attachments", () => {
     const imgs = preview.children.filter((child) => child.tagName === "img");
     expect(imgs).toHaveLength(1);
     expect(imgs[0]?.src).toContain("proposal-area-abc.png");
+    expect(findClass(preview, "preview-caption")).toBeUndefined();
   });
 
   it("opens the desktop area popover centered at ~2/3 viewport width ignoring the chat drawer", () => {

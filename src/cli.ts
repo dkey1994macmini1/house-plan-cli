@@ -8,7 +8,7 @@
  * functions; Effect enters only here at the entry point.
  */
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { Command, HelpDoc, Options, ValidationError } from "@effect/cli";
 import { layer as nodeFileSystemLayer } from "@effect/platform-node/NodeFileSystem";
 import { layer as nodePathLayer } from "@effect/platform-node/NodePath";
@@ -1494,15 +1494,39 @@ const commentsServeHandler = Effect.fn("Comments.serve")(function* ({
             exit: 2,
           }),
         );
-      const servedProjects: readonly ServedProject[] = loaded.projects.map(
-        (entry) => ({
+      const toServedProjects = (
+        entries: typeof loaded.projects,
+      ): readonly ServedProject[] =>
+        entries.map((entry) => ({
           ...projectsApi.projectIdentityFor(entry),
           paths: projectsApi.projectPathSetFor(entry),
           ...(entry.watcher.webhook !== undefined
             ? { webhookFallback: entry.watcher.webhook }
             : {}),
-        }),
-      );
+        }));
+      const servedProjects = toServedProjects(loaded.projects);
+      let lastRegistryMtimeMs = yield* Effect.tryPromise({
+        try: async () => (await stat(registryPath)).mtimeMs,
+        catch: () =>
+          new CommandError({
+            type: "internal",
+            message: `Cannot stat project registry '${registryPath}'`,
+            hint: "Check filesystem permissions on the registry file.",
+            exit: 1,
+          }),
+      });
+      const reloadRegistry = async () => {
+        const nextMtimeMs = (await stat(registryPath)).mtimeMs;
+        if (nextMtimeMs === lastRegistryMtimeMs) return null;
+        const fresh = await projectsApi.loadRegistry(registryPath);
+        lastRegistryMtimeMs = nextMtimeMs;
+        return {
+          projects: toServedProjects(fresh.projects),
+          ...(fresh.activeProject !== undefined
+            ? { activeProject: fresh.activeProject }
+            : {}),
+        };
+      };
       const server = yield* Effect.acquireRelease(
         commentsEffect(() =>
           commentsApi.startCommentsServer({
@@ -1510,6 +1534,7 @@ const commentsServeHandler = Effect.fn("Comments.serve")(function* ({
             ...(loaded.activeProject !== undefined
               ? { activeProject: loaded.activeProject }
               : {}),
+            reloadRegistry,
             versions: versionsServiceForServer,
             port,
           }),
@@ -2419,7 +2444,7 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.8.5";
+const cliVersion = "0.8.6";
 
 const commandsHandler = () =>
   writeSuccess("commands", {

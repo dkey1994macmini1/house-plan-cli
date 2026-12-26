@@ -1808,13 +1808,6 @@ const viewerThreadScript = `  var decisionInFlight = false;
     var when = relativeTime(thread.updatedAt || lastMessageTime(thread));
     return when ? label + " · " + when : label;
   }
-  function attachmentStrokesCount(message){
-    return message && message.drawing && Array.isArray(message.drawing.strokes) ? message.drawing.strokes.length : 0;
-  }
-  function attachmentCaption(message){
-    var label = attachmentStrokesCount(message) > 0 ? "drawing attached" : "area preview";
-    return label + " · " + String(message.attachment || "");
-  }
   function renderAttachmentImage(message){
     var src = previewSrc(message.attachment);
     if (!src) return null;
@@ -1823,10 +1816,9 @@ const viewerThreadScript = `  var decisionInFlight = false;
     img.alt = "Annotated area note";
     img.src = src;
     figure.appendChild(img);
-    figure.appendChild(make("figcaption", "note-attachment-caption", attachmentCaption(message)));
     return figure;
   }
-  function renderAreaThreadPlaceholder(thread, message){
+  function renderAreaThreadPlaceholder(thread){
     var bounds = thread.target.boundsCm;
     var figure = make("figure", "note-attachment area-attachment");
     var preview = make("div", "area-preview");
@@ -1835,8 +1827,6 @@ const viewerThreadScript = `  var decisionInFlight = false;
     preview.appendChild(make("p", "area-preview-placeholder", "Level not shown in this offline export"));
     preview.appendChild(make("span", "area-badge", areaBadgeText(bounds)));
     figure.appendChild(preview);
-    if (message.attachment)
-      figure.appendChild(make("figcaption", "note-attachment-caption", attachmentCaption(message)));
     return figure;
   }
   function renderAreaThreadFallbackPreview(thread, message){
@@ -1844,7 +1834,7 @@ const viewerThreadScript = `  var decisionInFlight = false;
       var attachmentFigure = renderAttachmentImage(message);
       if (attachmentFigure) return attachmentFigure;
     }
-    return renderAreaThreadPlaceholder(thread, message);
+    return renderAreaThreadPlaceholder(thread);
   }
   function renderAreaThreadPreview(thread, message){
     var target = thread.target;
@@ -1869,8 +1859,6 @@ const viewerThreadScript = `  var decisionInFlight = false;
     preview.appendChild(overlay);
     preview.appendChild(make("span", "area-badge", areaBadgeText(bounds)));
     figure.appendChild(preview);
-    if (message.attachment)
-      figure.appendChild(make("figcaption", "note-attachment-caption", attachmentCaption(message)));
     return figure;
   }
   function renderMessage(message, thread){
@@ -1931,7 +1919,6 @@ const viewerThreadScript = `  var decisionInFlight = false;
       img.src = src;
       box.appendChild(img);
     });
-    if (proposal.message) box.appendChild(make("div", "preview-caption", proposal.message));
     var bar = make("div", "preview-bar");
     bar.appendChild(make("span", "", proposalCaption(proposal)));
     if (proposal.status === "pending") {
