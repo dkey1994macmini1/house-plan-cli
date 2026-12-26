@@ -232,6 +232,11 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .area-composer{display:flex;flex-direction:column;gap:6px}
 .area-composer[hidden]{display:none}
 .area-preview{position:relative;width:100%;max-height:60vh;aspect-ratio:1 / 1;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--glass);touch-action:none}
+@media (min-width: 768px) and (min-height: 501px){
+.popover.area-mode .popover-body{height:100%}
+.popover.area-mode .area-composer{flex:1 1 auto;min-height:0}
+.popover.area-mode .area-preview{flex:1 1 auto;min-height:160px;max-height:none;height:100%;aspect-ratio:auto !important}
+}
 .area-preview-crop{position:absolute;inset:0}
 .area-preview-crop svg{width:100%;height:100%;display:block;pointer-events:none}
 .area-preview-placeholder{position:absolute;inset:0;margin:0;display:flex;align-items:center;justify-content:center;padding:12px;text-align:center;font-size:11.5px;color:var(--muted)}
@@ -448,6 +453,7 @@ const viewerCoreScript = `
   var sheetDetent = "half";
   var hintDismissed = false;
   var popoverAnchor = null;
+  var popoverCustomPosition = false;
   var suppressClickUntil = 0;
   var responsiveCancelers = [];
   var THEME_STORAGE_KEY = "house-plan-theme";
@@ -517,6 +523,25 @@ const viewerCoreScript = `
       popover.style.width = "";
       popover.style.height = "";
       return;
+    }
+    var isArea = !!(pendingTarget && pendingTarget.kind === "area");
+    if (isArea && !popoverCustomPosition) {
+      var vw = window.innerWidth || 1280;
+      var vh = window.innerHeight || 800;
+      var width = Math.round(Math.min(Math.max(360, vw * (2 / 3)), Math.max(320, vw - 48)));
+      var height = Math.round(Math.min(Math.max(360, vh * 0.8), Math.max(320, vh - 80)));
+      var centeredLeft = Math.max(12, Math.round((vw - width) / 2));
+      var centeredTop = Math.max(12, Math.round((vh - height) / 2));
+      popover.style.width = width + "px";
+      popover.style.height = height + "px";
+      popover.style.left = centeredLeft + "px";
+      popover.style.top = centeredTop + "px";
+      popoverAnchor = { x: centeredLeft - 10, y: centeredTop - 10 };
+      return;
+    }
+    if (!isArea) {
+      popover.style.width = "";
+      popover.style.height = "";
     }
     if (!popoverAnchor) return;
     var left = Math.min(Math.max(12, popoverAnchor.x + 10), Math.max(12, window.innerWidth - 334));
@@ -1302,6 +1327,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   function resetAreaComposer(){
     areaDraft = null;
     areaActiveStroke = null;
+    if (popover && popover.classList) popover.classList.remove("area-mode");
     if (areaComposer) setNodeHidden(areaComposer, true);
     if (areaPreviewCrop) areaPreviewCrop.textContent = "";
     if (areaDrawSvg) areaDrawSvg.textContent = "";
@@ -1310,6 +1336,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   }
   function openAreaComposer(levelId, boundsCm){
     resetAreaComposer();
+    if (popover && popover.classList) popover.classList.add("area-mode");
     areaDraft = { levelId: levelId, boundsCm: boundsCm, strokes: [] };
     if (areaPreview) areaPreview.style.aspectRatio = String(boundsCm.width) + " / " + String(boundsCm.height);
     if (areaPreviewCrop) {
@@ -1425,6 +1452,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
       var top = Math.min(Math.max(8, Math.round(dragState.startTop + (event.clientY - dragState.startY))), maxTop);
       popover.style.left = left + "px";
       popover.style.top = top + "px";
+      popoverCustomPosition = true;
       popoverAnchor = { x: left - 10, y: top - 10 };
     });
     head.addEventListener("pointerup", finishDrag);
@@ -1442,6 +1470,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   }
 
   function openPopoverAt(x, y){
+    popoverCustomPosition = false;
     popoverAnchor = { x: x, y: y };
     placePopover();
     popoverText.value = "";

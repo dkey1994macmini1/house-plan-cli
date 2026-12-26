@@ -6136,4 +6136,41 @@ describe("area note drawing composer and thread attachments", () => {
     expect(imgs).toHaveLength(1);
     expect(imgs[0]?.src).toContain("proposal-area-abc.png");
   });
+
+  it("opens the desktop area popover centered at ~2/3 viewport width ignoring the chat drawer", () => {
+    const plan = groundPlan();
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      innerWidth: 1500,
+      innerHeight: 900,
+    });
+    const notePopover = browser.getElement("note-popover");
+
+    browser.svg.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    browser.svg.dispatch("pointermove", {
+      button: 0,
+      pointerId: 1,
+      clientX: 220,
+      clientY: 180,
+    });
+    browser.svg.dispatch("pointerup", {
+      button: 0,
+      pointerId: 1,
+      clientX: 220,
+      clientY: 180,
+    });
+
+    expect(notePopover.popoverOpen).toBe(true);
+    expect(notePopover.classList.contains("area-mode")).toBe(true);
+    expect(notePopover.style.width).toBe("1000px");
+    expect(notePopover.style.height).toBe("720px");
+    expect(notePopover.style.left).toBe("250px");
+    expect(notePopover.style.top).toBe("90px");
+  });
 });
