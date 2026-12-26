@@ -922,6 +922,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(html).not.toContain("Copy JSON");
     expect(html).not.toContain("Download JSON");
     expect(html).not.toContain('aria-label="Selection mode"');
+    expect(html).toContain("<title>House plan</title>");
     expect(html).toContain('popover="manual"');
     expect(html).toContain("showPopover");
     expect(html).toContain("textContent");

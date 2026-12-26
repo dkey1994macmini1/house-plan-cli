@@ -2530,7 +2530,7 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>House plan comments</title>
+<title>House plan</title>
 <style>${viewerCss}${darkChromeCss}${darkPlanThemeCss}</style>
 </head>
 <body data-house-plan-viewer="1">
