@@ -6089,4 +6089,51 @@ describe("area note drawing composer and thread attachments", () => {
     expect(notePopover.style.left).toBe(`${initialLeft + 100}px`);
     expect(notePopover.style.top).toBe(`${initialTop + 60}px`);
   });
+
+  it("shows only the zoomed after-change area preview when a proposal includes both level and area previews", () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    const iso = "2026-12-26T17:44:51.799Z";
+    const thread: CommentThread = {
+      id: ThreadIdSchema.make("area-proposal-single"),
+      planRevision: 1,
+      status: "waiting_approval",
+      target: {
+        kind: "area",
+        levelId,
+        boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        elements: [],
+      },
+      messages: [
+        {
+          id: MessageIdSchema.make("m-1"),
+          author: "owner",
+          createdAt: iso,
+          text: "Move sofa down",
+        },
+      ],
+      proposals: [
+        {
+          id: ProposalIdSchema.make("p-1"),
+          status: "pending",
+          createdAt: iso,
+          updatedAt: iso,
+          baseRevision: 1,
+          message: "Moved sofa down",
+          operations: [],
+          previewPaths: ["proposal-level-abc.png", "proposal-area-abc.png"],
+        },
+      ],
+      createdAt: iso,
+      updatedAt: iso,
+    };
+
+    const browser = runViewerScript({ plan, served: true, threads: [thread] });
+    const preview = findClass(browser.getElement("drawer-body"), "preview-box");
+    expect(preview).toBeTruthy();
+    if (!preview) return;
+    const imgs = preview.children.filter((child) => child.tagName === "img");
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]?.src).toContain("proposal-area-abc.png");
+  });
 });

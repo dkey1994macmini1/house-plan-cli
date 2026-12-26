@@ -1887,9 +1887,14 @@ const viewerThreadScript = `  var decisionInFlight = false;
     if (proposal.status !== "pending") label += " · " + proposal.status;
     return label;
   }
+  function proposalPreviewPaths(proposal){
+    var paths = proposal && Array.isArray(proposal.previewPaths) ? proposal.previewPaths : [];
+    var areaPaths = paths.filter(function(filename){ return /^proposal-area-/.test(String(filename)); });
+    return areaPaths.length > 0 ? areaPaths : paths;
+  }
   function renderProposal(thread, proposal){
     var box = make("div", "preview-box");
-    (proposal.previewPaths || []).forEach(function(filename){
+    proposalPreviewPaths(proposal).forEach(function(filename){
       var src = previewSrc(filename);
       if (!src) return;
       var img = make("img");
