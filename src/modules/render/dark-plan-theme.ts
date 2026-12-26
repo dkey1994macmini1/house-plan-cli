@@ -99,101 +99,155 @@ export const themeRoleAttr = (interactive: boolean, ...roles: string[]) =>
     ? ` data-theme-role="${roles.join(" ")}"`
     : "";
 
+export const darkThemeOsScope = ':root:not([data-theme="light"])';
+export const darkThemeForcedScope = ':root[data-theme="dark"]';
+
 const roleSelector = (role: string): string => `[data-theme-role~="${role}"]`;
 
-const roleRule = (roles: readonly string[], declarations: string): string =>
-  `${roles.map(roleSelector).join(",")}{${declarations}}`;
+const scopedSelectorList = (scope: string, selectors: string): string =>
+  selectors
+    .split(",")
+    .map((selector) => `${scope} ${selector.trim()}`)
+    .join(",");
+
+const roleRule = (
+  scope: string,
+  roles: readonly string[],
+  declarations: string,
+): string =>
+  `${scopedSelectorList(scope, roles.map(roleSelector).join(","))}{${declarations}}`;
 
 const descendantRule = (
+  scope: string,
   role: string,
   descendant: string,
   declarations: string,
-): string => `${roleSelector(role)} ${descendant}{${declarations}}`;
+): string => `${scope} ${roleSelector(role)} ${descendant}{${declarations}}`;
 
-const darkPlanRules = (palette: DarkPlanPalette): string =>
+const darkPlanRules = (palette: DarkPlanPalette, scope: string): string =>
   [
-    roleRule(["plan-background"], `fill:${palette.background}`),
-    roleRule(["floor-fallback"], `fill:${palette.floorFallback}`),
+    roleRule(scope, ["plan-background"], `fill:${palette.background}`),
+    roleRule(scope, ["floor-fallback"], `fill:${palette.floorFallback}`),
     ...Object.entries(palette.floors).map(([type, fill]) =>
-      roleRule([`floor-${type}`], `fill:${fill}`),
+      roleRule(scope, [`floor-${type}`], `fill:${fill}`),
     ),
-    roleRule(["furniture-fill"], `fill:${palette.furniture.fill}`),
-    roleRule(["furniture-outline"], `stroke:${palette.furniture.outline}`),
-    roleRule(["furniture-label"], `fill:${palette.furniture.label}`),
+    roleRule(scope, ["furniture-fill"], `fill:${palette.furniture.fill}`),
+    roleRule(
+      scope,
+      ["furniture-outline"],
+      `stroke:${palette.furniture.outline}`,
+    ),
+    roleRule(scope, ["furniture-label"], `fill:${palette.furniture.label}`),
     descendantRule(
+      scope,
       "furniture-symbol",
       '[fill]:not([fill="none"])',
       `fill:${palette.symbolFill}`,
     ),
     descendantRule(
+      scope,
       "furniture-symbol",
       "[stroke]",
       `stroke:${palette.furniture.outline}`,
     ),
     descendantRule(
+      scope,
       "technical-object-symbol",
       '[fill]:not([fill="none"])',
       `fill:${palette.symbolFill}`,
     ),
     descendantRule(
+      scope,
       "technical-object-symbol",
       "[stroke]",
       `stroke:${palette.technical.objectStroke}`,
     ),
-    roleRule(["wall", "wall-virtual"], `stroke:${palette.wall}`),
-    roleRule(["door-stroke"], `stroke:${palette.door}`),
-    roleRule(["technical-door-stroke"], `stroke:${palette.technical.door}`),
-    roleRule(["door-fill"], `fill:${palette.door}`),
-    roleRule(["technical-door-fill"], `fill:${palette.technical.door}`),
-    roleRule(["window-stroke"], `stroke:${palette.window}`),
-    roleRule(["opening-cut"], `stroke:${palette.openingCut}`),
-    roleRule(["label-primary"], `fill:${palette.labelPrimary}`),
-    roleRule(["label-area"], `fill:${palette.labelArea}`),
-    roleRule(["label-halo"], `stroke:${palette.labelHalo}`),
-    roleRule(["heading-fill"], `fill:${palette.heading}`),
-    roleRule(["heading-stroke"], `stroke:${palette.heading}`),
-    roleRule(["dimension-text"], `fill:${palette.headingMuted}`),
-    roleRule(["stair-text"], `fill:${palette.stair.text}`),
-    roleRule(["void-text"], `fill:${palette.void.text}`),
-    roleRule(["annotation-text"], `fill:${palette.headingMuted}`),
-    roleRule(["panel-fill"], `fill:${palette.panel.background}`),
-    roleRule(["panel-border"], `stroke:${palette.panel.border}`),
-    roleRule(["panel-text"], `fill:${palette.panel.text}`),
-    roleRule(["dimension-line"], `stroke:${palette.dimensionLine}`),
-    roleRule(["terrace-grid-fill"], `fill:${palette.terraceGrid.fill}`),
-    roleRule(["terrace-grid-stroke"], `stroke:${palette.terraceGrid.stroke}`),
-    roleRule(["site-eaves"], `stroke:${palette.eaves}`),
-    roleRule(["entry-arrow-fill"], `fill:${palette.entryArrow.fill}`),
-    roleRule(["entry-arrow-stroke"], `stroke:${palette.entryArrow.stroke}`),
-    roleRule(["driveway-fill"], `fill:${palette.driveway.fill}`),
-    roleRule(["driveway-stroke"], `stroke:${palette.driveway.stroke}`),
-    roleRule(["site-terrace", "site-porch"], `stroke:${palette.terraceStroke}`),
-    roleRule(["column"], `fill:${palette.column};stroke:${palette.column}`),
-    roleRule(["stair-tread"], `stroke:${palette.stair.tread}`),
-    roleRule(["stair-outline"], `stroke:${palette.stair.outline}`),
-    roleRule(["void-outline"], `stroke:${palette.void.outline}`),
-    roleRule(["void-hatch"], `stroke:${palette.void.hatch}`),
+    roleRule(scope, ["wall", "wall-virtual"], `stroke:${palette.wall}`),
+    roleRule(scope, ["door-stroke"], `stroke:${palette.door}`),
     roleRule(
+      scope,
+      ["technical-door-stroke"],
+      `stroke:${palette.technical.door}`,
+    ),
+    roleRule(scope, ["door-fill"], `fill:${palette.door}`),
+    roleRule(scope, ["technical-door-fill"], `fill:${palette.technical.door}`),
+    roleRule(scope, ["window-stroke"], `stroke:${palette.window}`),
+    roleRule(scope, ["opening-cut"], `stroke:${palette.openingCut}`),
+    roleRule(scope, ["label-primary"], `fill:${palette.labelPrimary}`),
+    roleRule(scope, ["label-area"], `fill:${palette.labelArea}`),
+    roleRule(scope, ["label-halo"], `stroke:${palette.labelHalo}`),
+    roleRule(scope, ["heading-fill"], `fill:${palette.heading}`),
+    roleRule(scope, ["heading-stroke"], `stroke:${palette.heading}`),
+    roleRule(scope, ["dimension-text"], `fill:${palette.headingMuted}`),
+    roleRule(scope, ["stair-text"], `fill:${palette.stair.text}`),
+    roleRule(scope, ["void-text"], `fill:${palette.void.text}`),
+    roleRule(scope, ["annotation-text"], `fill:${palette.headingMuted}`),
+    roleRule(scope, ["panel-fill"], `fill:${palette.panel.background}`),
+    roleRule(scope, ["panel-border"], `stroke:${palette.panel.border}`),
+    roleRule(scope, ["panel-text"], `fill:${palette.panel.text}`),
+    roleRule(scope, ["dimension-line"], `stroke:${palette.dimensionLine}`),
+    roleRule(scope, ["terrace-grid-fill"], `fill:${palette.terraceGrid.fill}`),
+    roleRule(
+      scope,
+      ["terrace-grid-stroke"],
+      `stroke:${palette.terraceGrid.stroke}`,
+    ),
+    roleRule(scope, ["site-eaves"], `stroke:${palette.eaves}`),
+    roleRule(scope, ["entry-arrow-fill"], `fill:${palette.entryArrow.fill}`),
+    roleRule(
+      scope,
+      ["entry-arrow-stroke"],
+      `stroke:${palette.entryArrow.stroke}`,
+    ),
+    roleRule(scope, ["driveway-fill"], `fill:${palette.driveway.fill}`),
+    roleRule(scope, ["driveway-stroke"], `stroke:${palette.driveway.stroke}`),
+    roleRule(
+      scope,
+      ["site-terrace", "site-porch"],
+      `stroke:${palette.terraceStroke}`,
+    ),
+    roleRule(
+      scope,
+      ["column"],
+      `fill:${palette.column};stroke:${palette.column}`,
+    ),
+    roleRule(scope, ["stair-tread"], `stroke:${palette.stair.tread}`),
+    roleRule(scope, ["stair-outline"], `stroke:${palette.stair.outline}`),
+    roleRule(scope, ["void-outline"], `stroke:${palette.void.outline}`),
+    roleRule(scope, ["void-hatch"], `stroke:${palette.void.hatch}`),
+    roleRule(
+      scope,
       ["invalid-draft-badge"],
       `fill:${palette.invalidDraft.background}`,
     ),
-    roleRule(["invalid-draft-text"], `fill:${palette.invalidDraft.text}`),
     roleRule(
+      scope,
+      ["invalid-draft-text"],
+      `fill:${palette.invalidDraft.text}`,
+    ),
+    roleRule(
+      scope,
       ["technical-object-stroke"],
       `stroke:${palette.technical.objectStroke}`,
     ),
-    roleRule(["technical-clearance"], `stroke:${palette.technical.clearance}`),
     roleRule(
+      scope,
+      ["technical-clearance"],
+      `stroke:${palette.technical.clearance}`,
+    ),
+    roleRule(
+      scope,
       ["technical-dimension-line"],
       `stroke:${palette.technical.dimension}`,
     ),
     roleRule(
+      scope,
       ["technical-dimension-text"],
       `fill:${palette.technical.dimension}`,
     ),
   ].join("");
 
-export const darkPlanThemeCss = `@media (prefers-color-scheme: dark){${darkPlanRules(darkPlanPalette)}}`;
+export const darkPlanThemeCss = `@media (prefers-color-scheme: dark){${darkPlanRules(darkPlanPalette, darkThemeOsScope)}}${darkPlanRules(darkPlanPalette, darkThemeForcedScope)}`;
 
 export const presentationOpeningRoles = {
   doorStroke: "door-stroke",
