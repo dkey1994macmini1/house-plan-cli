@@ -1,18 +1,45 @@
 {
   "name": "house-plan-cli",
   "version": "0.7.0",
-  "private": true,
+  "license": "MIT",
   "description": "Deterministic 2D house-plan geometry and validation CLI for LLM agents.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dkey1994macmini1/house-plan-cli.git"
+  },
+  "homepage": "https://github.com/dkey1994macmini1/house-plan-cli#readme",
+  "bugs": {
+    "url": "https://github.com/dkey1994macmini1/house-plan-cli/issues"
+  },
+  "keywords": [
+    "house-plan",
+    "floorplan",
+    "cad",
+    "2d",
+    "svg",
+    "cli",
+    "llm",
+    "agents"
+  ],
   "type": "module",
   "bin": {
     "house-plan": "./dist/bin.js"
   },
+  "files": [
+    "dist",
+    "assets/fonts",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
   "packageManager": "pnpm@10.32.1",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/bin.js', 0o755))\"",
+    "prepare": "npm run build",
+    "install:macos": "./scripts/install-macos.sh",
     "cli": "tsx src/bin.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",

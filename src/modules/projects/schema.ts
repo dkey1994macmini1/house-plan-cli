@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import * as Schema from "effect/Schema";
-import { WebhookConfigSchema } from "../comments/index.js";
+import { WebhookConfigSchema } from "../comments/schema.js";
 
 export const projectSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 export const maxProjectSlugLength = 64;

@@ -1,9 +1,5 @@
 import { resolve } from "node:path";
-import {
-  CommentsError,
-  emptySidecar,
-  pendingOrApprovedProposalGuard,
-} from "../comments/index.js";
+import { CommentsError, emptySidecar } from "../comments/model.js";
 import { loadPlan, savePlan } from "../filesystem/plan-file.js";
 import type { HousePlan } from "../plan/index.js";
 import type { ProjectPathSet } from "../projects/index.js";
@@ -247,8 +243,15 @@ const assertExpectedRevision = (
 const assertNoPendingOrApprovedProposals = async (
   paths: ProjectPathSet,
 ): Promise<void> => {
-  let guard: Awaited<ReturnType<typeof pendingOrApprovedProposalGuard>>;
+  let guard: Awaited<
+    ReturnType<
+      typeof import("../comments/service.js").pendingOrApprovedProposalGuard
+    >
+  >;
   try {
+    const { pendingOrApprovedProposalGuard } = await import(
+      "../comments/service.js"
+    );
     guard = await pendingOrApprovedProposalGuard(commentsPathsOf(paths));
   } catch (cause) {
     if (cause instanceof CommentsError)
