@@ -1901,7 +1901,8 @@ describe("mobile interactive HTML viewer", () => {
     );
 
     const titleBottomWithPills =
-      cssTopOffsetPx(html, "float-title") + TITLE_CAPSULE_HEIGHT_WITH_PILLS;
+      cssTopOffsetPx(html, "float-title-anchor") +
+      TITLE_CAPSULE_HEIGHT_WITH_PILLS;
     expect(cssTopOffsetPx(html, "gesture-hint")).toBeGreaterThanOrEqual(
       titleBottomWithPills,
     );
@@ -4173,6 +4174,76 @@ describe("viewer Plan Versions popover", () => {
     expect(offline).toContain('id="level-summary"');
     expect(offline).toContain('data-filter="active"');
     expect(offline).toContain('data-filter="history"');
+  });
+
+  it("renders #versions-popover outside the blurred float-title capsule so the mobile sheet spans the viewport with 44 px targets", () => {
+    const plan = groundPlan();
+    const registry = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/projects/dom/assets/",
+      apiBase: "/api/projects/dom/comments",
+      versionsApi: "/api/projects/dom/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+      projects: [
+        { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+    });
+    const elementMarkup = (html: string, openTag: string): string => {
+      const start = html.indexOf(openTag);
+      if (start < 0) return "";
+      let depth = 1;
+      let cursor = html.indexOf(">", start) + 1;
+      while (depth > 0 && cursor < html.length) {
+        const nextOpen = html.indexOf("<div", cursor);
+        const nextClose = html.indexOf("</div>", cursor);
+        if (nextClose < 0) break;
+        if (nextOpen >= 0 && nextOpen < nextClose) {
+          depth += 1;
+          cursor = nextOpen + 4;
+        } else {
+          depth -= 1;
+          cursor = nextClose + 6;
+        }
+      }
+      return html.slice(start, cursor);
+    };
+    const floatTitleMarkup = elementMarkup(
+      registry,
+      '<div class="float-title">',
+    );
+    expect(floatTitleMarkup).toContain('id="versions-toggle"');
+    expect(floatTitleMarkup).not.toContain('id="versions-popover"');
+    const anchorMarkup = elementMarkup(
+      registry,
+      '<div class="float-title-anchor">',
+    );
+    expect(anchorMarkup).toContain('id="versions-popover"');
+    expect(anchorMarkup).toContain('id="version-label-input"');
+    expect(registry).toMatch(
+      /\.float-title-anchor\{position:fixed;top:18px;left:20px;z-index:20\}/u,
+    );
+    expect(registry).toMatch(
+      /\.versions-popover\{position:absolute;top:calc\(100% \+ 8px\);left:0;z-index:30;width:320px/u,
+    );
+    expect(registry).toMatch(
+      /@media \(max-width: 767px\), \(max-height: 500px\)\{[\s\S]*?\.float-title-anchor\{top:calc\(10px \+ env\(safe-area-inset-top,0px\)\)/u,
+    );
+    expect(registry).toMatch(
+      /@media \(max-width: 767px\), \(max-height: 500px\)\{[\s\S]*?\.versions-popover\{position:fixed;top:calc\(78px \+ env\(safe-area-inset-top,0px\)\);left:calc\(10px \+ env\(safe-area-inset-left,0px\)\);right:calc\(10px \+ env\(safe-area-inset-right,0px\)\);width:auto;max-width:none/u,
+    );
+    expect(registry).toContain(
+      ".dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.version-item,.send{min-height:44px;min-width:44px}",
+    );
+    expect(registry).toContain(
+      ".project-switcher summary,.project-option,.versions-toggle{min-height:44px;min-width:44px}",
+    );
+    expect(registry).toContain(
+      ".versions-popover input{min-height:44px;font-size:16px;min-width:0}",
+    );
   });
 
   it("opens the popover, lists and saves versions, and opens the revert dialog from a clicked version row", async () => {

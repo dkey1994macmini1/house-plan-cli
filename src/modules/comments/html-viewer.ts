@@ -96,7 +96,8 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .plan-svg .area-selection{fill:rgba(0,113,227,0.12);stroke:#0071E3;stroke-dasharray:8 5;pointer-events:none}
 .plan-svg .selection-overlay{pointer-events:none}
 .plan-svg #room-labels,.plan-svg #dimensions,.plan-svg #annotations,.plan-svg #header,.plan-svg #notes{pointer-events:none}
-.float-title{position:fixed;top:18px;left:20px;z-index:20;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 4px 20px rgba(0,0,0,0.04)}
+.float-title-anchor{position:fixed;top:18px;left:20px;z-index:20}
+.float-title{position:relative;z-index:20;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 4px 20px rgba(0,0,0,0.04)}
 .float-title strong{font-weight:600;letter-spacing:-0.015em;font-size:13px}
 #level-summary{color:var(--subtle);font-size:12px}
 .versions-toggle{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer;border-radius:999px}
@@ -247,13 +248,13 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .sheet-close{display:none}
 .gesture-hint{display:none}
 @media (max-width: 767px), (max-height: 500px){
-.float-title{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
+.float-title-anchor{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 .level-view{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(82px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
 .stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
 .dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));overflow-x:auto;z-index:14}
 .inspector,.popover{background:var(--glass);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border:1px solid var(--line);box-shadow:0 18px 50px rgba(0,0,0,0.18);overscroll-behavior:contain}
 .project-menu{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));max-height:60vh;overflow-y:auto}
-.versions-popover{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));width:auto;max-width:none;max-height:60vh;overflow-y:auto}
+.versions-popover{position:fixed;top:calc(78px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));width:auto;max-width:none;max-height:60vh;overflow-y:auto}
 .inspector{top:auto;left:0;right:0;bottom:calc(72px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px));width:auto;max-width:none;height:55vh;max-height:calc(100vh - 90px - var(--keyboard-offset,0px));border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
 .inspector[data-detent="half"]{height:55vh}
 .inspector[data-detent="full"]{height:90vh}
@@ -273,7 +274,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .level-view{padding-right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
 .stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
 #canvas:not(.inspector-closed) ~ .dock{left:calc((100vw - min(360px, 55vw)) / 2);max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
-#canvas:not(.inspector-closed) ~ .float-title{max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
+#canvas:not(.inspector-closed) ~ .float-title-anchor{max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 .gesture-hint{right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
 .area-preview{max-height:28vh}
 }
@@ -2416,7 +2417,10 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 <section id="canvas" class="stage" aria-label="Plan canvas">
 ${views.join("")}
 </section>
-<div class="float-title">${projectTitle}${versionsToggleMarkup}${singleLevel ? "" : `<div id="level-pill" class="level-pills" role="tablist" aria-label="Levels">${levelButtons}</div>`}${versionsPopoverMarkup}</div>
+<div class="float-title-anchor">
+<div class="float-title">${projectTitle}${versionsToggleMarkup}${singleLevel ? "" : `<div id="level-pill" class="level-pills" role="tablist" aria-label="Levels">${levelButtons}</div>`}</div>
+${versionsPopoverMarkup}
+</div>
 <div class="dock" role="toolbar" aria-label="Canvas controls">
 <div id="zoom-pill" class="zoom-group" role="group" aria-label="Zoom">
 <button id="zoom-out" type="button" class="dock-btn" aria-label="Zoom out">−</button>
