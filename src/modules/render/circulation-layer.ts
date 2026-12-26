@@ -1,5 +1,6 @@
 import { StairOccurrence } from "../plan/domain-objects.js";
 import type { Stair, Void } from "../plan/model.js";
+import { themeRoleAttr } from "./dark-plan-theme.js";
 import { elementAttrs } from "./plan-graphics.js";
 
 const svgY = (value: number): number => -value;
@@ -15,12 +16,13 @@ const center = (
   y: bounds.y + bounds.height / 2,
 });
 
-const stairTreads = (stair: Stair): string => {
+const stairTreads = (stair: Stair, interactive = false): string => {
   const { x, y, width, height } = stair.bounds;
   const count = 10;
+  const role = themeRoleAttr(interactive, "stair-tread");
   return Array.from({ length: count - 1 }, (_, index) => {
     const treadY = y + ((index + 1) * height) / count;
-    return `<line x1="${x}" y1="${svgY(treadY)}" x2="${x + width}" y2="${svgY(treadY)}" stroke="#777" stroke-width="2"/>`;
+    return `<line x1="${x}" y1="${svgY(treadY)}" x2="${x + width}" y2="${svgY(treadY)}" stroke="#777" stroke-width="2"${role}/>`;
   }).join("");
 };
 
@@ -33,7 +35,7 @@ const renderStair = (
   const midpoint = center(stair.bounds);
   const arrow = stair.direction === "up" ? "↑" : "↓";
   const label = interactive ? escapeXml(stair.run) : stair.run;
-  const inner = `<rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="none" stroke="#444"/>${stairTreads(stair)}<text x="${midpoint.x}" y="${svgY(midpoint.y)}" text-anchor="middle">${arrow} ${label}</text>`;
+  const inner = `<rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="none" stroke="#444"${themeRoleAttr(interactive, "stair-outline")}/>${stairTreads(stair, interactive)}<text x="${midpoint.x}" y="${svgY(midpoint.y)}" text-anchor="middle"${themeRoleAttr(interactive, "stair-text")}>${arrow} ${label}</text>`;
   return interactive
     ? `<g class="stair"${elementAttrs("stair", stair.id, stair.name, levelId)}>${inner}</g>`
     : inner;
@@ -54,11 +56,11 @@ const renderVoid = (
   );
   const label = holdsStair
     ? ""
-    : `<text x="${midpoint.x}" y="${svgY(midpoint.y)}" text-anchor="middle">${name}</text>`;
+    : `<text x="${midpoint.x}" y="${svgY(midpoint.y)}" text-anchor="middle"${themeRoleAttr(interactive, "void-text")}>${name}</text>`;
   const attrs = interactive
     ? elementAttrs("void", voidItem.id, voidItem.name, levelId)
     : "";
-  return `<g class="void"${attrs}><title>${name}</title><rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="url(#void-hatch)" stroke="#555" stroke-dasharray="16 8"/>${label}</g>`;
+  return `<g class="void"${attrs}><title>${name}</title><rect x="${x}" y="${svgY(y + height)}" width="${width}" height="${height}" fill="url(#void-hatch)" stroke="#555" stroke-dasharray="16 8"${themeRoleAttr(interactive, "void-outline")}/>${label}</g>`;
 };
 
 export const renderStairsLayer = (
@@ -76,5 +78,5 @@ export const renderVoidsLayer = (
   voids
     .map((voidItem) => renderVoid(voidItem, stairs, interactive, levelId))
     .join("");
-export const voidHatchDefinition =
-  '<pattern id="void-hatch" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 12L12 0" stroke="#999" stroke-width="1"/></pattern>';
+export const voidHatchDefinition = (interactive = false): string =>
+  `<pattern id="void-hatch" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 12L12 0" stroke="#999" stroke-width="1"${themeRoleAttr(interactive, "void-hatch")}/></pattern>`;

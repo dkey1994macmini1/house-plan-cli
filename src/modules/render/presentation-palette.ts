@@ -4,6 +4,8 @@
  * one plan, name, language or count.
  */
 
+import { Option } from "effect";
+
 export type PresentationPalette = Readonly<{
   background: string;
   floorFallback: string;
@@ -59,13 +61,38 @@ export const presentationPalette: PresentationPalette = {
   },
 };
 
+export const floorTypeFor = (
+  roomTypesOnFace: readonly string[],
+  palette: PresentationPalette,
+): Option.Option<string> =>
+  Option.fromNullable(
+    roomTypesOnFace
+      .toSorted()
+      .find((type) => palette.floors[type] !== undefined),
+  );
+
+export type FloorTheme = Readonly<{
+  fill: string;
+  themeRole: string;
+}>;
+
+/** Resolves the fill and theme role together from one floor-type lookup. */
+export const floorThemeFor = (
+  roomTypesOnFace: readonly string[],
+  palette: PresentationPalette,
+): FloorTheme =>
+  Option.match(floorTypeFor(roomTypesOnFace, palette), {
+    onNone: () => ({
+      fill: palette.floorFallback,
+      themeRole: "floor-fallback",
+    }),
+    onSome: (floorType) => ({
+      fill: palette.floors[floorType] ?? palette.floorFallback,
+      themeRole: `floor-${floorType}`,
+    }),
+  });
+
 export const floorFillFor = (
   roomTypesOnFace: readonly string[],
   palette: PresentationPalette,
-): string => {
-  const known = roomTypesOnFace
-    .toSorted()
-    .map((type) => palette.floors[type])
-    .find((fill): fill is string => fill !== undefined);
-  return known ?? palette.floorFallback;
-};
+): string => floorThemeFor(roomTypesOnFace, palette).fill;

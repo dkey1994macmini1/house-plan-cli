@@ -13,6 +13,7 @@ import {
   renderVoidsLayer,
   voidHatchDefinition,
 } from "./circulation-layer.js";
+import { technicalOpeningRoles, themeRoleAttr } from "./dark-plan-theme.js";
 import {
   labelFontSize,
   labelObstacles,
@@ -37,6 +38,7 @@ const renderRoomLabel = (
   room: ResolvedRoom,
   storey: Storey,
   areaMode: AreaMode = "axis",
+  interactive = false,
 ): string => {
   const area = areaMode === "net" ? room.netAreaCm2 : room.areaCm2;
   const decimals = areaMode === "net" ? 2 : 1;
@@ -46,7 +48,7 @@ const renderRoomLabel = (
     label,
     labelObstacles(storey),
   );
-  return `<text class="room-label" x="${point.x}" y="${svgY(point.y)}" font-size="${labelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="#111" stroke="white" stroke-width="5" paint-order="stroke">${escapeXml(label)}</text>`;
+  return `<text class="room-label" x="${point.x}" y="${svgY(point.y)}" font-size="${labelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="#111" stroke="white" stroke-width="5" paint-order="stroke"${themeRoleAttr(interactive, "label-primary", "label-halo")}>${escapeXml(label)}</text>`;
 };
 
 export type RenderSvgOptions = Readonly<{ interactive?: boolean }>;
@@ -108,7 +110,7 @@ const renderValidSvg = (
   const roomsSvg = interactive
     ? technicalInteractiveFloors(storey, resolved.rooms)
     : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x - 100} ${svgY(y + height + 100)} ${width + 200} ${height + 200}"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="walls">${storey.walls.map((wall) => renderWall(wall, "black", interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, undefined, interactive)).join("")}</g><g id="rooms">${roomsSvg}</g><g id="objects">${renderObjectsLayer(storey.objects, interactive, levelId)}</g><g id="room-labels">${resolved.rooms.map((room) => renderRoomLabel(room, storey, areaMode)).join("")}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${storey.dimensions.map(renderDimension).join("")}</g><g id="annotations">${storey.annotations.map((annotation) => `<text x="${annotation.at.x}" y="${svgY(annotation.at.y)}">${escapeXml(annotation.text)}</text>`).join("")}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x - 100} ${svgY(y + height + 100)} ${width + 200} ${height + 200}"><defs>${voidHatchDefinition(interactive)}${siteSvg ? terraceGridDefinition(interactive) : ""}</defs>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="walls">${storey.walls.map((wall) => renderWall(wall, "black", interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, undefined, interactive, technicalOpeningRoles)).join("")}</g><g id="rooms">${roomsSvg}</g><g id="objects">${renderObjectsLayer(storey.objects, interactive, levelId)}</g><g id="room-labels">${resolved.rooms.map((room) => renderRoomLabel(room, storey, areaMode, interactive)).join("")}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${storey.dimensions.map((dimension) => renderDimension(dimension, interactive)).join("")}</g><g id="annotations">${storey.annotations.map((annotation) => `<text x="${annotation.at.x}" y="${svgY(annotation.at.y)}"${themeRoleAttr(interactive, "annotation-text")}>${escapeXml(annotation.text)}</text>`).join("")}</g></svg>`;
 };
 
 /** Invalid drafts retain their geometry but cannot be mistaken for a validated export. */
@@ -130,7 +132,8 @@ export const renderSvg = (
   const y = Number(viewport[2]);
   const width = Number(viewport[3]);
   const size = Math.min(18, (width - 20) / 14);
-  const badge = `<g class="invalid-draft"><rect x="${x + 5}" y="${y + 4}" width="${width - 10}" height="${size + 10}" fill="#fff0e8"/><text x="${x + width / 2}" y="${y + size + 5}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${size}" font-weight="bold" fill="#a33e26">NIEPOPRAWNY SZKIC</text></g>`;
+  const interactive = options.interactive === true;
+  const badge = `<g class="invalid-draft"><rect x="${x + 5}" y="${y + 4}" width="${width - 10}" height="${size + 10}" fill="#fff0e8"${themeRoleAttr(interactive, "invalid-draft-badge")}/><text x="${x + width / 2}" y="${y + size + 5}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${size}" font-weight="bold" fill="#a33e26"${themeRoleAttr(interactive, "invalid-draft-text")}>NIEPOPRAWNY SZKIC</text></g>`;
   return svg.replace("</svg>", `${badge}</svg>`);
 };
 

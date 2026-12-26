@@ -18,6 +18,7 @@ import {
   renderVoidsLayer,
   voidHatchDefinition,
 } from "./circulation-layer.js";
+import { presentationOpeningRoles, themeRoleAttr } from "./dark-plan-theme.js";
 import {
   centeredLabelPoint,
   estimatedTextWidth,
@@ -36,7 +37,7 @@ import {
 } from "./plan-graphics.js";
 import { paperRect, unionBounds } from "./presentation-bounds.js";
 import {
-  floorFillFor,
+  floorThemeFor,
   type PresentationPalette,
   presentationPalette,
 } from "./presentation-palette.js";
@@ -132,6 +133,7 @@ const renderFaceLabels = (
   storey: Storey,
   palette: PresentationPalette,
   areaMode: AreaMode,
+  interactive = false,
 ): string => {
   const obstacles = labelObstacles(storey);
   return groups
@@ -149,10 +151,14 @@ const renderFaceLabels = (
         { width: blockWidth, height: blockHeight },
         obstacles,
       );
-      const linesHtml = lines.map(
-        (line, lineIndex) =>
-          `<text x="${anchor.x}" y="${svgY(anchor.y) - blockHeight / 2 + areaLabelFontSize * 1.25 * (lineIndex + 0.5)}" font-size="${areaLabelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${lineIndex === 0 && group.rooms.length > 0 ? palette.labelPrimary : palette.labelArea}" stroke="${palette.background}" stroke-width="4" paint-order="stroke">${line}</text>`,
-      );
+      const linesHtml = lines.map((line, lineIndex) => {
+        const headingLine = lineIndex === 0 && group.rooms.length > 0;
+        const labelFill = headingLine
+          ? palette.labelPrimary
+          : palette.labelArea;
+        const labelRole = headingLine ? "label-primary" : "label-area";
+        return `<text x="${anchor.x}" y="${svgY(anchor.y) - blockHeight / 2 + areaLabelFontSize * 1.25 * (lineIndex + 0.5)}" font-size="${areaLabelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${labelFill}" stroke="${palette.background}" stroke-width="4" paint-order="stroke"${themeRoleAttr(interactive, labelRole, "label-halo")}>${line}</text>`;
+      });
       return linesHtml;
     })
     .join("");
@@ -171,6 +177,22 @@ const presentationGraphics: GraphicsPalette = {
   window: presentationPalette.window,
 };
 
+const furnitureShapeSvg = (
+  object: Storey["objects"][number],
+  palette: PresentationPalette,
+  interactive: boolean,
+): string => {
+  const symbol = renderObjectSymbol(
+    object,
+    palette.furniture.outline,
+    "#ffffff",
+  );
+  if (!symbol)
+    return `<rect class="object-fill" x="${object.center.x - object.width / 2}" y="${svgY(object.center.y + object.depth / 2)}" width="${object.width}" height="${object.depth}" fill="${palette.furniture.fill}" stroke="${palette.furniture.outline}" stroke-width="2"${themeRoleAttr(interactive, "furniture-fill", "furniture-outline")}/>`;
+  if (!interactive) return symbol;
+  return `<g${themeRoleAttr(interactive, "furniture-symbol")}>${symbol}</g>`;
+};
+
 /** Furniture labels either fit completely inside the domain footprint or use a keyed legend. */
 const renderFurnitureLayer = (
   storey: Storey,
@@ -184,14 +206,7 @@ const renderFurnitureLayer = (
       const attrs = interactive
         ? elementAttrs("object", object.id, object.name, levelId)
         : "";
-      const symbol = renderObjectSymbol(
-        object,
-        palette.furniture.outline,
-        "#ffffff",
-      );
-      const shapeSvg =
-        symbol ??
-        `<rect class="object-fill" x="${object.center.x - object.width / 2}" y="${svgY(object.center.y + object.depth / 2)}" width="${object.width}" height="${object.depth}" fill="${palette.furniture.fill}" stroke="${palette.furniture.outline}" stroke-width="2"/>`;
+      const shapeSvg = furnitureShapeSvg(object, palette, interactive);
       if (object.kind && object.label.trim() === "") {
         return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g>`;
       }
@@ -214,7 +229,7 @@ const renderFurnitureLayer = (
       const labels = visible
         .map(
           (line, index, all) =>
-            `<text x="${object.center.x}" y="${svgY(object.center.y) + (index - (all.length - 1) / 2) * furnitureLabelFontSize * 1.25}" font-size="${furnitureLabelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${palette.furniture.label}">${escapeXml(line)}</text>`,
+            `<text x="${object.center.x}" y="${svgY(object.center.y) + (index - (all.length - 1) / 2) * furnitureLabelFontSize * 1.25}" font-size="${furnitureLabelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${palette.furniture.label}"${themeRoleAttr(interactive, "furniture-label")}>${escapeXml(line)}</text>`,
         )
         .join("");
       return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g><g class="${fits ? "furniture-label" : "furniture-key"}"${attrs}>${labels}</g>`;
@@ -235,17 +250,15 @@ const renderFloorsLayer = (
       const roomsOnFace = rooms.filter((room) =>
         pointStrictlyInsideFace(face, room.seed),
       );
-      const fill = floorFillFor(
-        roomsOnFace.map((room) => room.type),
-        palette,
-      );
+      const roomTypes = roomsOnFace.map((room) => room.type);
+      const { fill, themeRole: floorRole } = floorThemeFor(roomTypes, palette);
       const firstRoom = roomsOnFace[0];
       const attrs =
         interactive && firstRoom
           ? `${elementAttrs("room", firstRoom.id, roomsOnFace.map((room) => room.name).join(" · "), levelId)} data-room-ids="${escapeXml(roomsOnFace.map((room) => room.id).join(","))}"`
           : "";
       return [
-        `<polygon class="face-floor" points="${polygonPoints(face.vertices)}" fill="${fill}"${attrs}/>`,
+        `<polygon class="face-floor" points="${polygonPoints(face.vertices)}" fill="${fill}"${attrs}${themeRoleAttr(interactive, floorRole)}/>`,
       ];
     })
     .join("");
@@ -270,7 +283,7 @@ const renderScaleBar = (
   const length = scaleBarLength(contentWidth);
   const half = length / 2;
   const fontSize = interactive ? areaLabelFontSize : 18;
-  return `<g class="scale-bar"><rect x="${x}" y="${y}" width="${half}" height="8" fill="${palette.heading}"/><rect x="${x + half}" y="${y}" width="${half}" height="8" fill="${palette.background}" stroke="${palette.heading}" stroke-width="2"/><text x="${x}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}">0</text><text x="${x + length}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}">${escapeXml(formatMetres(length))}</text></g>`;
+  return `<g class="scale-bar"><rect x="${x}" y="${y}" width="${half}" height="8" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}/><rect x="${x + half}" y="${y}" width="${half}" height="8" fill="${palette.background}" stroke="${palette.heading}" stroke-width="2"${themeRoleAttr(interactive, "plan-background", "heading-stroke")}/><text x="${x}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}>0</text><text x="${x + length}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}>${escapeXml(formatMetres(length))}</text></g>`;
 };
 
 const renderNorthMarker = (
@@ -279,7 +292,7 @@ const renderNorthMarker = (
   palette: PresentationPalette,
   interactive: boolean,
 ): string =>
-  `<g class="north"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 55}" stroke="${palette.heading}" stroke-width="5"/><polygon points="${x},${y - 75} ${x - 12},${y - 45} ${x + 12},${y - 45}" fill="${palette.heading}"/><text x="${x}" y="${y - 90}" font-size="24" font-weight="bold" text-anchor="middle" fill="${palette.heading}">N</text>${interactive ? "" : `<text x="${x}" y="${y + 24}" font-size="14" text-anchor="middle" fill="${palette.headingMuted}">+Y (przyjęte)</text>`}</g>`;
+  `<g class="north"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 55}" stroke="${palette.heading}" stroke-width="5"${themeRoleAttr(interactive, "heading-stroke")}/><polygon points="${x},${y - 75} ${x - 12},${y - 45} ${x + 12},${y - 45}" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}/><text x="${x}" y="${y - 90}" font-size="24" font-weight="bold" text-anchor="middle" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}>N</text>${interactive ? "" : `<text x="${x}" y="${y + 24}" font-size="14" text-anchor="middle" fill="${palette.headingMuted}">+Y (przyjęte)</text>`}</g>`;
 
 const renderHeader = (
   title: string,
@@ -321,6 +334,7 @@ const renderNotesPanel = (
   notes: readonly string[],
   contentPaperBounds: Bounds,
   palette: PresentationPalette,
+  interactive = false,
 ): { svg: string; height: number } => {
   // The panel stays within the plan's paper width; narrow plans wrap more.
   const wrapWidth = Math.max(contentPaperBounds.width - 60, 300);
@@ -334,11 +348,11 @@ const renderNotesPanel = (
   const lines = wrapped
     .map(
       (line, index) =>
-        `<text class="notes-line" x="${contentPaperBounds.x}" y="${top + notesPadding + (index + 0.5) * notesLineHeight}" font-size="${notesFontSize}" fill="${palette.panel.text}">${escapeXml(line)}</text>`,
+        `<text class="notes-line" x="${contentPaperBounds.x}" y="${top + notesPadding + (index + 0.5) * notesLineHeight}" font-size="${notesFontSize}" fill="${palette.panel.text}"${themeRoleAttr(interactive, "panel-text")}>${escapeXml(line)}</text>`,
     )
     .join("");
   return {
-    svg: `<g id="notes"><rect x="${contentPaperBounds.x - 10}" y="${top}" width="${width + 20}" height="${panelHeight}" fill="${palette.panel.background}" stroke="${palette.panel.border}" stroke-width="2"/>${lines}</g>`,
+    svg: `<g id="notes"><rect x="${contentPaperBounds.x - 10}" y="${top}" width="${width + 20}" height="${panelHeight}" fill="${palette.panel.background}" stroke="${palette.panel.border}" stroke-width="2"${themeRoleAttr(interactive, "panel-fill", "panel-border")}/>${lines}</g>`,
     height: notesGap + panelHeight,
   };
 };
@@ -349,6 +363,7 @@ const dimensionNoteText = (dimension: Dimension): string =>
 const renderDimensionLayer = (
   dimensions: readonly Dimension[],
   contentPaperBounds: Bounds,
+  interactive = false,
 ): { svg: string; note: string | undefined } => {
   const drawn: string[] = [];
   const deferred: string[] = [];
@@ -370,7 +385,7 @@ const renderDimensionLayer = (
       lineY <= contentPaperBounds.y + contentPaperBounds.height
     )
       drawn.push(
-        `<g><line x1="${dimension.a.x}" y1="${lineY}" x2="${dimension.b.x}" y2="${lineY}" stroke="#8a8578"/><text x="${(dimension.a.x + dimension.b.x) / 2}" y="${lineY - 6}" font-size="18" text-anchor="middle" fill="${presentationPalette.headingMuted}">${escapeXml(dimensionNoteText(dimension))}</text></g>`,
+        `<g><line x1="${dimension.a.x}" y1="${lineY}" x2="${dimension.b.x}" y2="${lineY}" stroke="#8a8578"${themeRoleAttr(interactive, "dimension-line")}/><text x="${(dimension.a.x + dimension.b.x) / 2}" y="${lineY - 6}" font-size="18" text-anchor="middle" fill="${presentationPalette.headingMuted}"${themeRoleAttr(interactive, "dimension-text")}>${escapeXml(dimensionNoteText(dimension))}</text></g>`,
       );
     else deferred.push(dimensionNoteText(dimension));
   }
@@ -427,7 +442,11 @@ export const renderPresentationSvg = (
     interactive,
     levelId,
   );
-  const dimensionLayer = renderDimensionLayer(storey.dimensions, contentPaper);
+  const dimensionLayer = renderDimensionLayer(
+    storey.dimensions,
+    contentPaper,
+    interactive,
+  );
   const notes = [
     ...(storey.annotations.length > 0
       ? [
@@ -437,7 +456,12 @@ export const renderPresentationSvg = (
     ...(dimensionLayer.note ? [dimensionLayer.note] : []),
     ...furnitureLayer.notes,
   ];
-  const notesPanel = renderNotesPanel(notes, contentPaper, palette);
+  const notesPanel = renderNotesPanel(
+    notes,
+    contentPaper,
+    palette,
+    interactive,
+  );
   const width = contentPaper.width + 2 * paperMargin;
   const headerBandHeight = interactive ? interactiveHeaderHeight : headerHeight;
   const headerOffset = headerGap + headerBandHeight;
@@ -459,5 +483,5 @@ export const renderPresentationSvg = (
     levelId,
     storey.walls,
   );
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${contentPaper.x - paperMargin} ${contentPaper.y - headerOffset} ${width} ${height}" font-family="DejaVu Sans, sans-serif"><defs>${voidHatchDefinition}${siteSvg ? terraceGridDefinition : ""}</defs><rect x="${contentPaper.x - paperMargin}" y="${contentPaper.y - headerOffset}" width="${width}" height="${height}" fill="${palette.background}"/>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="floors">${renderFloorsLayer(topology.faces, resolved.rooms, palette, interactive, levelId)}</g><g id="walls">${storey.walls.map((wall) => renderWall(wall, palette.wall, interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, presentationGraphics, interactive)).join("")}</g><g id="objects">${furnitureLayer.svg}</g><g id="room-labels">${renderFaceLabels(labelGroups, storey, palette, areaMode)}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${dimensionLayer.svg}</g>${header}${notesPanel.svg}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${contentPaper.x - paperMargin} ${contentPaper.y - headerOffset} ${width} ${height}" font-family="DejaVu Sans, sans-serif"><defs>${voidHatchDefinition(interactive)}${siteSvg ? terraceGridDefinition(interactive) : ""}</defs><rect x="${contentPaper.x - paperMargin}" y="${contentPaper.y - headerOffset}" width="${width}" height="${height}" fill="${palette.background}"${themeRoleAttr(interactive, "plan-background")}/>${siteSvg ? `<g id="sites">${siteSvg}</g>` : ""}<g id="floors">${renderFloorsLayer(topology.faces, resolved.rooms, palette, interactive, levelId)}</g><g id="walls">${storey.walls.map((wall) => renderWall(wall, palette.wall, interactive, levelId)).join("")}</g><g id="openings">${storey.openings.map((opening) => renderOpening(opening, storey, presentationGraphics, interactive, presentationOpeningRoles)).join("")}</g><g id="objects">${furnitureLayer.svg}</g><g id="room-labels">${renderFaceLabels(labelGroups, storey, palette, areaMode, interactive)}</g><g id="stairs">${renderStairsLayer(storey.stairs, interactive, levelId)}</g><g id="voids">${renderVoidsLayer(storey.voids, storey.stairs, interactive, levelId)}</g><g id="dimensions">${dimensionLayer.svg}</g>${header}${notesPanel.svg}</svg>`;
 };

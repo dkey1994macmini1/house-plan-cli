@@ -8,6 +8,11 @@ import type {
   Storey,
   Wall,
 } from "../plan/model.js";
+import {
+  type OpeningThemeRoles,
+  technicalOpeningRoles,
+  themeRoleAttr,
+} from "./dark-plan-theme.js";
 import { eavesContours } from "./eaves-contour.js";
 
 /** SVG user units: X right, Y mirrored down from the plan's up-positive Y. */
@@ -64,26 +69,33 @@ export const renderWall = (
     ? elementAttrs("wall", wall.id, wall.name, levelId)
     : "";
   if (wall.kind === "virtual") {
-    const line = `<line class="wall-virtual" x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="2" stroke-dasharray="10 8" stroke-opacity="0.45"${attrs}/>`;
+    const line = `<line class="wall-virtual" x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="2" stroke-dasharray="10 8" stroke-opacity="0.45"${attrs}${themeRoleAttr(interactive, "wall-virtual")}/>`;
     if (!interactive) return line;
     return `${line}<line class="hit-stroke" x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="transparent" stroke-width="18" pointer-events="stroke"${attrs}/>`;
   }
-  return `<line x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="${wall.thickness}" stroke-linecap="square"${attrs}/>`;
+  return `<line x1="${wall.a.x}" y1="${svgY(wall.a.y)}" x2="${wall.b.x}" y2="${svgY(wall.b.y)}" stroke="${color}" stroke-width="${wall.thickness}" stroke-linecap="square"${attrs}${themeRoleAttr(interactive, "wall")}/>`;
 };
 
-export const terraceGridDefinition =
-  '<pattern id="terrace-grid" width="35" height="35" patternUnits="userSpaceOnUse"><rect width="35" height="35" fill="#f5f3ee"/><path d="M 35 0 L 0 0 0 35" fill="none" stroke="#9a958b" stroke-width="1.5"/></pattern>';
+export const terraceGridDefinition = (interactive = false): string =>
+  `<pattern id="terrace-grid" width="35" height="35" patternUnits="userSpaceOnUse"><rect width="35" height="35" fill="#f5f3ee"${themeRoleAttr(interactive, "terrace-grid-fill")}/><path d="M 35 0 L 0 0 0 35" fill="none" stroke="#9a958b" stroke-width="1.5"${themeRoleAttr(interactive, "terrace-grid-stroke")}/></pattern>`;
 
 const polygonSvgPoints = (points: readonly Point[]): string =>
   points.map((point) => `${point.x},${svgY(point.y)}`).join(" ");
 
-const renderEavesOutline = (points: readonly Point[]): string =>
-  `<polygon class="site-eaves" points="${polygonSvgPoints(points)}" fill="none" stroke="#9e9990" stroke-width="2" stroke-dasharray="10 8" pointer-events="none"/>`;
+const renderEavesOutline = (
+  points: readonly Point[],
+  interactive = false,
+): string =>
+  `<polygon class="site-eaves" points="${polygonSvgPoints(points)}" fill="none" stroke="#9e9990" stroke-width="2" stroke-dasharray="10 8" pointer-events="none"${themeRoleAttr(interactive, "site-eaves")}/>`;
 
 const renderEavesTarget = (points: readonly Point[]): string =>
   `<polygon class="site-eaves-hit" points="${polygonSvgPoints(points)}" fill="none" stroke="transparent" stroke-width="2" pointer-events="stroke"/>`;
 
-const renderEntryArrow = (site: SiteElement, bounds: Bounds): string => {
+const renderEntryArrow = (
+  site: SiteElement,
+  bounds: Bounds,
+  interactive = false,
+): string => {
   const { x, y, width, height } = bounds;
   const cx = x + width / 2;
   const cy = y + height / 2;
@@ -112,28 +124,34 @@ const renderEntryArrow = (site: SiteElement, bounds: Bounds): string => {
               { x: x + width, y: y + height },
               { x: x + width, y },
             ];
-  return `<polygon class="site-entry-arrow" points="${polygonSvgPoints(tipAndBase)}" fill="#5bc0eb" stroke="#2d89b0" stroke-width="2"/>`;
+  return `<polygon class="site-entry-arrow" points="${polygonSvgPoints(tipAndBase)}" fill="#5bc0eb" stroke="#2d89b0" stroke-width="2"${themeRoleAttr(interactive, "entry-arrow-fill", "entry-arrow-stroke")}/>`;
 };
 
 const renderDrivewayCanopy = (
   bounds: Bounds,
   points: readonly Point[],
   bordered = true,
+  interactive = false,
 ): string => {
   const { x, y, width, height } = bounds;
   const outline = bordered
     ? ' stroke="#6e6a63" stroke-width="2"'
     : ' stroke="none"';
+  const surfaceRoles = bordered
+    ? ["driveway-fill", "driveway-stroke"]
+    : ["driveway-fill"];
+  const surfaceRole = themeRoleAttr(interactive, ...surfaceRoles);
+  const ridgeRole = themeRoleAttr(interactive, "driveway-stroke");
   if (height > width) {
     const ridgeY1 = y + height * 0.35;
     const ridgeY2 = y + height * 0.65;
     const ridgeX = x + width * 0.28;
-    return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9"${outline}/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${ridgeX}" y1="${svgY(ridgeY1)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/></g>`;
+    return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9"${outline}${surfaceRole}/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.8"${ridgeRole}/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"${ridgeRole}/><line x1="${ridgeX}" y1="${svgY(ridgeY1)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.8"${ridgeRole}/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX}" y2="${svgY(ridgeY1)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"${ridgeRole}/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX}" y2="${svgY(ridgeY2)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"${ridgeRole}/></g>`;
   }
   const ridgeX1 = x + width * 0.35;
   const ridgeX2 = x + width * 0.65;
   const ridgeY = y + height * 0.72;
-  return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9"${outline}/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${ridgeX1}" y1="${svgY(ridgeY)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"/></g>`;
+  return `<g class="site-driveway"><polygon points="${polygonSvgPoints(points)}" fill="#fcfbf9"${outline}${surfaceRole}/><line x1="${x}" y1="${svgY(y)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"${ridgeRole}/><line x1="${x + width}" y1="${svgY(y)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"${ridgeRole}/><line x1="${ridgeX1}" y1="${svgY(ridgeY)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.8"${ridgeRole}/><line x1="${x}" y1="${svgY(y + height)}" x2="${ridgeX1}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"${ridgeRole}/><line x1="${x + width}" y1="${svgY(y + height)}" x2="${ridgeX2}" y2="${svgY(ridgeY)}" stroke="#6e6a63" stroke-width="1.2" stroke-opacity="0.5"${ridgeRole}/></g>`;
 };
 
 const renderSiteShape = (
@@ -141,19 +159,20 @@ const renderSiteShape = (
   bounds: Bounds,
   points: readonly Point[],
   bordered = true,
+  interactive = false,
 ): string => {
   switch (site.variant) {
     case "terrace":
     case "porch":
-      return `<polygon class="site-${site.variant}" points="${polygonSvgPoints(points)}" fill="url(#terrace-grid)" stroke="#7a756c" stroke-width="2"/>`;
+      return `<polygon class="site-${site.variant}" points="${polygonSvgPoints(points)}" fill="url(#terrace-grid)" stroke="#7a756c" stroke-width="2"${themeRoleAttr(interactive, `site-${site.variant}`)}/>`;
     case "driveway":
-      return renderDrivewayCanopy(bounds, points, bordered);
+      return renderDrivewayCanopy(bounds, points, bordered, interactive);
     case "eaves":
-      return renderEavesOutline(points);
+      return renderEavesOutline(points, interactive);
     case "column":
-      return `<polygon class="site-column" points="${polygonSvgPoints(points)}" fill="#2b3332" stroke="#2b3332" stroke-width="2"/>`;
+      return `<polygon class="site-column" points="${polygonSvgPoints(points)}" fill="#2b3332" stroke="#2b3332" stroke-width="2"${themeRoleAttr(interactive, "column")}/>`;
     case "entry_arrow":
-      return renderEntryArrow(site, bounds);
+      return renderEntryArrow(site, bounds, interactive);
   }
 };
 
@@ -170,7 +189,13 @@ const renderSiteElement = (
   if (points.length < 3 || !bounds) return "";
   const inner = outlined
     ? ""
-    : renderSiteShape(site, bounds, points, !canopies.has(feature));
+    : renderSiteShape(
+        site,
+        bounds,
+        points,
+        !canopies.has(feature),
+        interactive,
+      );
   const hit =
     interactive && site.variant === "eaves" ? renderEavesTarget(points) : "";
   return interactive
@@ -197,7 +222,10 @@ export const renderSiteElementsLayer = (
       ),
     )
     .join("");
-  return symbols + rings.map(renderEavesOutline).join("");
+  return (
+    symbols +
+    rings.map((ring) => renderEavesOutline(ring, interactive)).join("")
+  );
 };
 
 /** Two panels offset to either side of the wall axis, overlapping in the middle like a slider track. */
@@ -205,6 +233,8 @@ const renderSlidingDoor = (
   opening: Opening,
   wall: WallSegment,
   color: string,
+  interactive: boolean,
+  roles: OpeningThemeRoles,
 ): string => {
   const { start, end } = wall.openingEndpoints(opening);
   const horizontal = wall.value.a.y === wall.value.b.y;
@@ -221,7 +251,7 @@ const renderSlidingDoor = (
   const panel = (from: Point, to: Point, side: 1 | -1): string => {
     const a = shifted(from, side);
     const b = shifted(to, side);
-    return `<line x1="${a.x}" y1="${svgY(a.y)}" x2="${b.x}" y2="${svgY(b.y)}" stroke="${color}" stroke-width="4"/>`;
+    return `<line x1="${a.x}" y1="${svgY(a.y)}" x2="${b.x}" y2="${svgY(b.y)}" stroke="${color}" stroke-width="4"${themeRoleAttr(interactive, roles.doorStroke)}/>`;
   };
   return `<g class="door-sliding">${panel(start, along(start, end), 1)}${panel(along(end, start), end, -1)}</g>`;
 };
@@ -256,18 +286,22 @@ export const renderDoor = (
   opening: Opening,
   wall: WallSegment,
   color = technicalGraphicsPalette.door,
+  interactive = false,
+  roles: OpeningThemeRoles = technicalOpeningRoles,
 ): string => {
   if (opening.variant === "sliding")
-    return renderSlidingDoor(opening, wall, color);
+    return renderSlidingDoor(opening, wall, color, interactive, roles);
   const swing = doorSwing(opening, wall);
   if (!swing) return "";
-  return `<line class="door-leaf" x1="${swing.hinge.x}" y1="${svgY(swing.hinge.y)}" x2="${swing.openLeaf.x}" y2="${svgY(swing.openLeaf.y)}" stroke="${color}" stroke-width="4"/><circle class="door-hinge" cx="${swing.hinge.x}" cy="${svgY(swing.hinge.y)}" r="5" fill="${color}"/><path class="door-swing" d="M${swing.closedLeafAt} ${swing.arcToOpenLeaf}" fill="none" stroke="${color}" stroke-dasharray="8 5"/>`;
+  return `<line class="door-leaf" x1="${swing.hinge.x}" y1="${svgY(swing.hinge.y)}" x2="${swing.openLeaf.x}" y2="${svgY(swing.openLeaf.y)}" stroke="${color}" stroke-width="4"${themeRoleAttr(interactive, roles.doorStroke)}/><circle class="door-hinge" cx="${swing.hinge.x}" cy="${svgY(swing.hinge.y)}" r="5" fill="${color}"${themeRoleAttr(interactive, roles.doorFill)}/><path class="door-swing" d="M${swing.closedLeafAt} ${swing.arcToOpenLeaf}" fill="none" stroke="${color}" stroke-dasharray="8 5"${themeRoleAttr(interactive, roles.doorStroke)}/>`;
 };
 
 export const renderWindow = (
   opening: Opening,
   wall: WallSegment,
   color = technicalGraphicsPalette.window,
+  interactive = false,
+  roles: OpeningThemeRoles = technicalOpeningRoles,
 ): string => {
   const { start, end } = wall.openingEndpoints(opening);
   const horizontal = wall.value.a.y === wall.value.b.y;
@@ -290,7 +324,8 @@ export const renderWindow = (
         start: { x: start.x + offset, y: start.y },
         end: { x: end.x + offset, y: end.y },
       };
-  return `<g class="window"><line x1="${first.start.x}" y1="${svgY(first.start.y)}" x2="${first.end.x}" y2="${svgY(first.end.y)}" stroke="${color}" stroke-width="4"/><line x1="${second.start.x}" y1="${svgY(second.start.y)}" x2="${second.end.x}" y2="${svgY(second.end.y)}" stroke="${color}" stroke-width="4"/></g>`;
+  const windowRole = themeRoleAttr(interactive, roles.windowStroke);
+  return `<g class="window"><line x1="${first.start.x}" y1="${svgY(first.start.y)}" x2="${first.end.x}" y2="${svgY(first.end.y)}" stroke="${color}" stroke-width="4"${windowRole}/><line x1="${second.start.x}" y1="${svgY(second.start.y)}" x2="${second.end.x}" y2="${svgY(second.end.y)}" stroke="${color}" stroke-width="4"${windowRole}/></g>`;
 };
 
 const openingHost = (opening: Opening, storey: Storey) =>
@@ -301,8 +336,9 @@ const openingCutout = (
   end: Point,
   thickness: number,
   palette: GraphicsPalette,
+  interactive: boolean,
 ): string =>
-  `<line x1="${start.x}" y1="${svgY(start.y)}" x2="${end.x}" y2="${svgY(end.y)}" stroke="${palette.openingCut}" stroke-width="${thickness + 4}"/>`;
+  `<line x1="${start.x}" y1="${svgY(start.y)}" x2="${end.x}" y2="${svgY(end.y)}" stroke="${palette.openingCut}" stroke-width="${thickness + 4}"${themeRoleAttr(interactive, "opening-cut")}/>`;
 
 const openingHitFootprint = (
   start: Point,
@@ -329,13 +365,20 @@ export const renderOpening = (
   storey: Storey,
   palette = technicalGraphicsPalette,
   interactive = false,
+  roles: OpeningThemeRoles = technicalOpeningRoles,
 ): string => {
   const host = openingHost(opening, storey);
   if (!host) return "";
   const wall = new WallSegment(host);
   const { start, end } = wall.openingEndpoints(opening);
-  const cutout = openingCutout(start, end, host.thickness, palette);
-  const inner = `${cutout}${opening.type === "door" ? renderDoor(opening, wall, palette.door) : renderWindow(opening, wall, palette.window)}`;
+  const cutout = openingCutout(
+    start,
+    end,
+    host.thickness,
+    palette,
+    interactive,
+  );
+  const inner = `${cutout}${opening.type === "door" ? renderDoor(opening, wall, palette.door, interactive, roles) : renderWindow(opening, wall, palette.window, interactive, roles)}`;
   if (!interactive) return inner;
   const hitStroke = `<line class="hit-stroke" x1="${start.x}" y1="${svgY(start.y)}" x2="${end.x}" y2="${svgY(end.y)}" stroke="transparent" stroke-width="18" pointer-events="stroke"/>`;
   const hitFootprint = openingHitFootprint(start, end, host.thickness);
@@ -345,8 +388,11 @@ export const renderOpening = (
 
 const dimensionLength = (dimension: Dimension): number =>
   Math.hypot(dimension.b.x - dimension.a.x, dimension.b.y - dimension.a.y);
-export const renderDimension = (dimension: Dimension): string =>
-  `<g><line x1="${dimension.a.x}" y1="${svgY(dimension.a.y + dimension.offset)}" x2="${dimension.b.x}" y2="${svgY(dimension.b.y + dimension.offset)}" stroke="#666"/><text x="${(dimension.a.x + dimension.b.x) / 2}" y="${svgY((dimension.a.y + dimension.b.y) / 2 + dimension.offset)}">${dimensionLength(dimension)} cm</text></g>`;
+export const renderDimension = (
+  dimension: Dimension,
+  interactive = false,
+): string =>
+  `<g><line x1="${dimension.a.x}" y1="${svgY(dimension.a.y + dimension.offset)}" x2="${dimension.b.x}" y2="${svgY(dimension.b.y + dimension.offset)}" stroke="#666"${themeRoleAttr(interactive, "technical-dimension-line")}/><text x="${(dimension.a.x + dimension.b.x) / 2}" y="${svgY((dimension.a.y + dimension.b.y) / 2 + dimension.offset)}"${themeRoleAttr(interactive, "technical-dimension-text")}>${dimensionLength(dimension)} cm</text></g>`;
 
 /** Paper-space bounds of a drawn dimension line, used to keep it in the viewport. */
 export const dimensionPaperBounds = (dimension: Dimension): Bounds => {
