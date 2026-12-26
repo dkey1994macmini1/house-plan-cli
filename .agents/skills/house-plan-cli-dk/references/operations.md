@@ -8,7 +8,7 @@
 | `wall.upsert` | `entity: {name,a:{x,y},b:{x,y},thickness?,kind:"exterior"|"interior"|"virtual"}` | Horizontal/vertical centerline; nonzero length. `virtual` divides open-plan zones without physical thickness or barrier. |
 | `room.upsert` | `entity: {name,type,seed:{x,y}}` | Seed strictly inside one derived zone; bounds/area are derived, not authored. |
 | `opening.upsert` | `entity: {name,wall,type:"door"|"window",variant,offset,width}` | Offset from host wall's canonical start. Hinged doors also use `hinge` and `swing`; see reference fixture for valid forms. |
-| `object.upsert` | `entity: {name,label,kind?,center:{x,y},width,depth,rotation}` | Rotation 0/90/90/270. Optional `kind` (`car`, `bed_double`, `bed_single`, `sofa_corner`, `dining_set`, `desk`, `bathtub`, `shower`, `toilet`, `sink`, `double_sink`, `kitchen_island`, etc.) and `clearance:{front,left,right,back}`. |
+| `object.upsert` | `entity: {name,label,kind?,center:{x,y},width,depth,rotation}` | Rotation 0/90/180/270. Optional `kind` (`car`, `bed_double`, `bed_single`, `sofa`, `sofa_corner`, `dining_set`, `desk`, `bathtub`, `shower`, `toilet`, `sink`, `double_sink`, `kitchen_island`) and `clearance:{front,left,right,back}`. |
 | `site.upsert` | `entity: {name,variant:"terrace"|"porch"|"driveway"|"eaves"|"column"|"entry_arrow",bounds?,points?,direction?,label?}` | Exterior site/landscaping elements rendered outside the interior wall graph. |
 | `stair.upsert` | `entity: {name,run,direction:"up"|"down",bounds:{x,y,width,height}}` | Pair runs across two levels with aligned bounds. |
 | `void.upsert` | `entity: {name,bounds:{x,y,width,height}}` | Upper-level void contains stair footprint. |
@@ -30,6 +30,29 @@ the apparent result. Use `survey`/`render` after a dry run rather than guessing.
 | right → left | south | north |
 | bottom → top | west | east |
 | top → bottom | east | west |
+
+## Object symbol orientation, sizing & placement
+
+- **Flush placement (`0 cm` gap) is valid**: `boundsOverlap` uses strict `<`, so placing furniture flush against an inner wall face (`wallCenter ± thickness/2`) or joining adjacent kitchen/cabinet rectangles edge-to-edge at `0 cm` produces **zero** `OBJECT_WALL_COLLISION` errors and **zero** `OBJECT_COLLIDES` warnings. Do not leave artificial 4–7 cm gaps around wall-hugging furniture or between U/L-shaped kitchen counter runs.
+- **Default orientation** (headboard / sofa backrest / toilet tank / desk back):
+
+| `rotation` | Back / headboard / tank faces | Footprint X × Y |
+| --- | --- | --- |
+| `0` | north (+Y) | `width × depth` |
+| `90` | west (−X) | `depth × width` |
+| `180` | south (−Y) | `width × depth` |
+| `270` | east (+X) | `depth × width` |
+
+- **Symbol sizing caveats**:
+  - `sofa` renders a straight 3-seat sofa spanning the full `depth` (use e.g. `width: 240–260, depth: 90–95`).
+  - `sofa_corner` renders an L-shaped corner sofa with arm/seat depth `0.42 × min(width, depth)` — only use for true L-shaped footprints (e.g. `250 × 200`), never for a narrow straight sofa.
+  - `desk` draws the tabletop in the back `62%` of `depth` and the chair in the front `38%` — author `depth: 95–100` for a real 60 cm deep desk + chair.
+  - `kitchen_island` draws both a sink and a 4-burner stove; for plain counters/peninsulas omit `kind` and use a labeled rectangle.
+- **Default real-world furniture dimensions (IKEA METOD / PAX / MALM baseline)**:
+  - **Kitchen (METOD)**: base cabinets / counters depth **60 cm** (shallow **37 cm**); module widths **40 / 60 / 80 cm** (corner bases **87.5 cm** or **127.5 cm**).
+  - **Wardrobes (PAX)**: depth **58 cm** (shallow **35 cm** for narrow niches); module widths **50 / 75 / 100 cm** (sliding sets **150 cm** or **200 cm**).
+  - **Beds (MALM outer frame)**: single 90×200 mattress → **105 × 210 cm**; double 140×200 → **155 × 210 cm**; double 160×200 → **175 × 210 cm**.
+- **Dimensions (`dimension.upsert`)**: `offset` shifts along the left normal to `a → b` — for horizontal `left → right` lines, `+offset` shifts north (`+Y`) and `-offset` shifts south (`-Y`); for vertical `bottom → top` lines, `+offset` shifts west (`-X`) and `-offset` shifts east (`+X`).
 </operation_contract>
 
 <geometry_and_access>

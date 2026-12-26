@@ -26,6 +26,7 @@ import {
 } from "./label-placement.js";
 import { renderObjectSymbol } from "./objects-layer.js";
 import {
+  dimensionSegment,
   elementAttrs,
   escapeXml,
   type GraphicsPalette,
@@ -373,22 +374,32 @@ const renderDimensionLayer = (
     (target.x + target.width >= contentPaperBounds.x &&
       target.x <= contentPaperBounds.x + contentPaperBounds.width);
   for (const dimension of dimensions) {
-    const lineY = svgY(dimension.a.y + dimension.offset);
+    const seg = dimensionSegment(dimension);
+    const y1Svg = svgY(seg.y1);
+    const y2Svg = svgY(seg.y2);
+    const minX = Math.min(seg.x1, seg.x2);
+    const minY = Math.min(y1Svg, y2Svg);
     const lineBounds = {
-      x: Math.min(dimension.a.x, dimension.b.x),
-      y: lineY,
-      width: Math.abs(dimension.b.x - dimension.a.x),
-      height: 20,
+      x: minX,
+      y: minY,
+      width: Math.max(Math.abs(seg.x2 - seg.x1), 20),
+      height: Math.max(Math.abs(y2Svg - y1Svg), 20),
     };
-    if (
+    const withinCanvas =
       inside(lineBounds) &&
-      lineY >= contentPaperBounds.y &&
-      lineY <= contentPaperBounds.y + contentPaperBounds.height
-    )
+      minY >= contentPaperBounds.y &&
+      minY + lineBounds.height <=
+        contentPaperBounds.y + contentPaperBounds.height;
+    if (withinCanvas) {
+      const midX = (seg.x1 + seg.x2) / 2;
+      const midY = (y1Svg + y2Svg) / 2;
+      const textAttrs = seg.isVertical
+        ? `x="${midX - 6}" y="${midY}" transform="rotate(-90 ${midX - 6} ${midY})"`
+        : `x="${midX}" y="${midY - 6}"`;
       drawn.push(
-        `<g><line x1="${dimension.a.x}" y1="${lineY}" x2="${dimension.b.x}" y2="${lineY}" stroke="#8a8578"${themeRoleAttr(interactive, "dimension-line")}/><text x="${(dimension.a.x + dimension.b.x) / 2}" y="${lineY - 6}" font-size="18" text-anchor="middle" fill="${presentationPalette.headingMuted}"${themeRoleAttr(interactive, "dimension-text")}>${escapeXml(dimensionNoteText(dimension))}</text></g>`,
+        `<g><line x1="${seg.x1}" y1="${y1Svg}" x2="${seg.x2}" y2="${y2Svg}" stroke="#8a8578"${themeRoleAttr(interactive, "dimension-line")}/><text ${textAttrs} font-size="18" text-anchor="middle" fill="${presentationPalette.headingMuted}"${themeRoleAttr(interactive, "dimension-text")}>${escapeXml(dimensionNoteText(dimension))}</text></g>`,
       );
-    else deferred.push(dimensionNoteText(dimension));
+    } else deferred.push(dimensionNoteText(dimension));
   }
   return {
     svg: drawn.join(""),

@@ -91,9 +91,15 @@ export type SinglePlanServerOptions = Readonly<{
   port?: number;
 }>;
 
+export type RegistrySnapshot = Readonly<{
+  projects: readonly ServedProject[];
+  activeProject?: string;
+}>;
+
 export type RegistryServerOptions = Readonly<{
   projects: readonly ServedProject[];
   activeProject?: string;
+  reloadRegistry?: () => Promise<RegistrySnapshot | null>;
   versions: VersionsServicePort;
   port?: number;
 }>;
@@ -1559,11 +1565,61 @@ const respondToRegistryRoute = async (
   );
 };
 
+const sameServedProject = (
+  existing: ProjectRuntime,
+  candidate: ServedProject,
+): boolean => {
+  const id = existing.identity;
+  if (id === null) return false;
+  return (
+    id.slug === candidate.slug &&
+    id.name === candidate.name &&
+    id.agentLabel === candidate.agentLabel &&
+    id.agentInstructions === candidate.agentInstructions &&
+    existing.paths.planPath === candidate.paths.planPath &&
+    existing.paths.sidecarPath === candidate.paths.sidecarPath &&
+    existing.paths.assetsDir === candidate.paths.assetsDir &&
+    existing.paths.versionsDir === candidate.paths.versionsDir &&
+    existing.commentsPaths.webhookFallback?.url ===
+      candidate.webhookFallback?.url &&
+    existing.commentsPaths.webhookFallback?.allowRemote ===
+      candidate.webhookFallback?.allowRemote
+  );
+};
+
+const syncRegistryContext = (
+  current: RegistryContext,
+  snapshot: RegistrySnapshot,
+): RegistryContext => {
+  if (snapshot.projects.length === 0) return current;
+  const ordered: ProjectRuntime[] = [];
+  const bySlug = new Map<string, ProjectRuntime>();
+  for (const project of snapshot.projects) {
+    const existing = current.bySlug.get(project.slug);
+    const runtime =
+      existing !== undefined && sameServedProject(existing, project)
+        ? existing
+        : projectRuntimeFor({
+            identity: project,
+            paths: project.paths,
+            commentsPaths: commentsPathsForServedProject(project),
+          });
+    ordered.push(runtime);
+    bySlug.set(project.slug, runtime);
+  }
+  return {
+    ordered,
+    bySlug,
+    activeSlug: snapshot.activeProject ?? null,
+  };
+};
+
 export const startCommentsServer = async (
   options: CommentsServerOptions,
 ): Promise<CommentsServer> => {
   const versions = options.versions;
   const registryMode = "projects" in options;
+  const reloadRegistry = registryMode ? options.reloadRegistry : undefined;
 
   let registryContext: RegistryContext | null = null;
   let singleRuntime: ProjectRuntime | null = null;
@@ -1594,6 +1650,17 @@ export const startCommentsServer = async (
     singleRuntime = singlePlanRuntime(options);
   }
 
+  const refreshRegistryIfChanged = async (): Promise<void> => {
+    if (registryContext === null || reloadRegistry === undefined) return;
+    try {
+      const snapshot = await reloadRegistry();
+      if (snapshot !== null)
+        registryContext = syncRegistryContext(registryContext, snapshot);
+    } catch {
+      // Keep the last valid registry snapshot if the file is mid-write or temporarily unreadable.
+    }
+  };
+
   const server = createServer((req, res) => {
     void (async () => {
       const hostHeader = req.headers.host;
@@ -1615,6 +1682,7 @@ export const startCommentsServer = async (
       }
       const url = new URL(req.url ?? "/", `http://${hostHeader}`);
       if (registryContext !== null) {
+        await refreshRegistryIfChanged();
         await serveRegistryRequest(registryContext, versions, req, url, res);
       } else if (singleRuntime !== null) {
         await serveSinglePlanRequest(singleRuntime, versions, req, url, res);

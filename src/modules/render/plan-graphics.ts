@@ -388,17 +388,49 @@ export const renderOpening = (
 
 const dimensionLength = (dimension: Dimension): number =>
   Math.hypot(dimension.b.x - dimension.a.x, dimension.b.y - dimension.a.y);
+
+export const dimensionSegment = (
+  dimension: Dimension,
+): Readonly<{
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  isVertical: boolean;
+}> => {
+  const dx = dimension.b.x - dimension.a.x;
+  const dy = dimension.b.y - dimension.a.y;
+  const length = Math.hypot(dx, dy);
+  const nx = length === 0 ? 0 : -dy / length;
+  const ny = length === 0 ? 1 : dx / length;
+  return {
+    x1: dimension.a.x + nx * dimension.offset,
+    y1: dimension.a.y + ny * dimension.offset,
+    x2: dimension.b.x + nx * dimension.offset,
+    y2: dimension.b.y + ny * dimension.offset,
+    isVertical: Math.abs(dy) > Math.abs(dx),
+  };
+};
+
 export const renderDimension = (
   dimension: Dimension,
   interactive = false,
-): string =>
-  `<g><line x1="${dimension.a.x}" y1="${svgY(dimension.a.y + dimension.offset)}" x2="${dimension.b.x}" y2="${svgY(dimension.b.y + dimension.offset)}" stroke="#666"${themeRoleAttr(interactive, "technical-dimension-line")}/><text x="${(dimension.a.x + dimension.b.x) / 2}" y="${svgY((dimension.a.y + dimension.b.y) / 2 + dimension.offset)}"${themeRoleAttr(interactive, "technical-dimension-text")}>${dimensionLength(dimension)} cm</text></g>`;
+): string => {
+  const seg = dimensionSegment(dimension);
+  const midX = (seg.x1 + seg.x2) / 2;
+  const midY = svgY((seg.y1 + seg.y2) / 2);
+  const transform = seg.isVertical
+    ? ` transform="rotate(-90 ${midX} ${midY})"`
+    : "";
+  return `<g><line x1="${seg.x1}" y1="${svgY(seg.y1)}" x2="${seg.x2}" y2="${svgY(seg.y2)}" stroke="#666"${themeRoleAttr(interactive, "technical-dimension-line")}/><text x="${midX}" y="${midY}"${transform}${themeRoleAttr(interactive, "technical-dimension-text")}>${dimensionLength(dimension)} cm</text></g>`;
+};
 
 /** Paper-space bounds of a drawn dimension line, used to keep it in the viewport. */
 export const dimensionPaperBounds = (dimension: Dimension): Bounds => {
-  const x1 = Math.min(dimension.a.x, dimension.b.x);
-  const x2 = Math.max(dimension.a.x, dimension.b.x);
-  const y1 = Math.min(dimension.a.y, dimension.b.y) + dimension.offset;
-  const y2 = Math.max(dimension.a.y, dimension.b.y) + dimension.offset;
+  const seg = dimensionSegment(dimension);
+  const x1 = Math.min(seg.x1, seg.x2);
+  const x2 = Math.max(seg.x1, seg.x2);
+  const y1 = Math.min(seg.y1, seg.y2);
+  const y2 = Math.max(seg.y1, seg.y2);
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 };

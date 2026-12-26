@@ -69,8 +69,16 @@ export const renderObjectSymbol = (
       const blanketY = y0 + h * 0.28;
       return `<g class="symbol-bed-single"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${cx - pw / 2}" y="${py}" width="${pw}" height="${ph}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/><line x1="${x0}" y1="${blanketY}" x2="${x0 + w}" y2="${blanketY}" stroke="${stroke}" stroke-width="1.6"/></g>`;
     }
+    case "sofa": {
+      const backT = h * 0.24;
+      const armW = Math.min(w * 0.08, 16);
+      const seatW = w - 2 * armW;
+      const c1 = x0 + armW + seatW / 3;
+      const c2 = x0 + armW + (seatW * 2) / 3;
+      return `<g class="symbol-sofa"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${x0}" y="${y0}" width="${w}" height="${backT}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><rect x="${x0}" y="${y0}" width="${armW}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><rect x="${x0 + w - armW}" y="${y0}" width="${armW}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><line x1="${c1}" y1="${y0 + backT}" x2="${c1}" y2="${y0 + h}" stroke="${stroke}" stroke-width="1.3"/><line x1="${c2}" y1="${y0 + backT}" x2="${c2}" y2="${y0 + h}" stroke="${stroke}" stroke-width="1.3"/></g>`;
+    }
     case "sofa_corner": {
-      const armD = Math.min(w, h) * 0.34;
+      const armD = Math.min(w, h) * 0.42;
       const backT = Math.min(w, h) * 0.1;
       return `<g class="symbol-sofa-corner"><polygon points="${x0},${y0} ${x0 + w},${y0} ${x0 + w},${y0 + armD} ${x0 + armD},${y0 + armD} ${x0 + armD},${y0 + h} ${x0},${y0 + h}" fill="${fill}" stroke="${stroke}" stroke-width="2"/><line x1="${x0 + backT}" y1="${y0 + backT}" x2="${x0 + w}" y2="${y0 + backT}" stroke="${stroke}" stroke-width="1.4"/><line x1="${x0 + backT}" y1="${y0 + backT}" x2="${x0 + backT}" y2="${y0 + h}" stroke="${stroke}" stroke-width="1.4"/><line x1="${x0 + armD}" y1="${y0}" x2="${x0 + armD}" y2="${y0 + armD}" stroke="${stroke}" stroke-width="1.3"/><line x1="${x0}" y1="${y0 + armD}" x2="${x0 + armD}" y2="${y0 + armD}" stroke="${stroke}" stroke-width="1.3"/><line x1="${x0}" y1="${y0 + armD + (h - armD) / 2}" x2="${x0 + armD}" y2="${y0 + armD + (h - armD) / 2}" stroke="${stroke}" stroke-width="1.3"/></g>`;
     }
