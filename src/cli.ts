@@ -2419,7 +2419,7 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.8.1";
+const cliVersion = "0.8.2";
 
 const commandsHandler = () =>
   writeSuccess("commands", {

@@ -1,5 +1,5 @@
 <contract>
-`house-plan` 0.8.1 as implemented in `src/bin.ts`. Build with `pnpm build`, then invoke `node dist/bin.js` from the repo root for clean JSON. `pnpm cli` invokes the source but pnpm itself emits banners. `--help` is human-readable, not an envelope.
+`house-plan` 0.8.2 as implemented in `src/bin.ts`. Build with `pnpm build`, then invoke `node dist/bin.js` from the repo root for clean JSON. `pnpm cli` invokes the source but pnpm itself emits banners. `--help` is human-readable, not an envelope.
 
 | Command | Inputs | Output `type` / key fields |
 |---|---|---|

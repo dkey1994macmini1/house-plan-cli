@@ -412,6 +412,7 @@ const runViewerScript = (
     "popover-cancel",
     "popover-submit",
     "note-popover",
+    "popover-head",
     "popover-title",
     "popover-chips",
     "popover-text",
@@ -6020,5 +6021,68 @@ describe("area note drawing composer and thread attachments", () => {
     expect(notePopover.popoverOpen).toBe(true);
     browser.documentEvents.dispatch("keydown", { key: "Escape" });
     expect(notePopover.popoverOpen).toBe(false);
+  });
+
+  it("makes the desktop note popover draggable by its header and resizable while keeping mobile fixed", () => {
+    const plan = groundPlan();
+    const browser = runViewerScript({ plan, served: true });
+    const notePopover = browser.getElement("note-popover");
+    const popoverHead = browser.getElement("popover-head");
+
+    expect(browser.html).toContain("resize:both");
+    expect(browser.html).toContain("resize:none");
+
+    browser.svg.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    browser.svg.dispatch("pointermove", {
+      button: 0,
+      pointerId: 1,
+      clientX: 220,
+      clientY: 180,
+    });
+    browser.svg.dispatch("pointerup", {
+      button: 0,
+      pointerId: 1,
+      clientX: 220,
+      clientY: 180,
+    });
+    expect(notePopover.popoverOpen).toBe(true);
+    const initialLeft = Number.parseFloat(String(notePopover.style.left));
+    const initialTop = Number.parseFloat(String(notePopover.style.top));
+    notePopover.getBoundingClientRect = () => ({
+      left: initialLeft,
+      top: initialTop,
+      width: 310,
+      height: 300,
+      right: initialLeft + 310,
+      bottom: initialTop + 300,
+    });
+
+    popoverHead.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 7,
+      clientX: 250,
+      clientY: 200,
+      target: popoverHead,
+    });
+    popoverHead.dispatch("pointermove", {
+      button: 0,
+      pointerId: 7,
+      clientX: 350,
+      clientY: 260,
+    });
+    popoverHead.dispatch("pointerup", {
+      button: 0,
+      pointerId: 7,
+      clientX: 350,
+      clientY: 260,
+    });
+
+    expect(notePopover.style.left).toBe(`${initialLeft + 100}px`);
+    expect(notePopover.style.top).toBe(`${initialTop + 60}px`);
   });
 });

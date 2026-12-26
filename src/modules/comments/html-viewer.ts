@@ -211,12 +211,14 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .send:hover:not(:disabled){background:#0077ED}
 .send:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .send:disabled{background:rgba(29,29,31,0.16);color:#fff;opacity:1;cursor:default}
-.popover{position:fixed;inset:auto;margin:0;border:1px solid var(--line);border-radius:18px;background:rgba(255,253,251,0.96);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,0.18);width:310px;max-width:calc(100vw - 24px);padding:12px;font-family:inherit;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+.popover{position:fixed;inset:auto;margin:0;border:1px solid var(--line);border-radius:18px;background:rgba(255,253,251,0.96);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,0.18);width:310px;min-width:280px;min-height:180px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;resize:both;padding:12px;font-family:inherit;backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
 .popover::backdrop{background:transparent}
-.popover-body{display:flex;flex-direction:column;gap:8px}
-.popover-head{display:flex;align-items:center;gap:8px}
+.popover-body{display:flex;flex-direction:column;gap:8px;min-height:100%}
+.popover-head{display:flex;align-items:center;gap:8px;min-height:24px;cursor:grab;user-select:none;touch-action:none}
+.popover-head.dragging{cursor:grabbing}
 .popover-head strong{font-size:13px;margin-right:auto;word-break:break-word}
 .popover-head strong:empty{display:none}
+.popover-head #popover-close{margin-left:auto}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
 .chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -228,7 +230,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .btn:disabled{opacity:.55;cursor:default}
 .area-composer{display:flex;flex-direction:column;gap:6px}
 .area-composer[hidden]{display:none}
-.area-preview{position:relative;width:100%;max-height:clamp(110px,32vh,280px);aspect-ratio:1 / 1;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--glass);touch-action:none}
+.area-preview{position:relative;width:100%;max-height:60vh;aspect-ratio:1 / 1;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--glass);touch-action:none}
 .area-preview-crop{position:absolute;inset:0}
 .area-preview-crop svg{width:100%;height:100%;display:block;pointer-events:none}
 .area-preview-placeholder{position:absolute;inset:0;margin:0;display:flex;align-items:center;justify-content:center;padding:12px;text-align:center;font-size:11.5px;color:var(--muted)}
@@ -266,7 +268,9 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .gesture-hint{display:flex;position:fixed;top:calc(80px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));z-index:9;align-items:center;gap:8px;padding:8px 12px;border-radius:14px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,0.06);font-size:12px;color:var(--muted)}
 .gesture-hint span{flex:1;min-width:0}
 .gesture-hint[hidden]{display:none}
-.popover{left:calc(8px + env(safe-area-inset-left,0px)) !important;right:calc(8px + env(safe-area-inset-right,0px)) !important;top:auto !important;bottom:calc(8px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px)) !important;width:auto;max-width:none;max-height:calc(70vh - var(--keyboard-offset,0px));overflow-y:auto;margin:0;border-radius:22px;padding:14px calc(14px + env(safe-area-inset-left,0px)) calc(14px + env(safe-area-inset-bottom,0px)) calc(14px + env(safe-area-inset-right,0px))}
+.popover{left:calc(8px + env(safe-area-inset-left,0px)) !important;right:calc(8px + env(safe-area-inset-right,0px)) !important;top:auto !important;bottom:calc(8px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px)) !important;width:auto !important;height:auto !important;min-width:0;min-height:0;max-width:none;max-height:calc(70vh - var(--keyboard-offset,0px));overflow-y:auto;resize:none;margin:0;border-radius:22px;padding:14px calc(14px + env(safe-area-inset-left,0px)) calc(14px + env(safe-area-inset-bottom,0px)) calc(14px + env(safe-area-inset-right,0px))}
+.popover-head{cursor:default}
+.area-preview{max-height:clamp(110px,32vh,280px)}
 }
 @media (max-height: 500px) and (orientation: landscape){
 .inspector,.inspector[data-detent="half"],.inspector[data-detent="full"]{top:0;right:0;bottom:var(--keyboard-offset,0px);left:auto;width:min(360px, 55vw);max-width:none;height:auto;max-height:none;border-radius:18px 0 0 18px;padding-bottom:env(safe-area-inset-bottom,0px);padding-right:calc(10px + env(safe-area-inset-right,0px))}
@@ -506,7 +510,13 @@ const viewerCoreScript = `
   }
   function placePopover(){
     if (!popover) return;
-    if (isMobile) { popover.style.left = ""; popover.style.top = ""; return; }
+    if (isMobile) {
+      popover.style.left = "";
+      popover.style.top = "";
+      popover.style.width = "";
+      popover.style.height = "";
+      return;
+    }
     if (!popoverAnchor) return;
     var left = Math.min(Math.max(12, popoverAnchor.x + 10), Math.max(12, window.innerWidth - 334));
     var top = Math.min(Math.max(12, popoverAnchor.y + 10), Math.max(12, window.innerHeight - 300));
@@ -1372,6 +1382,53 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     areaDraft.strokes.pop();
     redrawAreaPreview();
     updateAreaControls();
+  }
+  function setupPopoverDrag(){
+    var head = document.getElementById("popover-head");
+    var closeBtn = document.getElementById("popover-close");
+    if (!head || !popover) return;
+    var dragState = null;
+    function finishDrag(event){
+      if (!dragState || (event && event.pointerId !== undefined && event.pointerId !== dragState.pointerId)) return;
+      if (dragState.captured) releasePointer(head, dragState.pointerId);
+      dragState = null;
+      if (head.classList) head.classList.remove("dragging");
+    }
+    head.addEventListener("pointerdown", function(event){
+      if (isMobile || !noteOpen) return;
+      if (event && event.button !== undefined && event.button !== 0) return;
+      var target = event && event.target;
+      if (closeBtn && (target === closeBtn || (closeBtn.contains && closeBtn.contains(target)))) return;
+      cancelEvent(event);
+      var rect = typeof popover.getBoundingClientRect === "function"
+        ? popover.getBoundingClientRect()
+        : { left: parseFloat(popover.style.left) || 12, top: parseFloat(popover.style.top) || 12, width: 310, height: 300 };
+      dragState = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startLeft: rect.left,
+        startTop: rect.top,
+        width: rect.width || 310,
+        height: rect.height || 300,
+        captured: capturePointer(head, event.pointerId)
+      };
+      if (head.classList) head.classList.add("dragging");
+    });
+    head.addEventListener("pointermove", function(event){
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      cancelEvent(event);
+      var maxLeft = Math.max(8, (window.innerWidth || 1280) - dragState.width - 8);
+      var maxTop = Math.max(8, (window.innerHeight || 800) - dragState.height - 8);
+      var left = Math.min(Math.max(8, Math.round(dragState.startLeft + (event.clientX - dragState.startX))), maxLeft);
+      var top = Math.min(Math.max(8, Math.round(dragState.startTop + (event.clientY - dragState.startY))), maxTop);
+      popover.style.left = left + "px";
+      popover.style.top = top + "px";
+      popoverAnchor = { x: left - 10, y: top - 10 };
+    });
+    head.addEventListener("pointerup", finishDrag);
+    head.addEventListener("pointercancel", finishDrag);
+    head.addEventListener("lostpointercapture", finishDrag);
   }
   function setupAreaDrawing(){
     if (areaUndo) areaUndo.addEventListener("click", undoAreaStroke);
@@ -2278,6 +2335,7 @@ const viewerInitScript = `  function updateLevelSummary(){
     var errorDismiss = document.getElementById("error-dismiss");
     if (errorDismiss) errorDismiss.addEventListener("click", clearErrorBanner);
     if (popoverSubmit) popoverSubmit.addEventListener("click", submitNewThread);
+    setupPopoverDrag();
     setupAreaDrawing();
   }
 
@@ -2478,7 +2536,7 @@ ${watcherPopup("reply", input.served)}
 ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="revert-dialog-title" hidden><div class="confirm-card"><strong id="revert-dialog-title">Revert version</strong><p id="revert-dialog-message"></p><div class="confirm-actions"><button id="revert-confirm" type="button" class="btn primary">Revert plan</button><button id="revert-cancel" type="button" class="btn">Cancel</button></div></div></div>' : ""}
 <div id="note-popover" popover="manual" class="popover" aria-label="New note">
 <div class="popover-body">
-<div class="popover-head"><strong id="popover-title"></strong><button id="popover-close" type="button" class="btn" aria-label="Close">x</button></div>
+<div id="popover-head" class="popover-head"><strong id="popover-title"></strong><button id="popover-close" type="button" class="btn" aria-label="Close">x</button></div>
 <div id="area-composer" class="area-composer" hidden>
 <div id="area-preview" class="area-preview">
 <div id="area-preview-crop" class="area-preview-crop"></div>
