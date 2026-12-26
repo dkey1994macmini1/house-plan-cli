@@ -2235,6 +2235,13 @@ const viewerInitScript = `  function updateLevelSummary(){
     if (projectSwitcher) projectSwitcher.addEventListener("toggle", function(){
       if (projectSwitcher.open) setVersionsPopoverOpen(false);
     });
+    document.addEventListener("pointerdown", function(event){
+      if (!noteOpen) return;
+      var target = event && event.target;
+      if (popover && popover.contains && popover.contains(target)) return;
+      if (newNote && newNote.contains && newNote.contains(target)) return;
+      closePopover();
+    });
     document.addEventListener("click", function(event){
       if (!isVersionsPopoverOpen()) return;
       var target = event && event.target;
@@ -2242,7 +2249,9 @@ const viewerInitScript = `  function updateLevelSummary(){
       setVersionsPopoverOpen(false);
     });
     document.addEventListener("keydown", function(event){
-      if (!event || event.key !== "Escape" || !isVersionsPopoverOpen()) return;
+      if (!event || event.key !== "Escape") return;
+      if (noteOpen) closePopover();
+      if (!isVersionsPopoverOpen()) return;
       setVersionsPopoverOpen(false);
       var toggle = document.getElementById("versions-toggle");
       if (toggle && toggle.focus) toggle.focus();
@@ -2467,7 +2476,7 @@ ${versionsPopoverMarkup}
 ${watcherPopup("reply", input.served)}
 </aside>
 ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="revert-dialog-title" hidden><div class="confirm-card"><strong id="revert-dialog-title">Revert version</strong><p id="revert-dialog-message"></p><div class="confirm-actions"><button id="revert-confirm" type="button" class="btn primary">Revert plan</button><button id="revert-cancel" type="button" class="btn">Cancel</button></div></div></div>' : ""}
-<div id="note-popover" popover="auto" class="popover" aria-label="New note">
+<div id="note-popover" popover="manual" class="popover" aria-label="New note">
 <div class="popover-body">
 <div class="popover-head"><strong id="popover-title"></strong><button id="popover-close" type="button" class="btn" aria-label="Close">x</button></div>
 <div id="area-composer" class="area-composer" hidden>

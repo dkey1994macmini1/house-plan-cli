@@ -921,7 +921,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(html).not.toContain("Copy JSON");
     expect(html).not.toContain("Download JSON");
     expect(html).not.toContain('aria-label="Selection mode"');
-    expect(html).toContain('popover="auto"');
+    expect(html).toContain('popover="manual"');
     expect(html).toContain("showPopover");
     expect(html).toContain("textContent");
     expect(html).not.toContain("innerHTML");
@@ -5960,5 +5960,65 @@ describe("area note drawing composer and thread attachments", () => {
     expect(findTag(offlineReply, "img")).toBeUndefined();
     expect(findClass(offlineReply, "area-preview")).toBeUndefined();
     expect(findClass(offlineReply, "note-attachment")).toBeUndefined();
+  });
+
+  it("keeps the area note popover open after pointerup via popover=manual and dismisses on outside pointerdown or Escape", () => {
+    const plan = groundPlan();
+    const browser = runViewerScript({ plan, served: true });
+    const notePopover = browser.getElement("note-popover");
+
+    expect(browser.html).toContain('id="note-popover" popover="manual"');
+
+    // Drag an area to open the composer on pointerup
+    browser.svg.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    browser.svg.dispatch("pointermove", {
+      button: 0,
+      pointerId: 1,
+      clientX: 220,
+      clientY: 180,
+    });
+    browser.svg.dispatch("pointerup", {
+      button: 0,
+      pointerId: 1,
+      clientX: 220,
+      clientY: 180,
+    });
+    expect(notePopover.popoverOpen).toBe(true);
+
+    // Pointerdown inside the popover keeps it open
+    browser.documentEvents.dispatch("pointerdown", { target: notePopover });
+    expect(notePopover.popoverOpen).toBe(true);
+
+    // Pointerdown outside dismisses it
+    browser.documentEvents.dispatch("pointerdown", { target: browser.svg });
+    expect(notePopover.popoverOpen).toBe(false);
+
+    // Escape also dismisses an open popover
+    browser.svg.dispatch("pointerdown", {
+      button: 0,
+      pointerId: 2,
+      clientX: 100,
+      clientY: 100,
+    });
+    browser.svg.dispatch("pointermove", {
+      button: 0,
+      pointerId: 2,
+      clientX: 220,
+      clientY: 180,
+    });
+    browser.svg.dispatch("pointerup", {
+      button: 0,
+      pointerId: 2,
+      clientX: 220,
+      clientY: 180,
+    });
+    expect(notePopover.popoverOpen).toBe(true);
+    browser.documentEvents.dispatch("keydown", { key: "Escape" });
+    expect(notePopover.popoverOpen).toBe(false);
   });
 });
