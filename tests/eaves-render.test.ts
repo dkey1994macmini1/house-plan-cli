@@ -97,7 +97,7 @@ describe("rendered eaves contours", () => {
       const canopy = markup.match(/<g class="site-driveway">.*?<\/g>/g) ?? [];
       expect(canopy).toHaveLength(2);
       expect(canopy[0]).toMatch(
-        /<g class="site-driveway"><polygon points="40,-20 140,-20 140,-60 40,-60" fill="#fcfbf9" stroke="none"\/>/,
+        /<g class="site-driveway"><polygon points="40,-20 140,-20 140,-60 40,-60" fill="#fcfbf9" stroke="none"(?: data-theme-role="driveway-fill")?\/>/,
       );
       expect(canopy[0]?.match(/<line/g)).toHaveLength(5);
       expect(canopy[1]).toMatch(/stroke="#6e6a63" stroke-width="2"/);
@@ -126,7 +126,7 @@ describe("rendered eaves contours", () => {
       );
       expect(drawn).toContain("-80,-50 -80,-190 -200,-190 -200,-50");
       expect(markup).toMatch(
-        /<g class="site-driveway"><polygon points="610,-310 940,-310 940,-455 610,-455" fill="#fcfbf9" stroke="none"\/>\s*(<line[^>]*\/>){5}<\/g>/,
+        /<g class="site-driveway"><polygon points="610,-310 940,-310 940,-455 610,-455" fill="#fcfbf9" stroke="none"(?: data-theme-role="driveway-fill")?\/>\s*(<line[^>]*\/>){5}<\/g>/,
       );
     }
   });

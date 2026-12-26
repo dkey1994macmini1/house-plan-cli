@@ -1,6 +1,7 @@
 import type { HousePlan } from "../plan/index.js";
 import type { ProjectIdentity } from "../projects/index.js";
 import { guardedWriteFile } from "../render/artifact-fs.js";
+import { darkPlanThemeCss } from "../render/dark-plan-theme.js";
 import { escapeXml } from "../render/plan-graphics.js";
 import type { AreaMode, RenderStyle } from "../render/render-options.js";
 import { UnknownLevelError } from "../render/render-service.js";
@@ -247,6 +248,62 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .dock-btn:focus-visible,.pill:focus-visible,.tabs button:focus-visible,.chip:focus-visible,.btn:focus-visible,.btn-s:focus-visible,.menu-item:focus-visible,.more:focus-visible,.send:focus-visible,.composer input:focus-visible,.popover textarea:focus-visible,.history-panel input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 }
 `;
+
+const darkChromeCss = `@media (prefers-color-scheme: dark){
+:root{--bg:#212327;--ink:#efefef;--muted:#a7a7aa;--subtle:#8b8b8f;--line:rgba(250,250,250,.08);--accent:#fafafa;--glass:rgba(36,38,43,.86);--surface:#24262b;--surface-2:#27292d;--card:#232529;--field-bg:#222428;--line-2:rgba(250,250,250,.05);--hover-tint:rgba(250,250,250,.055);--active-tint:rgba(250,250,250,.07);--on-accent:#181a1e;--wait:#e1aa5d;--open:#85a8f3;--done:#6d777e;--selected:#fafafa;--selection-fill:rgba(250,250,250,.045);--dot-grid:rgba(250,250,250,.055);--scrim:rgba(12,13,15,.6);--shadow:rgba(24,26,30,.55);--error-bg:#3a2425;--error-ink:#f2b8ac;--error-line:rgba(224,138,120,.38);color-scheme:dark}
+.stage{background-color:var(--bg);background-image:radial-gradient(circle,var(--dot-grid) 0.9px,transparent 1px),radial-gradient(60% 42% at 50% 0%,rgba(250,250,250,.075),transparent 70%);background-size:22px 22px,100% 100%}
+.plan-svg [data-kind="room"]:hover{stroke:var(--selected)}
+.plan-svg .area-selection{fill:var(--selection-fill);stroke:var(--selected)}
+.float-title{box-shadow:0 4px 20px var(--shadow)}
+.project-menu{background:var(--surface);box-shadow:0 12px 32px var(--shadow)}
+.project-option:hover{background:var(--hover-tint)}
+.project-option.active{background:var(--active-tint)}
+.level-pills{background:var(--hover-tint)}
+.level-pills .pill.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}
+.dock{box-shadow:0 8px 30px var(--shadow)}
+.inspector{background:var(--glass);box-shadow:0 12px 40px var(--shadow)}
+.more:hover{background:var(--hover-tint)}
+.menu{background:var(--surface);box-shadow:0 12px 32px var(--shadow)}
+.menu-item:hover{background:var(--hover-tint)}
+.sep{background:var(--line-2)}
+.thread:hover{background:var(--hover-tint)}
+.thread.active{background:var(--surface-2);border-color:var(--line)}
+.dot{background:var(--wait)}
+.dot.open{background:var(--open)}
+.dot.done{background:var(--done)}
+.msg.agent{border-left:2px solid rgba(133,168,243,.35)}
+.preview-box{background:var(--card)}
+.btn-s.primary{background:var(--accent);color:var(--on-accent)}
+.btn-s.ghost{background:var(--hover-tint);color:var(--ink)}
+.btn-s.secondary{background:var(--surface);border:1px solid var(--line);color:var(--ink)}
+.btn-s.secondary:hover{border-color:rgba(250,250,250,.28);background:var(--surface-2)}
+.status-chip.done{color:var(--muted)}
+.status-chip.done svg{color:var(--done)}
+.badge.error{color:var(--error-ink)}
+.error-banner{border:1px solid var(--error-line);background:var(--error-bg);color:var(--error-ink)}
+.delivery-status{background:var(--surface);color:var(--muted)}
+.history-panel input{background:var(--field-bg);color:var(--ink)}
+.version-item{background:var(--card)}
+.confirm-dialog{background:var(--scrim)}
+.confirm-card{background:var(--card);box-shadow:0 18px 50px var(--shadow)}
+.composer{background:var(--surface)}
+.composer input{background:var(--field-bg);color:var(--ink)}
+.watcher-popup{background:var(--card)}
+#export-fallback{background:var(--field-bg);color:var(--ink)}
+.send{background:var(--accent);color:var(--on-accent)}
+.send:hover:not(:disabled){background:var(--ink)}
+.send:disabled{background:rgba(250,250,250,.14);color:var(--subtle)}
+.popover{background:var(--glass);box-shadow:0 12px 40px var(--shadow)}
+.chip{background:var(--surface);border:1px solid var(--line);color:var(--ink)}
+.chip.active{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.popover textarea{background:var(--field-bg);color:var(--ink)}
+.btn{background:var(--surface);border:1px solid var(--line);color:var(--ink)}
+.btn:hover{border-color:rgba(250,250,250,.28)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.gesture-hint{box-shadow:0 6px 24px var(--shadow)}
+.sheet-handle span{background:rgba(250,250,250,.22)}
+.dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.menu-item:active,.more:active,.send:active{background:rgba(250,250,250,.08)}
+}`;
 
 const watcherPrompt = [
   "Use the owner's HousePlan CLI executable. Examples use node dist/bin.js from the built checkout.",
@@ -1967,7 +2024,7 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>House plan comments</title>
-<style>${viewerCss}</style>
+<style>${viewerCss}${darkChromeCss}${darkPlanThemeCss}</style>
 </head>
 <body data-house-plan-viewer="1">
 <section id="canvas" class="stage" aria-label="Plan canvas">

@@ -1422,6 +1422,135 @@ const cssTopOffsetPx = (html: string, className: string): number =>
     ).exec(html)?.[1],
   );
 
+const DARK_MEDIA_QUERY = "@media (prefers-color-scheme: dark)";
+
+type StyleTextBlock = { prelude: string; body: string };
+type CssDeclaration = { property: string; value: string };
+type ParsedCssRule = {
+  media: string | null;
+  selectors: string[];
+  declarations: CssDeclaration[];
+};
+
+const styleContentOf = (html: string): string =>
+  html.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? "";
+
+const topLevelStyleBlocks = (css: string): StyleTextBlock[] => {
+  const blocks: StyleTextBlock[] = [];
+  let cursor = 0;
+  while (cursor < css.length) {
+    const open = css.indexOf("{", cursor);
+    if (open < 0) break;
+    const close = findMatchingBrace(css, open);
+    if (close < 0) break;
+    blocks.push({
+      prelude: css.slice(cursor, open).trim(),
+      body: css.slice(open + 1, close),
+    });
+    cursor = close + 1;
+  }
+  return blocks;
+};
+
+const parseStyleDeclarations = (body: string): CssDeclaration[] =>
+  body
+    .split(";")
+    .map((chunk) => chunk.trim())
+    .filter(Boolean)
+    .map((chunk) => {
+      const colon = chunk.indexOf(":");
+      return {
+        property: chunk.slice(0, colon).trim(),
+        value: chunk.slice(colon + 1).trim(),
+      };
+    });
+
+const parseNestedStyleRules = (
+  prelude: string,
+  body: string,
+): ParsedCssRule[] =>
+  [...body.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+    ([, selector = "", declarations = ""]) => ({
+      media: prelude,
+      selectors: selector
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+      declarations: parseStyleDeclarations(declarations),
+    }),
+  );
+
+const parseTopLevelStyleRule = (block: StyleTextBlock): ParsedCssRule => ({
+  media: null,
+  selectors: block.prelude
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean),
+  declarations: parseStyleDeclarations(block.body),
+});
+
+const styleRulesOfBlocks = (
+  blocks: readonly StyleTextBlock[],
+): ParsedCssRule[] =>
+  blocks.flatMap((block) =>
+    block.prelude.startsWith("@media")
+      ? parseNestedStyleRules(block.prelude, block.body)
+      : [parseTopLevelStyleRule(block)],
+  );
+
+const lightStyleRulesOf = (html: string): ParsedCssRule[] => {
+  const blocks = topLevelStyleBlocks(styleContentOf(html));
+  const darkIndex = blocks.findIndex(
+    (block) => block.prelude === DARK_MEDIA_QUERY,
+  );
+  return styleRulesOfBlocks(
+    darkIndex < 0 ? blocks : blocks.slice(0, darkIndex),
+  );
+};
+
+const darkStyleBlocksOf = (html: string): StyleTextBlock[] =>
+  topLevelStyleBlocks(styleContentOf(html)).filter(
+    (block) => block.prelude === DARK_MEDIA_QUERY,
+  );
+
+const isDarkChromeBlock = (block: StyleTextBlock): boolean =>
+  block.body.includes("--bg:#212327") &&
+  block.body.includes("color-scheme:dark");
+
+const darkChromeBlockOf = (html: string): StyleTextBlock | undefined =>
+  darkStyleBlocksOf(html).find(isDarkChromeBlock);
+
+const darkChromeCssOf = (html: string): string =>
+  darkChromeBlockOf(html)?.body ?? "";
+
+const darkPlanCssOf = (html: string): string =>
+  darkStyleBlocksOf(html)
+    .filter((block) => !isDarkChromeBlock(block))
+    .map((block) => block.body)
+    .join("");
+
+const colorLiteralsIn = (value: string): string[] =>
+  value.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) ?? [];
+
+const declarationsBySelector = (
+  rules: readonly ParsedCssRule[],
+): Map<string, CssDeclaration[]> => {
+  const map = new Map<string, CssDeclaration[]>();
+  for (const rule of rules)
+    for (const selector of rule.selectors)
+      map.set(selector, [...(map.get(selector) ?? []), ...rule.declarations]);
+  return map;
+};
+
+const darkValueOf = (
+  declarations: ReadonlyMap<string, CssDeclaration[]>,
+  selector: string,
+  property: string,
+): string[] =>
+  (declarations.get(selector) ?? [])
+    .filter((declaration) => declaration.property === property)
+    .map((declaration) => declaration.value);
+
 describe("mobile interactive HTML viewer", () => {
   const mobileOptions = { innerWidth: 390, innerHeight: 844 } as const;
 
@@ -2219,6 +2348,345 @@ describe("mobile interactive HTML viewer", () => {
     browser.getElement("popover-text").value = "Blocked mobile note";
     browser.getElement("popover-submit").dispatch("click");
     expect(browser.getElement("note-popover").popoverOpen).toBe(true);
+  });
+});
+
+describe("dark Ink Soft HTML viewer chrome", () => {
+  const expectedDarkTokens: Readonly<Record<string, string>> = {
+    "--bg": "#212327",
+    "--ink": "#efefef",
+    "--muted": "#a7a7aa",
+    "--subtle": "#8b8b8f",
+    "--line": "rgba(250,250,250,.08)",
+    "--accent": "#fafafa",
+    "--glass": "rgba(36,38,43,.86)",
+    "--surface": "#24262b",
+    "--surface-2": "#27292d",
+    "--card": "#232529",
+    "--field-bg": "#222428",
+    "--line-2": "rgba(250,250,250,.05)",
+    "--hover-tint": "rgba(250,250,250,.055)",
+    "--active-tint": "rgba(250,250,250,.07)",
+    "--on-accent": "#181a1e",
+    "--wait": "#e1aa5d",
+    "--open": "#85a8f3",
+    "--done": "#6d777e",
+    "--selected": "#fafafa",
+    "--selection-fill": "rgba(250,250,250,.045)",
+    "--dot-grid": "rgba(250,250,250,.055)",
+    "--scrim": "rgba(12,13,15,.6)",
+    "--shadow": "rgba(24,26,30,.55)",
+    "--error-bg": "#3a2425",
+    "--error-ink": "#f2b8ac",
+    "--error-line": "rgba(224,138,120,.38)",
+  };
+
+  const requiredDarkDeclarations: ReadonlyArray<
+    readonly [string, string, string]
+  > = [
+    [".stage", "background-color", "var(--bg)"],
+    [".stage", "background-image", "var(--dot-grid)"],
+    ['.plan-svg [data-kind="room"]:hover', "stroke", "var(--selected)"],
+    [".plan-svg .area-selection", "fill", "var(--selection-fill)"],
+    [".plan-svg .area-selection", "stroke", "var(--selected)"],
+    [".float-title", "box-shadow", "0 4px 20px var(--shadow)"],
+    [".project-menu", "background", "var(--surface)"],
+    [".project-option:hover", "background", "var(--hover-tint)"],
+    [".project-option.active", "background", "var(--active-tint)"],
+    [".level-pills", "background", "var(--hover-tint)"],
+    [".level-pills .pill.active", "background", "var(--active-tint)"],
+    [".level-pills .pill.active", "color", "var(--ink)"],
+    [".dock", "box-shadow", "0 8px 30px var(--shadow)"],
+    [".inspector", "background", "var(--glass)"],
+    [".inspector", "box-shadow", "0 12px 40px var(--shadow)"],
+    [".menu", "background", "var(--surface)"],
+    [".menu-item:hover", "background", "var(--hover-tint)"],
+    [".thread:hover", "background", "var(--hover-tint)"],
+    [".thread.active", "background", "var(--surface-2)"],
+    [".dot", "background", "var(--wait)"],
+    [".dot.open", "background", "var(--open)"],
+    [".dot.done", "background", "var(--done)"],
+    [".msg.agent", "border-left", "2px solid rgba(133,168,243,.35)"],
+    [".preview-box", "background", "var(--card)"],
+    [".btn-s.primary", "background", "var(--accent)"],
+    [".btn-s.primary", "color", "var(--on-accent)"],
+    [".btn-s.ghost", "background", "var(--hover-tint)"],
+    [".btn-s.secondary", "background", "var(--surface)"],
+    [".btn-s.secondary", "border", "1px solid var(--line)"],
+    [".btn-s.secondary:hover", "background", "var(--surface-2)"],
+    [".btn-s.secondary:hover", "border-color", "rgba(250,250,250,.28)"],
+    [".status-chip.done", "color", "var(--muted)"],
+    [".status-chip.done svg", "color", "var(--done)"],
+    [".badge.error", "color", "var(--error-ink)"],
+    [".error-banner", "border", "1px solid var(--error-line)"],
+    [".error-banner", "background", "var(--error-bg)"],
+    [".error-banner", "color", "var(--error-ink)"],
+    [".delivery-status", "background", "var(--surface)"],
+    [".history-panel input", "background", "var(--field-bg)"],
+    [".version-item", "background", "var(--card)"],
+    [".confirm-dialog", "background", "var(--scrim)"],
+    [".confirm-card", "background", "var(--card)"],
+    [".confirm-card", "box-shadow", "0 18px 50px var(--shadow)"],
+    [".composer", "background", "var(--surface)"],
+    [".composer input", "background", "var(--field-bg)"],
+    [".watcher-popup", "background", "var(--card)"],
+    [".send", "background", "var(--accent)"],
+    [".send", "color", "var(--on-accent)"],
+    [".send:disabled", "background", "rgba(250,250,250,.14)"],
+    [".send:disabled", "color", "var(--subtle)"],
+    [".popover", "background", "var(--glass)"],
+    [".popover", "box-shadow", "0 12px 40px var(--shadow)"],
+    [".chip", "background", "var(--surface)"],
+    [".chip.active", "background", "var(--accent)"],
+    [".chip.active", "color", "var(--on-accent)"],
+    [".popover textarea", "background", "var(--field-bg)"],
+    [".btn", "background", "var(--surface)"],
+    [".btn:hover", "border-color", "rgba(250,250,250,.28)"],
+    [".btn.primary", "color", "var(--on-accent)"],
+    [".gesture-hint", "box-shadow", "0 6px 24px var(--shadow)"],
+    [".sheet-handle span", "background", "rgba(250,250,250,.22)"],
+    [".dock-btn:active", "background", "rgba(250,250,250,.08)"],
+    [".send:active", "background", "rgba(250,250,250,.08)"],
+  ];
+
+  it("publishes the approved Ink Soft dark chrome tokens and explicit overrides", () => {
+    const html = renderTwo();
+    const darkBlock = darkChromeBlockOf(html);
+    expect(darkBlock).toBeDefined();
+    if (!darkBlock) return;
+    const darkRules = parseNestedStyleRules(darkBlock.prelude, darkBlock.body);
+    const darkDeclarations = declarationsBySelector(darkRules);
+    const darkRootValues = new Map(
+      (darkDeclarations.get(":root") ?? []).map((declaration) => [
+        declaration.property,
+        declaration.value,
+      ]),
+    );
+    for (const [token, value] of Object.entries(expectedDarkTokens)) {
+      expect(darkRootValues.get(token), token).toBe(value);
+      expect(html).toContain(`${token}:${value}`);
+    }
+    expect(darkRootValues.get("color-scheme")).toBe("dark");
+    expect(html).toContain("color-scheme:dark");
+    for (const [selector, property, value] of requiredDarkDeclarations) {
+      const values = darkValueOf(darkDeclarations, selector, property);
+      if (property === "background-image") {
+        expect(values.join(""), `${selector} ${property}`).toContain(value);
+      } else {
+        expect(values, `${selector} ${property}`).toContain(value);
+      }
+    }
+    expect(
+      darkRules.some((rule) =>
+        rule.selectors.some((selector) => selector.includes("focus-visible")),
+      ),
+    ).toBe(false);
+    const lightCss = styleContentOf(html);
+    expect(lightCss).toContain(
+      ".send:focus-visible{outline:2px solid var(--accent);outline-offset:2px}",
+    );
+    expect(lightCss).toContain(
+      "outline:2px solid var(--accent);outline-offset:2px",
+    );
+  });
+
+  it("overrides every light chrome colour literal and token in the dark block", () => {
+    const html = renderTwo();
+    const darkBlock = darkChromeBlockOf(html);
+    expect(darkBlock).toBeDefined();
+    if (!darkBlock) return;
+    const lightRules = lightStyleRulesOf(html);
+    const darkRules = parseNestedStyleRules(darkBlock.prelude, darkBlock.body);
+    const darkDeclarations = declarationsBySelector(darkRules);
+    const lightRoot = lightRules.find((rule) =>
+      rule.selectors.includes(":root"),
+    );
+    const darkRootValues = new Map(
+      (darkDeclarations.get(":root") ?? []).map((declaration) => [
+        declaration.property,
+        declaration.value,
+      ]),
+    );
+    expect(lightRoot).toBeDefined();
+    if (!lightRoot) return;
+    for (const declaration of lightRoot.declarations) {
+      expect(declaration.property).toMatch(/^--/);
+      expect(darkRootValues.get(declaration.property)).toBeDefined();
+      expect(darkRootValues.get(declaration.property)).not.toBe(
+        declaration.value,
+      );
+    }
+    const uncovered: string[] = [];
+    for (const rule of lightRules) {
+      if (rule.selectors.includes(":root")) continue;
+      for (const declaration of rule.declarations) {
+        const literals = colorLiteralsIn(declaration.value);
+        if (literals.length === 0) continue;
+        for (const selector of rule.selectors) {
+          const darkValues = darkValueOf(
+            darkDeclarations,
+            selector,
+            declaration.property,
+          );
+          if (darkValues.length === 0) {
+            uncovered.push(
+              `${selector}{${declaration.property}:${declaration.value}}`,
+            );
+            continue;
+          }
+          for (const literal of literals)
+            if (darkValues.some((value) => value.includes(literal)))
+              uncovered.push(`${selector} keeps light literal ${literal}`);
+        }
+      }
+    }
+    expect(uncovered).toEqual([]);
+    // Transparent hit targets, embedded preview PNG <img> content and user text
+    // are exempt by design; none of them contributes a light CSS colour literal.
+    const darkCss = darkBlock.body;
+    for (const literal of colorLiteralsIn(darkCss))
+      expect(literal.toLowerCase()).not.toMatch(/^#0{3}(?:0{3})?$/);
+    expect(darkCss).not.toMatch(/rgba\(0,\s*0,\s*0/);
+    expect(darkCss).not.toMatch(/rgba\(255,\s*253,\s*251/);
+    expect(darkCss).not.toMatch(/#fffdfb/i);
+    expect(darkCss).not.toMatch(/#fdecea/i);
+    expect(darkCss).not.toMatch(/#f7f5f2/i);
+    expect(darkCss).not.toMatch(/#f5f3ef/i);
+    expect(darkCss).not.toMatch(/#1d1d1f/i);
+    expect(darkCss).not.toMatch(/#fff(?![0-9a-fA-F])/i);
+    expect(darkCss).not.toMatch(/rgba\(29,\s*29,\s*31/);
+    expect(darkCss).not.toMatch(/rgba\(0,\s*113,\s*227/);
+    expect(darkCss).not.toMatch(/rgba\(163,\s*62,\s*38/);
+  });
+
+  it("keeps the light theme rules intact before the additive dark block", () => {
+    const html = renderTwo();
+    const style = styleContentOf(html);
+    expect(style).toContain(
+      ":root{--bg:#F5F3EF;--ink:#1D1D1F;--muted:#6E6E73;--subtle:#86868B;--line:rgba(29,29,31,0.09);--accent:#0071E3;--glass:rgba(255,253,251,0.82)}",
+    );
+    expect(style).toContain(
+      ".msg.agent{border-left:2px solid rgba(0,113,227,0.22)",
+    );
+    expect(style).toContain("background-color:#F7F5F2");
+    expect(style).toContain("background:#FDECEA");
+    expect(style.indexOf(DARK_MEDIA_QUERY)).toBeGreaterThan(
+      style.indexOf(".history-panel input:focus-visible"),
+    );
+    expect(
+      lightStyleRulesOf(html).some((rule) => rule.selectors.includes(":root")),
+    ).toBe(true);
+  });
+
+  it("carries the same dark chrome and render-owned dark plan CSS in offline, served single-plan, served registry and technical HTML", () => {
+    const plan = groundPlan();
+    const offline = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    const servedSingle = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/assets/",
+      apiBase: "/api/comments",
+      versionsApi: "/api/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+    });
+    const servedRegistry = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/projects/dom/assets/",
+      apiBase: "/api/projects/dom/comments",
+      versionsApi: "/api/projects/dom/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+      projects: [
+        { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+    });
+    const technical = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "technical",
+      served: false,
+      assetsBase: "./",
+    });
+    const documents = [offline, servedSingle, servedRegistry, technical];
+    const chromeCss = documents.map(darkChromeCssOf);
+    const planCss = documents.map(darkPlanCssOf);
+    for (const html of documents) {
+      expect(darkStyleBlocksOf(html)).toHaveLength(2);
+      expect(darkChromeCssOf(html)).not.toBe("");
+      expect(darkPlanCssOf(html)).not.toBe("");
+      expect(html).not.toContain("innerHTML");
+      expect(html).not.toContain("localStorage");
+      expect(html).not.toContain("https://");
+      expect(html.match(/<script\b/g)).toHaveLength(2);
+    }
+    expect(new Set(chromeCss).size).toBe(1);
+    expect(new Set(planCss).size).toBe(1);
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="plan-background"]{fill:#212327}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="wall"],[data-theme-role~="wall-virtual"]{stroke:#d8d8d8}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="technical-door-stroke"]{stroke:#85a8f3}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="technical-door-fill"]{fill:#85a8f3}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="window-stroke"]{stroke:#7c9dac}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="opening-cut"]{stroke:#212327}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="label-primary"]{fill:#e9e9e9}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="label-halo"]{stroke:#212327}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="technical-object-stroke"]{stroke:#8b8b8f}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="technical-clearance"]{stroke:#6d777e}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="technical-dimension-line"]{stroke:#8b8b8f}',
+    );
+    expect(planCss[0]).toContain(
+      '[data-theme-role~="technical-dimension-text"]{fill:#8b8b8f}',
+    );
+    expect(technical).toContain('data-theme-role="technical-door-stroke"');
+    expect(technical).toContain('data-theme-role="opening-cut"');
+    expect(technical).toMatch(/data-theme-role="[^"]*\blabel-primary\b[^"]*"/);
+    expect(technical).toContain('data-theme-role="technical-object-stroke"');
+  });
+
+  it("keeps theme switching CSS-only without a toggle, new script, storage or external URLs", () => {
+    const html = renderTwo();
+    expect(html).not.toContain("innerHTML");
+    expect(html).not.toContain("localStorage");
+    expect(html).not.toContain("https://");
+    expect(html.match(/<script\b/g)).toHaveLength(2);
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)]
+      .map((match) => match[1] ?? "")
+      .join("");
+    expect(scripts).not.toContain("prefers-color-scheme");
+    expect(html).not.toMatch(
+      /theme-toggle|theme-switch|data-theme-toggle|id="theme"/i,
+    );
   });
 });
 
