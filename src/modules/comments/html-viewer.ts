@@ -1513,7 +1513,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     var id = node.getAttribute("data-id");
     var rawRoomIds = node.getAttribute("data-room-ids");
     var levelIdAttr = node.getAttribute("data-level-id") || levelId;
-    popoverTitle.textContent = kind + " note";
+    popoverTitle.textContent = "";
     popoverText.placeholder = "Write a note about this item…";
     if (kind === "room" && rawRoomIds && rawRoomIds.split(",").length > 1) {
       var roomIds = rawRoomIds.split(",").filter(Boolean);
@@ -1549,7 +1549,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     resetAreaComposer();
     popoverChips.textContent = "";
     pendingTarget = { kind: "plan" };
-    popoverTitle.textContent = "Plan note";
+    popoverTitle.textContent = "";
     popoverText.placeholder = "Write a note about the plan…";
     popoverSubmit.disabled = false;
     var box = trigger.getBoundingClientRect();
@@ -2583,7 +2583,7 @@ ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" a
 <div id="popover-chips" class="chips"></div>
 <textarea id="popover-text" rows="3" aria-label="Note text"></textarea>
 ${watcherPopup("note", input.served)}
-<div class="row"><button id="popover-submit" type="button" class="btn primary">Add note</button><button id="popover-cancel" type="button" class="btn">Cancel</button></div>
+<div class="row"><button id="popover-submit" type="button" class="btn primary">Add</button><button id="popover-cancel" type="button" class="btn">Cancel</button></div>
 </div>
 </div>
 <script type="application/json" id="house-plan-state">${escapeJsonForScript(state)}</script>

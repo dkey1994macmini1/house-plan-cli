@@ -926,6 +926,8 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(html).toContain("<h2>Comments</h2>");
     expect(html).toContain('aria-label="New comment"');
     expect(html).not.toContain(">New note</button>");
+    expect(html).toContain(">Add</button>");
+    expect(html).not.toContain(">Add note</button>");
     expect(html).toContain('popover="manual"');
     expect(html).toContain("showPopover");
     expect(html).toContain("textContent");
@@ -1178,7 +1180,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     svg.dispatch("pointerdown", { ...start, button: 0 });
     svg.dispatch("pointerup", start);
     svg.dispatch("click", click);
-    expect(elements.get("popover-title")?.textContent).toBe("room note");
+    expect(elements.get("popover-title")?.textContent).toBe("");
     expect(svg.capturedPointers).toEqual([]);
     elements.get("popover-cancel")?.dispatch("click");
 
@@ -2110,7 +2112,7 @@ describe("mobile interactive HTML viewer", () => {
       clientX: 104,
       clientY: 103,
     });
-    expect(elements.get("popover-title")?.textContent).toBe("room note");
+    expect(elements.get("popover-title")?.textContent).toBe("");
     expect(elements.get("note-popover")?.popoverOpen).toBe(true);
     expect(svg.children[0]?.children).toHaveLength(0);
     elements.get("popover-cancel")?.dispatch("click");
@@ -2312,7 +2314,7 @@ describe("mobile interactive HTML viewer", () => {
       clientY: 150,
       target,
     });
-    expect(getElement("popover-title").textContent).toBe("room note");
+    expect(getElement("popover-title").textContent).toBe("");
     const chips = getElement("popover-chips");
     expect(chips.children).toHaveLength(2);
     expect(collectText(chips)).toContain("living");
@@ -5225,11 +5227,11 @@ describe("area note drawing composer and thread attachments", () => {
       clientY: 100,
       target: { closest: () => room },
     });
-    expect(elements.get("popover-title")?.textContent).toBe("room note");
+    expect(elements.get("popover-title")?.textContent).toBe("");
     expect(composer?.hidden).toBe(true);
     elements.get("popover-cancel")?.dispatch("click");
     elements.get("new-note")?.dispatch("click");
-    expect(elements.get("popover-title")?.textContent).toBe("Plan note");
+    expect(elements.get("popover-title")?.textContent).toBe("");
     expect(composer?.hidden).toBe(true);
     expect(elements.get("popover-title")?.textContent).not.toContain(
       "Area note",

@@ -2512,7 +2512,7 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.8.7";
+const cliVersion = "0.9.0";
 
 const furnitureListCommand = Command.make(
   "list",
