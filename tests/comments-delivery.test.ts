@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -1004,6 +1005,185 @@ describe("loopback comments serve", () => {
     } finally {
       watcher.close();
       wrongScope.close();
+      await server.close();
+    }
+  });
+});
+
+describe("area drawing comments over HTTP", () => {
+  const setup = async () => {
+    const directory = await makeTempDirectory("house-plan-area-http-");
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const server = await startCommentsServer({
+      paths,
+      versions: versionsServicePort,
+      port: 0,
+    });
+    return { directory, planPath, plan, paths, server };
+  };
+
+  it("rasterizes POST /api/comments drawings into note PNGs and serves them as image/png", async () => {
+    const { plan, paths, server } = await setup();
+    const watcher = new WatcherRegistration(paths, server.port);
+    try {
+      await watcher.heartbeat(new AbortController().signal);
+      const levelId = plan.levels[0]?.id ?? "";
+      const boundsCm = { x: 100, y: 100, width: 300, height: 200 };
+      const drawing = {
+        strokes: [
+          {
+            points: [
+              { x: 150, y: 140 },
+              { x: 220, y: 180 },
+            ],
+          },
+        ],
+      };
+      const created = await send(server.port, "/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          target: { kind: "area", levelId, boundsCm },
+          text: "Mark this crack",
+          author: "owner",
+          drawing,
+        }),
+      });
+      expect(created.status, created.body).toBe(201);
+      const body = JSON.parse(created.body) as {
+        ok: boolean;
+        data: {
+          thread: {
+            id: string;
+            messages: Array<{
+              text: string;
+              attachment?: string;
+              drawing?: unknown;
+            }>;
+          };
+          threads: unknown[];
+        };
+      };
+      expect(body.ok).toBe(true);
+      const message = body.data.thread.messages[0];
+      expect(message?.text).toBe("Mark this crack");
+      expect(message?.drawing).toEqual(drawing);
+      expect(message?.attachment).toMatch(
+        /^note-[A-Za-z0-9_-]+-[A-Za-z0-9_-]+-[a-f0-9]{16}\.png$/u,
+      );
+      const attachment = message?.attachment ?? "";
+      const assetPath = join(paths.assetsDir, attachment);
+      expect(existsSync(assetPath)).toBe(true);
+      const assetBytes = await readFile(assetPath);
+      expect(assetBytes.subarray(0, 8).toString("hex")).toBe(
+        "89504e470d0a1a0a",
+      );
+      expect(assetBytes.readUInt32BE(16)).toBe(1200);
+      const served = await send(server.port, `/api/assets/${attachment}`);
+      expect(served.status).toBe(200);
+      expect(String(served.headers["content-type"])).toBe("image/png");
+      expect(served.raw.equals(assetBytes)).toBe(true);
+      const sidecar = await loadSidecarFile(paths.sidecarPath);
+      expect(sidecar.threads[0]?.messages[0]?.attachment).toBe(attachment);
+      expect(sidecar.threads[0]?.messages[0]?.drawing).toEqual(drawing);
+
+      const preview = await send(server.port, "/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          target: { kind: "area", levelId, boundsCm },
+          text: "Clean area preview",
+          author: "owner",
+        }),
+      });
+      expect(preview.status, preview.body).toBe(201);
+      const previewBody = JSON.parse(preview.body) as {
+        data: {
+          thread: { messages: Array<{ attachment?: string }> };
+        };
+      };
+      const previewAttachment =
+        previewBody.data.thread.messages[0]?.attachment ?? "";
+      expect(previewAttachment).toMatch(/^note-/u);
+      expect(existsSync(join(paths.assetsDir, previewAttachment))).toBe(true);
+      expect(previewAttachment).not.toBe(attachment);
+    } finally {
+      watcher.close();
+      await server.close();
+    }
+  });
+
+  it("rejects invalid or oversized drawings with 400 invalid_input without writing assets", async () => {
+    const { plan, paths, server } = await setup();
+    const watcher = new WatcherRegistration(paths, server.port);
+    try {
+      await watcher.heartbeat(new AbortController().signal);
+      const levelId = plan.levels[0]?.id ?? "";
+      const boundsCm = { x: 100, y: 100, width: 300, height: 200 };
+      const post = (drawing: unknown, target?: unknown) =>
+        send(server.port, "/api/comments", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: "create",
+            target: target ?? { kind: "area", levelId, boundsCm },
+            text: "Bad drawing",
+            author: "owner",
+            drawing,
+          }),
+        });
+      const outOfBounds = await post({
+        strokes: [{ points: [{ x: 700, y: 140 }] }],
+      });
+      expect(outOfBounds.status).toBe(400);
+      expect(JSON.parse(outOfBounds.body)).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
+      const oversized = await post({
+        strokes: Array.from({ length: 101 }, () => ({
+          points: [{ x: 150, y: 150 }],
+        })),
+      });
+      expect(oversized.status).toBe(400);
+      expect(JSON.parse(oversized.body)).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
+      const tooManyPoints = await post({
+        strokes: [
+          {
+            points: Array.from({ length: 2001 }, () => ({ x: 150, y: 150 })),
+          },
+        ],
+      });
+      expect(tooManyPoints.status).toBe(400);
+      expect(JSON.parse(tooManyPoints.body)).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
+      const nonArea = await post(
+        { strokes: [{ points: [{ x: 150, y: 150 }] }] },
+        { kind: "plan" },
+      );
+      expect(nonArea.status).toBe(400);
+      expect(JSON.parse(nonArea.body)).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
+      expect(
+        existsSync(paths.sidecarPath)
+          ? await loadSidecarFile(paths.sidecarPath)
+          : { threads: [] },
+      ).toMatchObject({ threads: [] });
+      expect(existsSync(paths.assetsDir)).toBe(false);
+    } finally {
+      watcher.close();
       await server.close();
     }
   });

@@ -5,12 +5,21 @@ import { runInNewContext } from "node:vm";
 import * as Either from "effect/Either";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  areaStrokeAttributes,
+  areaStrokeOptionsForBounds,
+} from "../src/modules/comments/area-note-renderer.js";
+import {
   type CommentThread,
   createThread,
   emptySidecar,
   renderHtmlDocument,
   renderHtmlToFile,
 } from "../src/modules/comments/index.js";
+import {
+  type FreehandStrokeOptions,
+  perfectFreehandBrowserSource,
+  strokeToSvgPath,
+} from "../src/modules/comments/perfect-freehand.js";
 import {
   MessageIdSchema,
   ProposalIdSchema,
@@ -127,6 +136,7 @@ class FakeSvgElement {
   }
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value);
+    if (name === "class") this.className = value;
   }
   getAttribute(name: string): string | null {
     return this.attributes.get(name) ?? null;
@@ -182,14 +192,77 @@ class FakeSvgElement {
   getScreenCTM() {
     const box = parseViewBoxAttribute(this.getAttribute("viewBox"));
     const rect = this.getBoundingClientRect();
+    const preserve =
+      this.getAttribute("preserveAspectRatio") ?? "xMidYMid meet";
+    const meet = preserve.includes("meet");
+    const scaleX = rect.width / box.width;
+    const scaleY = rect.height / box.height;
+    const uniformScale = meet ? Math.min(scaleX, scaleY) : undefined;
+    const offsetX =
+      uniformScale === undefined
+        ? 0
+        : (rect.width - box.width * uniformScale) / 2;
+    const offsetY =
+      uniformScale === undefined
+        ? 0
+        : (rect.height - box.height * uniformScale) / 2;
     return {
       inverse: () => ({
-        apply: (screenX: number, screenY: number) => ({
-          x: box.x + ((screenX - rect.left) / rect.width) * box.width,
-          y: box.y + ((screenY - rect.top) / rect.height) * box.height,
-        }),
+        apply: (screenX: number, screenY: number) =>
+          uniformScale === undefined
+            ? {
+                x: box.x + ((screenX - rect.left) / rect.width) * box.width,
+                y: box.y + ((screenY - rect.top) / rect.height) * box.height,
+              }
+            : {
+                x: box.x + (screenX - rect.left - offsetX) / uniformScale,
+                y: box.y + (screenY - rect.top - offsetY) / uniformScale,
+              },
       }),
     };
+  }
+  cloneNode(deep = false): FakeSvgElement {
+    const copy = new FakeSvgElement(this.tagName);
+    copy.className = this.className;
+    copy.src = this.src;
+    copy.value = this.value;
+    copy.placeholder = this.placeholder;
+    copy.disabled = this.disabled;
+    copy.hidden = this.hidden;
+    copy.type = this.type;
+    copy.textContent = this.textContent;
+    for (const [name, value] of this.attributes) copy.setAttribute(name, value);
+    if (deep)
+      for (const child of this.children)
+        copy.appendChild(child.cloneNode(true));
+    return copy;
+  }
+  querySelectorAll(selector: string): FakeSvgElement[] {
+    const selectors = selector
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    const matches = (node: FakeSvgElement, simple: string): boolean => {
+      if (simple.startsWith("."))
+        return node.className.split(/\s+/).includes(simple.slice(1));
+      if (simple.startsWith("#"))
+        return node.getAttribute("id") === simple.slice(1);
+      if (simple.startsWith("[")) {
+        const attr = simple.slice(1, -1);
+        return node.getAttribute(attr) !== null;
+      }
+      return node.tagName === simple;
+    };
+    const found: FakeSvgElement[] = [];
+    const walk = (node: FakeSvgElement) => {
+      for (const child of node.children) {
+        if (selectors.some((simple) => matches(child, simple)))
+          found.push(child);
+        walk(child);
+      }
+    };
+    walk(this);
+    return found;
   }
   setPointerCapture(pointerId: number) {
     this.capturedPointers.push(pointerId);
@@ -222,6 +295,7 @@ const runViewerScript = (
     innerHeight?: number;
     visualViewport?: { height: number; offsetTop?: number };
     plan?: HousePlan;
+    levelName?: string;
     assetsBase?: string;
     apiBase?: string;
     versionsApi?: string;
@@ -252,6 +326,9 @@ const runViewerScript = (
     style: "presentation",
     served: options.served ?? false,
     assetsBase: options.assetsBase ?? "./",
+    ...(options.levelName !== undefined
+      ? { levelName: options.levelName }
+      : {}),
     ...(options.apiBase !== undefined ? { apiBase: options.apiBase } : {}),
     ...(options.versionsApi !== undefined
       ? { versionsApi: options.versionsApi }
@@ -274,13 +351,17 @@ const runViewerScript = (
     >;
   })();
   const levelId = plan.levels[0]?.id ?? "";
+  const renderedLevels =
+    options.levelName !== undefined
+      ? plan.levels.filter((level) => level.name === options.levelName)
+      : plan.levels;
   const state = {
     ...embeddedState,
     planRevision: plan.revision,
     served: options.served ?? false,
     assetsBase: options.assetsBase ?? "./",
     ...(options.apiBase !== undefined ? { apiBase: options.apiBase } : {}),
-    levels: plan.levels.map((level) => ({
+    levels: renderedLevels.map((level) => ({
       id: level.id,
       name: level.name,
       order: level.order,
@@ -329,6 +410,13 @@ const runViewerScript = (
     "popover-title",
     "popover-chips",
     "popover-text",
+    "area-composer",
+    "area-preview",
+    "area-preview-crop",
+    "area-draw",
+    "area-badge",
+    "area-undo",
+    "area-hint",
     "note-watcher-popup",
     "reply-watcher-popup",
     "watcher-status",
@@ -368,8 +456,12 @@ const runViewerScript = (
     createElement: (tagName: string) => new FakeSvgElement(tagName),
     createElementNS: (_namespace: string, tagName: string) =>
       new FakeSvgElement(tagName),
-    querySelector: (selector: string) =>
-      selector.startsWith(".level-view") ? view : null,
+    querySelector: (selector: string) => {
+      if (!selector.startsWith(".level-view")) return null;
+      const match = selector.match(/data-level-id="([^"]+)"/);
+      if (match && match[1] !== view.getAttribute("data-level-id")) return null;
+      return view;
+    },
     querySelectorAll: (selector: string) =>
       selector === ".plan-svg" ? [svg] : [],
     execCommand: () => true,
@@ -1087,9 +1179,8 @@ describe("self-contained Apple HIG Deference HTML document", () => {
 
     svg.dispatch("pointerup", end);
     svg.dispatch("click", click);
-    expect(elements.get("popover-title")?.textContent).toBe(
-      "Area note (20x30 cm)",
-    );
+    expect(elements.get("popover-title")?.textContent).toBe("");
+    expect(elements.get("area-badge")?.textContent).toBe("20x30 cm");
     expect(svg.children[0]?.children).toHaveLength(0);
     getElement("popover-text").value = "Area feedback";
     elements.get("popover-submit")?.dispatch("click");
@@ -2017,9 +2108,8 @@ describe("mobile interactive HTML viewer", () => {
       clientX: 130,
       clientY: 140,
     });
-    expect(elements.get("popover-title")?.textContent).toBe(
-      "Area note (30x40 cm)",
-    );
+    expect(elements.get("popover-title")?.textContent).toBe("");
+    expect(elements.get("area-badge")?.textContent).toBe("30x40 cm");
     expect(svg.children[0]?.children).toHaveLength(0);
     elements.get("popover-cancel")?.dispatch("click");
 
@@ -2407,9 +2497,8 @@ describe("mobile interactive HTML viewer", () => {
       clientX: 130,
       clientY: -80,
     });
-    expect(getElement("popover-title").textContent).toBe(
-      "Area note (30x20 cm)",
-    );
+    expect(getElement("popover-title").textContent).toBe("");
+    expect(getElement("area-badge").textContent).toBe("30x20 cm");
     getElement("popover-text").value = "Touch area note";
     getElement("popover-submit").dispatch("click");
     getElement("copy-json").dispatch("click");
@@ -4322,5 +4411,973 @@ describe("registry-mode project switcher and identity", () => {
     browser.getElement("reply-send").dispatch("click");
     await tick();
     expect(urls.at(-1)).toBe("/api/projects/dom/comments");
+  });
+});
+
+describe("area note drawing composer and thread attachments", () => {
+  const tick = async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
+  const openAreaDrag = (
+    svg: FakeSvgElement,
+    from: { clientX: number; clientY: number },
+    to: { clientX: number; clientY: number },
+  ) => {
+    const start = { ...from, pointerId: 41, button: 0 };
+    svg.dispatch("pointerdown", start);
+    svg.dispatch("pointermove", { ...start, ...to });
+    svg.dispatch("pointerup", { ...start, ...to });
+  };
+
+  it("embeds vendored MIT perfect-freehand, the area preview composer and a 44px undo control in both themes", () => {
+    const html = renderTwo();
+    expect(html).toContain("perfect-freehand v1.2.2");
+    expect(html).toContain("MIT License");
+    expect(html).toContain("Copyright (c) 2021 Stephen Ruiz Ltd");
+    for (const id of [
+      "area-composer",
+      "area-preview",
+      "area-preview-crop",
+      "area-draw",
+      "area-badge",
+      "area-undo",
+      "area-hint",
+    ])
+      expect(html).toContain(`id="${id}"`);
+    expect(html).toContain("Draw on the preview to mark changes");
+    expect(html).toContain('aria-label="Undo last stroke"');
+    const lightDeclarations = declarationsBySelector(lightStyleRulesOf(html));
+    const declarationsOf = (selector: string, property: string) =>
+      darkValueOf(lightDeclarations, selector, property);
+    expect(declarationsOf(".area-draw", "position")).toContain("absolute");
+    expect(declarationsOf(".area-draw", "touch-action")).toContain("none");
+    expect(declarationsOf(".area-preview", "touch-action")).toContain("none");
+    const minimumPx = (selector: string, property: string): number[] =>
+      declarationsOf(selector, property).map((value) =>
+        Number.parseFloat(value),
+      );
+    expect(
+      minimumPx(".area-undo", "min-height").some((value) => value >= 44),
+    ).toBe(true);
+    expect(
+      minimumPx(".area-undo", "min-width").some((value) => value >= 44),
+    ).toBe(true);
+    const previewMaxHeight = declarationsOf(".area-preview", "max-height");
+    expect(previewMaxHeight.length).toBeGreaterThan(0);
+    expect(previewMaxHeight.some((value) => value.includes("vh"))).toBe(true);
+    expect(declarationsOf(".note-attachment", "overflow")).toContain("hidden");
+    const darkBlock = darkChromeBlockOf(html);
+    expect(darkBlock?.body).toContain(".area-preview");
+    expect(darkBlock?.body).toContain(".area-undo");
+    expect(html).not.toContain("innerHTML");
+    expect(html).not.toContain("https://");
+    expect(html.match(/<script\b/g)).toHaveLength(2);
+  });
+
+  it("inlines every browser stroke function the viewer calls", () => {
+    const browser = runInNewContext(
+      `${perfectFreehandBrowserSource()}\n${areaStrokeOptionsForBounds.toString()}\n;({ strokeToSvgPath: strokeToSvgPath, areaStrokeOptionsForBounds: areaStrokeOptionsForBounds });`,
+      {},
+    ) as {
+      strokeToSvgPath: typeof strokeToSvgPath;
+      areaStrokeOptionsForBounds: typeof areaStrokeOptionsForBounds;
+    };
+    const points = [
+      { x: 80, y: -100 },
+      { x: 90, y: -110 },
+      { x: 100, y: -120 },
+    ];
+    const bounds = { width: 20, height: 30 };
+    const options = areaStrokeOptionsForBounds(bounds);
+    expect(browser.areaStrokeOptionsForBounds(bounds)).toEqual(options);
+    const optionVariants: FreehandStrokeOptions[] = [
+      options,
+      { size: 8, thinning: 0, smoothing: 0, streamline: 0, last: false },
+      {
+        size: 12,
+        thinning: 0.9,
+        smoothing: 0.2,
+        streamline: 0.8,
+        simulatePressure: false,
+        easing: (pressure: number) => pressure * pressure,
+        last: true,
+      },
+      {
+        size: 10,
+        thinning: 0.4,
+        start: { cap: false, taper: false },
+        end: { cap: true, taper: false },
+      },
+      {
+        size: 10,
+        thinning: 0.4,
+        start: {
+          cap: true,
+          taper: true,
+          easing: (distance: number) => distance,
+        },
+        end: {
+          cap: false,
+          taper: true,
+          easing: (distance: number) => distance,
+        },
+      },
+    ];
+    const firstPoint = points[0] ?? { x: 0, y: 0 };
+    const secondPoint = points[1] ?? { x: 0, y: 0 };
+    const pointSets = [[firstPoint], [firstPoint, secondPoint], points];
+    for (const pointSet of pointSets)
+      for (const variant of optionVariants)
+        expect(browser.strokeToSvgPath(pointSet, variant)).toBe(
+          strokeToSvgPath(pointSet, variant),
+        );
+    const html = renderTwo();
+    expect(html).toContain(JSON.stringify(areaStrokeAttributes));
+  });
+
+  it("replaces the area title with an exact-crop cloned preview while non-area popovers stay unchanged", () => {
+    const { svg, elements } = runViewerScript();
+    const geometry = new FakeSvgElement("g");
+    geometry.setAttribute("class", "face-floor");
+    geometry.setAttribute("data-room-ids", "r-living");
+    const label = new FakeSvgElement("text");
+    label.textContent = "living";
+    geometry.appendChild(label);
+    svg.appendChild(geometry);
+    openAreaDrag(
+      svg,
+      { clientX: 100, clientY: 100 },
+      { clientX: 80, clientY: 130 },
+    );
+    expect(elements.get("note-popover")?.popoverOpen).toBe(true);
+    expect(elements.get("popover-title")?.textContent).toBe("");
+    const composer = elements.get("area-composer");
+    expect(composer?.hidden).toBe(false);
+    const crop = elements.get("area-preview-crop");
+    expect(crop?.children).toHaveLength(1);
+    const clone = crop?.children[0];
+    expect(clone?.tagName).toBe("svg");
+    expect(clone?.getAttribute("class")).toBe("area-preview-svg");
+    expect(clone?.getAttribute("viewBox")).toBe("80 100 20 30");
+    expect(clone && findClass(clone, "face-floor")).toBeTruthy();
+    expect(clone && findTag(clone, "text")?.textContent).toBe("living");
+    expect(elements.get("area-draw")?.getAttribute("viewBox")).toBe(
+      "80 100 20 30",
+    );
+    expect(elements.get("area-badge")?.textContent).toBe("20x30 cm");
+    expect(elements.get("area-hint")?.hidden).toBe(false);
+    expect(elements.get("area-undo")?.disabled).toBe(true);
+    expect(elements.get("area-preview")?.style.aspectRatio).toBe("20 / 30");
+    elements.get("popover-cancel")?.dispatch("click");
+    expect(composer?.hidden).toBe(true);
+
+    const room = new FakeSvgElement("g");
+    room.setAttribute("data-kind", "room");
+    room.setAttribute("data-id", "r-living");
+    svg.containsResult = true;
+    svg.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 100,
+      pointerId: 42,
+      button: 0,
+    });
+    svg.dispatch("pointerup", {
+      clientX: 100,
+      clientY: 100,
+      pointerId: 42,
+    });
+    svg.dispatch("click", {
+      clientX: 100,
+      clientY: 100,
+      target: { closest: () => room },
+    });
+    expect(elements.get("popover-title")?.textContent).toBe("room note");
+    expect(composer?.hidden).toBe(true);
+    elements.get("popover-cancel")?.dispatch("click");
+    elements.get("new-note")?.dispatch("click");
+    expect(elements.get("popover-title")?.textContent).toBe("Plan note");
+    expect(composer?.hidden).toBe(true);
+    expect(elements.get("popover-title")?.textContent).not.toContain(
+      "Area note",
+    );
+  });
+
+  it("draws perfect-freehand paths with pointer capture, undoes only the last stroke and exports bounded drawing coordinates offline", () => {
+    const { svg, getElement } = runViewerScript();
+    openAreaDrag(
+      svg,
+      { clientX: 100, clientY: 100 },
+      { clientX: 80, clientY: 130 },
+    );
+    const draw = getElement("area-draw");
+    draw.dispatch("pointerdown", {
+      pointerId: 51,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 350,
+      clientY: 250,
+    });
+    expect(draw.capturedPointers).toEqual([51]);
+    draw.dispatch("pointermove", {
+      pointerId: 51,
+      pointerType: "mouse",
+      clientX: 420,
+      clientY: 300,
+    });
+    draw.dispatch("pointermove", {
+      pointerId: 51,
+      pointerType: "mouse",
+      clientX: 500,
+      clientY: 350,
+    });
+    draw.dispatch("pointerup", {
+      pointerId: 51,
+      pointerType: "mouse",
+      clientX: 500,
+      clientY: 350,
+    });
+    expect(draw.children).toHaveLength(1);
+    expect(draw.children[0]?.tagName).toBe("path");
+    expect(draw.children[0]?.getAttribute("d")).toMatch(/^M[^Z]+Z$/);
+    expect(draw.children[0]?.getAttribute("fill")).toBe("#E67E22");
+    expect(draw.children[0]?.getAttribute("class")).toBe("area-stroke");
+    expect(draw.children[0]?.getAttribute("fill-rule")).toBe(
+      areaStrokeAttributes.fillRule,
+    );
+    expect(getElement("area-hint").hidden).toBe(true);
+    expect(getElement("area-undo").disabled).toBe(false);
+
+    draw.dispatch("pointerdown", {
+      pointerId: 52,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 350,
+      clientY: 250,
+    });
+    draw.dispatch("pointermove", {
+      pointerId: 52,
+      pointerType: "mouse",
+      clientX: 400,
+      clientY: 280,
+    });
+    draw.dispatch("pointerup", {
+      pointerId: 52,
+      pointerType: "mouse",
+      clientX: 400,
+      clientY: 280,
+    });
+    expect(draw.children).toHaveLength(2);
+    getElement("area-undo").dispatch("click");
+    expect(draw.children).toHaveLength(1);
+    getElement("area-undo").dispatch("click");
+    expect(draw.children).toHaveLength(0);
+    expect(getElement("area-undo").disabled).toBe(true);
+    expect(getElement("area-hint").hidden).toBe(false);
+
+    draw.dispatch("pointerdown", {
+      pointerId: 53,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 350,
+      clientY: 250,
+    });
+    draw.dispatch("pointermove", {
+      pointerId: 53,
+      pointerType: "mouse",
+      clientX: 560,
+      clientY: 380,
+    });
+    draw.dispatch("pointerup", {
+      pointerId: 53,
+      pointerType: "mouse",
+      clientX: 560,
+      clientY: 380,
+    });
+    getElement("popover-text").value = "Drawn area note";
+    getElement("popover-submit").dispatch("click");
+    getElement("copy-json").dispatch("click");
+    const exported = JSON.parse(getElement("export-fallback").value) as {
+      threads: Array<{
+        target: { kind: string; boundsCm?: Record<string, number> };
+        messages: Array<{
+          drawing?: {
+            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
+          };
+        }>;
+      }>;
+    };
+    const thread = exported.threads[0];
+    expect(thread?.target.kind).toBe("area");
+    const drawing = thread?.messages[0]?.drawing;
+    expect(drawing?.strokes).toHaveLength(1);
+    const points = drawing?.strokes[0]?.points ?? [];
+    expect(points.length).toBeGreaterThanOrEqual(2);
+    for (const point of points) {
+      expect(Number.isFinite(point.x)).toBe(true);
+      expect(Number.isFinite(point.y)).toBe(true);
+      expect(point.x).toBeGreaterThanOrEqual(80);
+      expect(point.x).toBeLessThanOrEqual(100);
+      expect(point.y).toBeGreaterThanOrEqual(-130);
+      expect(point.y).toBeLessThanOrEqual(-100);
+    }
+    const body = getElement("drawer-body");
+    const card = body.children.find(
+      (child) => child.getAttribute("data-thread-id") !== null,
+    );
+    expect(card).toBeTruthy();
+    if (!card) return;
+    const preview = findClass(card, "area-preview");
+    expect(preview).toBeTruthy();
+    expect(findTag(card, "img")).toBeUndefined();
+    const previewClone = preview ? findTag(preview, "svg") : undefined;
+    expect(previewClone?.getAttribute("viewBox")).toBe("80 100 20 30");
+    const strokePath = findClass(card, "area-stroke");
+    expect(strokePath?.tagName).toBe("path");
+    expect(strokePath?.getAttribute("d")).toMatch(/^M/);
+  });
+
+  it("maps area draw pointer coordinates through xMidYMid meet letterboxing", () => {
+    const { svg, getElement } = runViewerScript();
+    openAreaDrag(
+      svg,
+      { clientX: 100, clientY: 100 },
+      { clientX: 80, clientY: 130 },
+    );
+    const draw = getElement("area-draw");
+    draw.dispatch("pointerdown", {
+      pointerId: 61,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 420,
+      clientY: 300,
+    });
+    draw.dispatch("pointerup", {
+      pointerId: 61,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 420,
+      clientY: 300,
+    });
+    getElement("popover-text").value = "Letterboxed area note";
+    getElement("popover-submit").dispatch("click");
+    getElement("copy-json").dispatch("click");
+    const exported = JSON.parse(getElement("export-fallback").value) as {
+      threads: Array<{
+        messages: Array<{
+          drawing?: {
+            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
+          };
+        }>;
+      }>;
+    };
+    const points =
+      exported.threads[0]?.messages[0]?.drawing?.strokes[0]?.points ?? [];
+    expect(points[0]).toEqual({ x: 94.2, y: -118 });
+  });
+
+  it("renders live previews for all 31 offline area cards without a cap", () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const messages = Array.from({ length: 31 }, (_, index) => ({
+      id: MessageIdSchema.make(`preview-message-${index}`),
+      author: "owner" as const,
+      createdAt: timestamp,
+      text: `Area note ${index}`,
+      drawing: {
+        strokes: [
+          {
+            points: [
+              { x: 10, y: 10 },
+              { x: 20, y: 20 },
+            ],
+          },
+        ],
+      },
+    }));
+    const threads: CommentThread[] = [
+      {
+        id: ThreadIdSchema.make("preview-thread"),
+        status: "open",
+        target: {
+          kind: "area",
+          levelId,
+          boundsCm: { x: 0, y: 0, width: 100, height: 100 },
+          elements: [],
+        },
+        messages,
+        proposals: [],
+        planRevision: plan.revision,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+    ];
+    const { getElement } = runViewerScript({ plan, threads });
+    const body = getElement("drawer-body");
+    expect(findAllClass(body, "area-preview")).toHaveLength(31);
+    for (const index of [0, 29, 30])
+      expect(collectText(body)).toContain(`Area note ${index}`);
+  });
+
+  it("sends bounded drawing strokes on served area note submission", async () => {
+    const tasks: Array<() => void> = [];
+    const posts: Array<Record<string, unknown>> = [];
+    const browser = runViewerScript({
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          posts.push(JSON.parse(init.body) as Record<string, unknown>);
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: 1,
+              eventSeq: 1,
+              watcherConnected: true,
+              watcherDeliveredSeq: null,
+              threads: [],
+              thread: { id: "area-created" },
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: 1,
+            eventSeq: 0,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    await tick();
+    openAreaDrag(
+      browser.svg,
+      { clientX: 100, clientY: 100 },
+      { clientX: 80, clientY: 130 },
+    );
+    const draw = browser.getElement("area-draw");
+    draw.dispatch("pointerdown", {
+      pointerId: 71,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 350,
+      clientY: 250,
+    });
+    draw.dispatch("pointermove", {
+      pointerId: 71,
+      pointerType: "mouse",
+      clientX: 420,
+      clientY: 300,
+    });
+    draw.dispatch("pointerup", {
+      pointerId: 71,
+      pointerType: "mouse",
+      clientX: 420,
+      clientY: 300,
+    });
+    browser.getElement("popover-text").value = "Served drawn area";
+    browser.getElement("popover-submit").dispatch("click");
+    await tick();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({
+      action: "create",
+      text: "Served drawn area",
+      author: "owner",
+      target: {
+        kind: "area",
+        boundsCm: { x: 80, y: -130, width: 20, height: 30 },
+      },
+    });
+    const drawing = posts[0]?.drawing as {
+      strokes: Array<{ points: Array<{ x: number; y: number }> }>;
+    };
+    expect(drawing.strokes).toHaveLength(1);
+    expect(drawing.strokes[0]?.points.length).toBeGreaterThanOrEqual(2);
+    for (const point of drawing.strokes[0]?.points ?? []) {
+      expect(point.x).toBeGreaterThanOrEqual(80);
+      expect(point.x).toBeLessThanOrEqual(100);
+      expect(point.y).toBeGreaterThanOrEqual(-130);
+      expect(point.y).toBeLessThanOrEqual(-100);
+    }
+  });
+
+  it("caps submitted area drawings at 2,000 distinct in-bounds points", () => {
+    const { svg, getElement } = runViewerScript();
+    openAreaDrag(
+      svg,
+      { clientX: 100, clientY: 100 },
+      { clientX: 80, clientY: 130 },
+    );
+    const draw = getElement("area-draw");
+    const scale = Math.min(700 / 20, 500 / 30);
+    const offsetX = (700 - 20 * scale) / 2;
+    const offsetY = (500 - 30 * scale) / 2;
+    const clientPoint = (index: number) => {
+      const planX = 80 + ((index % 100) + 1) * 0.1;
+      const planY = -100 - (Math.floor(index / 100) + 1) * 0.1;
+      return {
+        clientX: offsetX + (planX - 80) * scale,
+        clientY: offsetY + (-planY - 100) * scale,
+      };
+    };
+    draw.dispatch("pointerdown", {
+      pointerId: 81,
+      pointerType: "mouse",
+      button: 0,
+      ...clientPoint(0),
+    });
+    for (let index = 1; index < 2001; index++)
+      draw.dispatch("pointermove", {
+        pointerId: 81,
+        pointerType: "mouse",
+        ...clientPoint(index),
+      });
+    draw.dispatch("pointerup", {
+      pointerId: 81,
+      pointerType: "mouse",
+      ...clientPoint(2000),
+    });
+    getElement("popover-text").value = "Bounded";
+    getElement("popover-submit").dispatch("click");
+    getElement("copy-json").dispatch("click");
+    const exported = JSON.parse(getElement("export-fallback").value) as {
+      threads: Array<{
+        messages: Array<{
+          drawing?: {
+            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
+          };
+        }>;
+      }>;
+    };
+    const points =
+      exported.threads[0]?.messages[0]?.drawing?.strokes.flatMap(
+        (stroke) => stroke.points,
+      ) ?? [];
+    expect(points).toHaveLength(2000);
+    expect(new Set(points.map((point) => `${point.x},${point.y}`)).size).toBe(
+      2000,
+    );
+  }, 20000);
+
+  it("draws with touch pointers on mobile", () => {
+    const mobile = runViewerScript({ innerWidth: 390, innerHeight: 844 });
+    mobile.svg.dispatch("pointerdown", {
+      pointerId: 72,
+      pointerType: "touch",
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+    });
+    mobile.svg.dispatch("pointermove", {
+      pointerId: 72,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: 140,
+    });
+    mobile.svg.dispatch("pointerup", {
+      pointerId: 72,
+      pointerType: "touch",
+      clientX: 130,
+      clientY: 140,
+    });
+    expect(mobile.getElement("area-badge").textContent).toBe("30x40 cm");
+    const touchDraw = mobile.getElement("area-draw");
+    touchDraw.dispatch("pointerdown", {
+      pointerId: 73,
+      pointerType: "touch",
+      button: 0,
+      clientX: 350,
+      clientY: 250,
+    });
+    expect(touchDraw.capturedPointers).toEqual([73]);
+    touchDraw.dispatch("pointermove", {
+      pointerId: 73,
+      pointerType: "touch",
+      clientX: 420,
+      clientY: 300,
+    });
+    touchDraw.dispatch("pointerup", {
+      pointerId: 73,
+      pointerType: "touch",
+      clientX: 420,
+      clientY: 300,
+    });
+    expect(touchDraw.children).toHaveLength(1);
+    expect(mobile.getElement("area-undo").disabled).toBe(false);
+    expect(mobile.getElement("area-hint").hidden).toBe(true);
+  });
+
+  it("clamps drawn points to the selected bounds before export", () => {
+    const { svg, elements, getElement } = runViewerScript();
+    openAreaDrag(
+      svg,
+      { clientX: 100, clientY: 100 },
+      { clientX: 80, clientY: 130 },
+    );
+    const draw = getElement("area-draw");
+    draw.dispatch("pointerdown", {
+      pointerId: 61,
+      pointerType: "mouse",
+      button: 0,
+      clientX: -1000,
+      clientY: -1000,
+    });
+    draw.dispatch("pointermove", {
+      pointerId: 61,
+      pointerType: "mouse",
+      clientX: 2000,
+      clientY: 2000,
+    });
+    draw.dispatch("pointerup", {
+      pointerId: 61,
+      pointerType: "mouse",
+      clientX: 2000,
+      clientY: 2000,
+    });
+    getElement("popover-text").value = "Clamped";
+    getElement("popover-submit").dispatch("click");
+    getElement("copy-json").dispatch("click");
+    const exported = JSON.parse(getElement("export-fallback").value) as {
+      threads: Array<{
+        messages: Array<{
+          drawing?: {
+            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
+          };
+        }>;
+      }>;
+    };
+    const points =
+      exported.threads[0]?.messages[0]?.drawing?.strokes[0]?.points ?? [];
+    expect(points.length).toBeGreaterThanOrEqual(2);
+    expect(points[0]).toEqual({ x: 80, y: -100 });
+    expect(points[points.length - 1]).toEqual({ x: 100, y: -130 });
+    expect(elements.get("area-composer")?.hidden).toBe(true);
+  });
+
+  it("renders served thread cards with attached PNG images and captions while keeping offline cards live", async () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    const iso = "2026-12-25T00:00:00.000Z";
+    const boundsCm = { x: 100, y: 100, width: 300, height: 200 };
+    const drawing = {
+      strokes: [
+        {
+          points: [
+            { x: 150, y: 140 },
+            { x: 220, y: 180 },
+          ],
+        },
+      ],
+    };
+    const drawnThread: CommentThread = {
+      id: ThreadIdSchema.make("area-drawn"),
+      status: "open",
+      target: { kind: "area", levelId, boundsCm, elements: [] },
+      messages: [
+        {
+          id: MessageIdSchema.make("m-drawn"),
+          author: "owner",
+          createdAt: iso,
+          text: "Drawn note",
+          drawing,
+          attachment: "note-area-drawn-11111111-22222222.png",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: iso,
+      updatedAt: iso,
+    };
+    const cleanThread: CommentThread = {
+      ...drawnThread,
+      id: ThreadIdSchema.make("area-clean"),
+      messages: [
+        {
+          id: MessageIdSchema.make("m-clean"),
+          author: "owner",
+          createdAt: iso,
+          text: "Clean note",
+          drawing: { strokes: [] },
+          attachment: "note-area-clean-33333333-44444444.png",
+        },
+      ],
+    };
+    const tasks: Array<() => void> = [];
+    const served = runViewerScript({
+      plan,
+      served: true,
+      assetsBase: "/api/assets/",
+      threads: [drawnThread, cleanThread],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async () =>
+        Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [drawnThread, cleanThread],
+          },
+        }),
+    });
+    await tick();
+    const servedBody = served.getElement("drawer-body");
+    const drawnCard = servedBody.children.find(
+      (child) => child.getAttribute("data-thread-id") === "area-drawn",
+    );
+    const cleanCard = servedBody.children.find(
+      (child) => child.getAttribute("data-thread-id") === "area-clean",
+    );
+    expect(drawnCard).toBeTruthy();
+    expect(cleanCard).toBeTruthy();
+    if (!drawnCard || !cleanCard) return;
+    const drawnImg = findTag(drawnCard, "img");
+    expect(drawnImg?.src).toBe(
+      "/api/assets/note-area-drawn-11111111-22222222.png",
+    );
+    expect(collectText(drawnCard)).toContain(
+      "drawing attached · note-area-drawn-11111111-22222222.png",
+    );
+    expect(collectText(cleanCard)).toContain(
+      "area preview · note-area-clean-33333333-44444444.png",
+    );
+    expect(findClass(drawnCard, "area-preview")).toBeUndefined();
+
+    const offline = runViewerScript({
+      plan,
+      served: false,
+      threads: [drawnThread],
+    });
+    const offlineCard = offline
+      .getElement("drawer-body")
+      .children.find(
+        (child) => child.getAttribute("data-thread-id") === "area-drawn",
+      );
+    expect(offlineCard).toBeTruthy();
+    if (!offlineCard) return;
+    expect(findTag(offlineCard, "img")).toBeUndefined();
+    const livePreview = findClass(offlineCard, "area-preview");
+    expect(livePreview).toBeTruthy();
+    expect(
+      findTag(livePreview ?? offlineCard, "svg")?.getAttribute("viewBox"),
+    ).toBe("100 -300 300 200");
+    const livePath = findClass(offlineCard, "area-stroke");
+    expect(livePath?.tagName).toBe("path");
+    expect(livePath?.getAttribute("d")).toBe(
+      strokeToSvgPath(
+        [
+          { x: 150, y: -140 },
+          { x: 220, y: -180 },
+        ],
+        areaStrokeOptionsForBounds(boundsCm),
+      ),
+    );
+  });
+
+  it("falls back to the attachment image or an explicit placeholder when an offline single-level export omits the area target level", () => {
+    const plan = twoStoreyPlan();
+    const groundId =
+      plan.levels.find((level) => level.name === "ground")?.id ?? "";
+    const upperId =
+      plan.levels.find((level) => level.name === "upper")?.id ?? "";
+    const iso = "2026-12-25T00:00:00.000Z";
+    const boundsCm = { x: 100, y: 100, width: 300, height: 200 };
+    const drawing = {
+      strokes: [
+        {
+          points: [
+            { x: 150, y: 140 },
+            { x: 220, y: 180 },
+          ],
+        },
+      ],
+    };
+    const thread = (
+      id: string,
+      levelId: string,
+      text: string,
+      attachment?: string,
+    ): CommentThread => ({
+      id: ThreadIdSchema.make(id),
+      status: "open",
+      target: { kind: "area", levelId, boundsCm, elements: [] },
+      messages: [
+        {
+          id: MessageIdSchema.make(`${id}-message`),
+          author: "owner",
+          createdAt: iso,
+          text,
+          drawing,
+          ...(attachment !== undefined ? { attachment } : {}),
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: iso,
+      updatedAt: iso,
+    });
+    const offline = runViewerScript({
+      plan,
+      levelName: "ground",
+      served: false,
+      assetsBase: "./assets/",
+      threads: [
+        thread(
+          "area-upper-attached",
+          upperId,
+          "Upper attached",
+          "note-area-upper-11111111-22222222.png",
+        ),
+        thread("area-upper-placeholder", upperId, "Upper drawing only"),
+        thread(
+          "area-ground",
+          groundId,
+          "Ground attached",
+          "note-area-ground-33333333-44444444.png",
+        ),
+      ],
+    });
+    const cardFor = (id: string) =>
+      offline
+        .getElement("drawer-body")
+        .children.find((child) => child.getAttribute("data-thread-id") === id);
+
+    const attachedCard = cardFor("area-upper-attached");
+    expect(attachedCard).toBeTruthy();
+    if (!attachedCard) return;
+    expect(findClass(attachedCard, "area-preview-crop")).toBeUndefined();
+    const attachmentImage = findTag(attachedCard, "img");
+    expect(attachmentImage?.src).toBe(
+      "./assets/note-area-upper-11111111-22222222.png",
+    );
+    expect(collectText(attachedCard)).toContain(
+      "drawing attached · note-area-upper-11111111-22222222.png",
+    );
+
+    const placeholderCard = cardFor("area-upper-placeholder");
+    expect(placeholderCard).toBeTruthy();
+    if (!placeholderCard) return;
+    expect(findClass(placeholderCard, "area-preview-crop")).toBeUndefined();
+    expect(findClass(placeholderCard, "area-preview-placeholder")).toBeTruthy();
+    expect(collectText(placeholderCard)).toContain(
+      "Level not shown in this offline export",
+    );
+
+    const groundCard = cardFor("area-ground");
+    expect(groundCard).toBeTruthy();
+    if (!groundCard) return;
+    const crop = findClass(groundCard, "area-preview-crop");
+    expect(crop).toBeTruthy();
+    expect(findTag(crop ?? groundCard, "svg")?.getAttribute("class")).toBe(
+      "area-preview-svg",
+    );
+    expect(findTag(crop ?? groundCard, "svg")?.getAttribute("viewBox")).toBe(
+      "100 -300 300 200",
+    );
+    const groundStroke = findClass(groundCard, "area-stroke");
+    expect(groundStroke?.tagName).toBe("path");
+    expect(groundStroke?.getAttribute("d")).toMatch(/^M/);
+  });
+
+  it("omits the live area preview from area-thread replies without a drawing or attachment", async () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    const iso = "2026-12-25T00:00:00.000Z";
+    const boundsCm = { x: 100, y: 100, width: 300, height: 200 };
+    const thread: CommentThread = {
+      id: ThreadIdSchema.make("area-reply"),
+      status: "open",
+      target: { kind: "area", levelId, boundsCm, elements: [] },
+      messages: [
+        {
+          id: MessageIdSchema.make("m-note"),
+          author: "owner",
+          createdAt: iso,
+          text: "Drawn note",
+          drawing: {
+            strokes: [
+              {
+                points: [
+                  { x: 150, y: 140 },
+                  { x: 220, y: 180 },
+                ],
+              },
+            ],
+          },
+          attachment: "note-area-reply-11111111.png",
+        },
+        {
+          id: MessageIdSchema.make("m-reply"),
+          author: "agent",
+          createdAt: iso,
+          text: "Reply without media",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: iso,
+      updatedAt: iso,
+    };
+    const tasks: Array<() => void> = [];
+    const served = runViewerScript({
+      plan,
+      served: true,
+      assetsBase: "/api/assets/",
+      threads: [thread],
+      schedule: (callback) => tasks.push(callback),
+      fetch: async () =>
+        Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [thread],
+          },
+        }),
+    });
+    await tick();
+    const servedCard = served
+      .getElement("drawer-body")
+      .children.find(
+        (child) => child.getAttribute("data-thread-id") === "area-reply",
+      );
+    expect(servedCard).toBeTruthy();
+    if (!servedCard) return;
+    const servedMessages = findAllClass(servedCard, "msg");
+    expect(servedMessages).toHaveLength(2);
+    const servedNote = servedMessages[0] ?? servedCard;
+    const servedReply = servedMessages[1] ?? servedCard;
+    expect(findClass(servedNote, "note-attachment")).toBeTruthy();
+    expect(findTag(servedReply, "img")).toBeUndefined();
+    expect(findClass(servedReply, "area-preview")).toBeUndefined();
+    expect(findClass(servedReply, "note-attachment")).toBeUndefined();
+
+    const offline = runViewerScript({
+      plan,
+      served: false,
+      threads: [thread],
+    });
+    const offlineCard = offline
+      .getElement("drawer-body")
+      .children.find(
+        (child) => child.getAttribute("data-thread-id") === "area-reply",
+      );
+    expect(offlineCard).toBeTruthy();
+    if (!offlineCard) return;
+    const offlineMessages = findAllClass(offlineCard, "msg");
+    expect(offlineMessages).toHaveLength(2);
+    const offlineNote = offlineMessages[0] ?? offlineCard;
+    const offlineReply = offlineMessages[1] ?? offlineCard;
+    expect(findClass(offlineNote, "area-preview")).toBeTruthy();
+    expect(findTag(offlineReply, "img")).toBeUndefined();
+    expect(findClass(offlineReply, "area-preview")).toBeUndefined();
+    expect(findClass(offlineReply, "note-attachment")).toBeUndefined();
   });
 });

@@ -51,7 +51,10 @@ export {
   type WebhookConfig,
 } from "./model.js";
 export {
+  type AreaDrawingPayload,
   commentEventTypes,
+  type DrawingPoint,
+  type DrawingStroke,
   decodeCommentSidecar,
   decodeImportedThreads,
   type ProposalId,

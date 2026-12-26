@@ -104,6 +104,31 @@ const renderSelectionHighlight = (
   return `<rect class="selection-highlight" x="${selected.x}" y="${svgY(selected.y + selected.height)}" width="${selected.width}" height="${selected.height}" fill="#1553E8" fill-opacity="0.08" stroke="#1553E8" stroke-width="${strokeWidth}"/>`;
 };
 
+export type SvgRasterViewport = Readonly<{ width: number; height: number }>;
+
+/**
+ * Presentation-style SVG cropped to an explicit viewBox bounds, appending an
+ * optional SVG layer such as a selection highlight or area-note strokes. An
+ * optional raster viewport pins the output pixel size for exact crops whose
+ * aspect cannot stay inside the raster guards.
+ */
+export const renderCroppedPresentationSvg = (
+  plan: HousePlan,
+  storey: Storey,
+  cropBoundsCm: Bounds,
+  layer = "",
+  rasterViewport?: SvgRasterViewport,
+): string => {
+  const presentation = renderPresentationSvg(plan, storey, "axis");
+  const inner = presentation.replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "");
+  const viewX = cropBoundsCm.x;
+  const viewY = svgY(cropBoundsCm.y + cropBoundsCm.height);
+  const viewport = rasterViewport
+    ? ` width="${rasterViewport.width}" height="${rasterViewport.height}" preserveAspectRatio="none"`
+    : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg"${viewport} viewBox="${viewX} ${viewY} ${cropBoundsCm.width} ${cropBoundsCm.height}" font-family="DejaVu Sans, sans-serif">${inner}${layer}</svg>`;
+};
+
 /** Presentation-style SVG cropped to the padded selection with a #1553E8 highlight box. */
 export const renderCropSvg = (
   plan: HousePlan,
@@ -113,12 +138,13 @@ export const renderCropSvg = (
 ): Readonly<{ svg: string; cropBoundsCm: Bounds }> => {
   const storeyBounds = contentBoundsOf(plan, storey);
   const cropBoundsCm = cropBoundsFor(storeyBounds, selected, options);
-  const presentation = renderPresentationSvg(plan, storey, "axis");
-  const inner = presentation.replace(/^<svg[^>]*>/, "").replace(/<\/svg>$/, "");
-  const viewX = cropBoundsCm.x;
-  const viewY = svgY(cropBoundsCm.y + cropBoundsCm.height);
   const highlight = renderSelectionHighlight(selected, cropBoundsCm);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewX} ${viewY} ${cropBoundsCm.width} ${cropBoundsCm.height}" font-family="DejaVu Sans, sans-serif">${inner}${highlight}</svg>`;
+  const svg = renderCroppedPresentationSvg(
+    plan,
+    storey,
+    cropBoundsCm,
+    highlight,
+  );
   return { svg, cropBoundsCm };
 };
 

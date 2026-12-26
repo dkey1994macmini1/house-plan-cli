@@ -10,7 +10,13 @@ import { escapeXml } from "../render/plan-graphics.js";
 import type { AreaMode, RenderStyle } from "../render/render-options.js";
 import { UnknownLevelError } from "../render/render-service.js";
 import { renderSvg } from "../render/svg-renderer.js";
+import {
+  areaStrokeAttributes,
+  areaStrokeOptionsForBounds,
+} from "./area-note-renderer.js";
 import type { CommentSidecar } from "./model.js";
+import { perfectFreehandBrowserSource } from "./perfect-freehand.js";
+import { maxAreaDrawingPoints, maxAreaDrawingStrokes } from "./schema.js";
 import { buildEntityIndex } from "./targeting.js";
 import { browserTransitionScript } from "./transitions.js";
 
@@ -204,6 +210,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .popover-body{display:flex;flex-direction:column;gap:8px}
 .popover-head{display:flex;align-items:center;gap:8px}
 .popover-head strong{font-size:13px;margin-right:auto;word-break:break-word}
+.popover-head strong:empty{display:none}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;cursor:pointer}
 .chip.active{background:var(--accent);border-color:var(--accent);color:#fff}
@@ -213,6 +220,24 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .btn:hover{border-color:#b9b4ac}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn:disabled{opacity:.55;cursor:default}
+.area-composer{display:flex;flex-direction:column;gap:6px}
+.area-composer[hidden]{display:none}
+.area-preview{position:relative;width:100%;max-height:clamp(110px,32vh,280px);aspect-ratio:1 / 1;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--glass);touch-action:none}
+.area-preview-crop{position:absolute;inset:0}
+.area-preview-crop svg{width:100%;height:100%;display:block;pointer-events:none}
+.area-preview-placeholder{position:absolute;inset:0;margin:0;display:flex;align-items:center;justify-content:center;padding:12px;text-align:center;font-size:11.5px;color:var(--muted)}
+.area-draw{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;user-select:none}
+.area-draw-readonly{pointer-events:none}
+.area-badge{position:absolute;left:8px;top:8px;font-size:11px;line-height:1;padding:5px 9px;border-radius:999px;background:var(--glass);border:1px solid var(--line);color:var(--ink);pointer-events:none}
+.area-undo{position:absolute;right:8px;top:8px;min-height:44px;min-width:44px;height:44px;padding:0 12px;border-radius:999px;background:var(--glass);border:1px solid var(--line);color:var(--ink);font:inherit;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.area-undo:disabled{opacity:.55;cursor:default}
+.area-undo:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.area-hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);font-size:11.5px;padding:5px 10px;border-radius:999px;background:var(--glass);border:1px solid var(--line);color:var(--muted);white-space:nowrap;pointer-events:none;max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis}
+.area-hint[hidden]{display:none}
+.note-attachment{margin:0;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--glass)}
+.note-attachment img{width:100%;height:auto;max-height:180px;object-fit:contain;display:block}
+.note-attachment .area-preview{max-height:180px}
+.note-attachment-caption{padding:6px 10px;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
 .sheet-handle{display:none}
 .sheet-close{display:none}
 .gesture-hint{display:none}
@@ -244,6 +269,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 #canvas:not(.inspector-closed) ~ .dock{left:calc((100vw - min(360px, 55vw)) / 2);max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 #canvas:not(.inspector-closed) ~ .float-title{max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 .gesture-hint{right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
+.area-preview{max-height:28vh}
 }
 @media (pointer: coarse), (max-width: 767px), (max-height: 500px){
 .dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.menu-item,.more,.send{min-height:44px;min-width:44px}
@@ -308,6 +334,8 @@ const darkChromeRules: readonly string[] = [
   ".btn:hover{border-color:rgba(250,250,250,.28)}",
   ".btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}",
   ".gesture-hint{box-shadow:0 6px 24px var(--shadow)}",
+  ".area-preview,.note-attachment{background:var(--card)}",
+  ".area-badge,.area-undo,.area-hint{background:var(--glass);border-color:var(--line);color:var(--ink)}",
   ".sheet-handle span{background:rgba(250,250,250,.22)}",
   ".dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.menu-item:active,.more:active,.send:active{background:rgba(250,250,250,.08)}",
 ];
@@ -398,6 +426,10 @@ const viewerCoreScript = `
   var MOBILE_MEDIA_QUERY = "(max-width: 767px), (max-height: 500px)";
   var TOUCH_SLOP = 10;
   var isMobile = false;
+  var AREA_STROKE_ATTRS = ${JSON.stringify(areaStrokeAttributes)};
+  ${areaStrokeOptionsForBounds.toString()}
+  var AREA_MAX_POINTS = ${maxAreaDrawingPoints};
+  var AREA_MAX_STROKES = ${maxAreaDrawingStrokes};
   var mobileQuery = null;
   var sheetDetent = "half";
   var hintDismissed = false;
@@ -750,6 +782,67 @@ const viewerCoreScript = `
     var bottom = Math.round(-(rectangle.y + rectangle.height) * 10);
     var top = Math.round(-rectangle.y * 10);
     return { x: left / 10, y: bottom / 10, width: (right - left) / 10, height: (top - bottom) / 10 };
+  }
+  function areaViewBoxFor(boundsCm){
+    return viewBoxNumber(boundsCm.x) + " " + viewBoxNumber(-(boundsCm.y + boundsCm.height)) + " " + viewBoxNumber(boundsCm.width) + " " + viewBoxNumber(boundsCm.height);
+  }
+  function areaBadgeText(boundsCm){
+    return Math.round(boundsCm.width) + "x" + Math.round(boundsCm.height) + " cm";
+  }
+  function planSvgForLevel(levelId){
+    var view = document.querySelector('.level-view[data-level-id="' + cssEscape(levelId) + '"]');
+    return view ? view.querySelector("svg.plan-svg") : null;
+  }
+  function stripSelectionOverlays(svg){
+    if (!svg || typeof svg.querySelectorAll !== "function") return;
+    var overlays = svg.querySelectorAll(".selection-overlay, .area-selection");
+    for (var i = overlays.length - 1; i >= 0; i--) {
+      var node = overlays[i];
+      if (node && node.parentNode && typeof node.parentNode.removeChild === "function") node.parentNode.removeChild(node);
+    }
+  }
+  function areaPreviewSvg(levelId, boundsCm){
+    var source = planSvgForLevel(levelId);
+    if (!source || typeof source.cloneNode !== "function") return null;
+    var clone = source.cloneNode(true);
+    clone.setAttribute("class", "area-preview-svg");
+    clone.removeAttribute("data-initial-viewbox");
+    clone.setAttribute("viewBox", areaViewBoxFor(boundsCm));
+    clone.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    clone.setAttribute("aria-hidden", "true");
+    stripSelectionOverlays(clone);
+    return clone;
+  }
+  function renderAreaStrokes(overlay, strokes, boundsCm){
+    if (!overlay) return;
+    overlay.textContent = "";
+    if (!Array.isArray(strokes) || strokes.length === 0) return;
+    var options = areaStrokeOptionsForBounds(boundsCm);
+    for (var i = 0; i < strokes.length; i++) {
+      var points = strokes[i] && Array.isArray(strokes[i].points) ? strokes[i].points : [];
+      var svgPoints = points.map(function(point){ return { x: point.x, y: -point.y }; });
+      var pathData = strokeToSvgPath(svgPoints, options);
+      if (!pathData) continue;
+      var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", pathData);
+      path.setAttribute("class", AREA_STROKE_ATTRS.className);
+      path.setAttribute("fill", AREA_STROKE_ATTRS.fill);
+      path.setAttribute("fill-rule", AREA_STROKE_ATTRS.fillRule);
+      overlay.appendChild(path);
+    }
+  }
+  function clampedDrawingCoordinate(value, minimum, maximum){
+    var rounded = Math.round(value * 10) / 10;
+    return Math.min(maximum, Math.max(minimum, rounded));
+  }
+  function areaPointFromEvent(drawSvg, event, boundsCm){
+    var point = svgPoint(drawSvg, event);
+    var planX = point.x;
+    var planY = -point.y;
+    return {
+      x: clampedDrawingCoordinate(planX, boundsCm.x, boundsCm.x + boundsCm.width),
+      y: clampedDrawingCoordinate(planY, boundsCm.y, boundsCm.y + boundsCm.height)
+    };
   }
 
   function setupSvg(svg, levelId){
@@ -1176,6 +1269,110 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   var popoverText = document.getElementById("popover-text");
   var popoverSubmit = document.getElementById("popover-submit");
   var noteOpen = false;
+  var areaComposer = document.getElementById("area-composer");
+  var areaPreview = document.getElementById("area-preview");
+  var areaPreviewCrop = document.getElementById("area-preview-crop");
+  var areaDrawSvg = document.getElementById("area-draw");
+  var areaBadge = document.getElementById("area-badge");
+  var areaUndo = document.getElementById("area-undo");
+  var areaHint = document.getElementById("area-hint");
+  var areaDraft = null;
+  var areaActiveStroke = null;
+
+  function resetAreaComposer(){
+    areaDraft = null;
+    areaActiveStroke = null;
+    if (areaComposer) setNodeHidden(areaComposer, true);
+    if (areaPreviewCrop) areaPreviewCrop.textContent = "";
+    if (areaDrawSvg) areaDrawSvg.textContent = "";
+    if (areaUndo) areaUndo.disabled = true;
+    if (areaHint) setNodeHidden(areaHint, false);
+  }
+  function openAreaComposer(levelId, boundsCm){
+    resetAreaComposer();
+    areaDraft = { levelId: levelId, boundsCm: boundsCm, strokes: [] };
+    if (areaPreview) areaPreview.style.aspectRatio = String(boundsCm.width) + " / " + String(boundsCm.height);
+    if (areaPreviewCrop) {
+      areaPreviewCrop.textContent = "";
+      var clone = areaPreviewSvg(levelId, boundsCm);
+      if (clone) areaPreviewCrop.appendChild(clone);
+    }
+    if (areaDrawSvg) {
+      areaDrawSvg.setAttribute("viewBox", areaViewBoxFor(boundsCm));
+      areaDrawSvg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      areaDrawSvg.textContent = "";
+    }
+    if (areaBadge) areaBadge.textContent = areaBadgeText(boundsCm);
+    if (areaComposer) setNodeHidden(areaComposer, false);
+    updateAreaControls();
+  }
+  function areaStrokes(){
+    return areaDraft ? areaDraft.strokes : [];
+  }
+  function areaPointCount(strokes){
+    var total = 0;
+    for (var i = 0; i < strokes.length; i++) total += (strokes[i].points || []).length;
+    return total;
+  }
+  function updateAreaControls(){
+    var count = areaStrokes().length;
+    if (areaUndo) areaUndo.disabled = count === 0;
+    if (areaHint) setNodeHidden(areaHint, count > 0);
+  }
+  function redrawAreaPreview(){
+    if (!areaDrawSvg || !areaDraft) return;
+    var strokes = areaStrokes().slice();
+    if (areaActiveStroke && areaActiveStroke.points.length > 0) strokes.push({ points: areaActiveStroke.points });
+    renderAreaStrokes(areaDrawSvg, strokes, areaDraft.boundsCm);
+  }
+  function appendAreaStrokePoint(event){
+    if (!areaActiveStroke || !areaDraft) return;
+    if (areaPointCount(areaStrokes()) + areaActiveStroke.points.length >= AREA_MAX_POINTS) return;
+    var point = areaPointFromEvent(areaDrawSvg, event, areaDraft.boundsCm);
+    var last = areaActiveStroke.points.length > 0 ? areaActiveStroke.points[areaActiveStroke.points.length - 1] : null;
+    if (last && last.x === point.x && last.y === point.y) return;
+    areaActiveStroke.points.push(point);
+    redrawAreaPreview();
+  }
+  function beginAreaStroke(event){
+    if (!areaDraft || !areaDrawSvg || areaActiveStroke) return;
+    if (event.pointerType !== "touch" && event.button !== undefined && event.button !== 0) return;
+    if (areaStrokes().length >= AREA_MAX_STROKES) return;
+    cancelEvent(event);
+    areaActiveStroke = { pointerId: event.pointerId, points: [], captured: false };
+    areaActiveStroke.captured = capturePointer(areaDrawSvg, event.pointerId);
+    appendAreaStrokePoint(event);
+  }
+  function continueAreaStroke(event){
+    if (!areaActiveStroke || areaActiveStroke.pointerId !== event.pointerId) return;
+    cancelEvent(event);
+    appendAreaStrokePoint(event);
+  }
+  function finishAreaStroke(event, cancelled){
+    if (!areaActiveStroke || areaActiveStroke.pointerId !== event.pointerId) return;
+    var finished = areaActiveStroke;
+    areaActiveStroke = null;
+    if (finished.captured) releasePointer(areaDrawSvg, finished.pointerId);
+    if (!cancelled && finished.points.length > 0 && areaDraft && areaDraft.strokes.length < AREA_MAX_STROKES)
+      areaDraft.strokes.push({ points: finished.points.slice() });
+    redrawAreaPreview();
+    updateAreaControls();
+  }
+  function undoAreaStroke(){
+    if (!areaDraft || areaDraft.strokes.length === 0) return;
+    areaDraft.strokes.pop();
+    redrawAreaPreview();
+    updateAreaControls();
+  }
+  function setupAreaDrawing(){
+    if (areaUndo) areaUndo.addEventListener("click", undoAreaStroke);
+    if (!areaDrawSvg) return;
+    areaDrawSvg.addEventListener("pointerdown", beginAreaStroke);
+    areaDrawSvg.addEventListener("pointermove", continueAreaStroke);
+    areaDrawSvg.addEventListener("pointerup", function(event){ finishAreaStroke(event, false); });
+    areaDrawSvg.addEventListener("pointercancel", function(event){ finishAreaStroke(event, true); });
+    areaDrawSvg.addEventListener("lostpointercapture", function(event){ finishAreaStroke(event, true); });
+  }
 
   function openPopoverAt(x, y){
     popoverAnchor = { x: x, y: y };
@@ -1193,6 +1390,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   function closePopover(){
     noteOpen = false;
     pendingTarget = null;
+    resetAreaComposer();
     if (typeof popover.hidePopover === "function") {
       try { popover.hidePopover(); } catch (error) { warnIgnored("popover hide", error); popover.removeAttribute("open"); }
     } else {
@@ -1200,6 +1398,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     }
   }
   function openElementPopover(x, y, node, levelId){
+    resetAreaComposer();
     popoverChips.textContent = "";
     var kind = node.getAttribute("data-kind");
     var id = node.getAttribute("data-id");
@@ -1228,14 +1427,17 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     openPopoverAt(x, y);
   }
   function openAreaPopover(x, y, levelId, boundsCm){
+    resetAreaComposer();
     popoverChips.textContent = "";
     pendingTarget = { kind: "area", levelId: levelId, boundsCm: boundsCm };
     popoverText.placeholder = "Write a note about this area…";
-    popoverTitle.textContent = "Area note (" + Math.round(boundsCm.width) + "x" + Math.round(boundsCm.height) + " cm)";
+    popoverTitle.textContent = "";
+    openAreaComposer(levelId, boundsCm);
     popoverSubmit.disabled = false;
     openPopoverAt(x, y);
   }
   function openPlanPopover(trigger){
+    resetAreaComposer();
     popoverChips.textContent = "";
     pendingTarget = { kind: "plan" };
     popoverTitle.textContent = "Plan note";
@@ -1344,17 +1546,28 @@ const viewerThreadScript = `  var decisionInFlight = false;
     for (var i = 0; i < app.threads.length; i++) if (app.threads[i].id === threadId) return app.threads[i];
     return null;
   }
+  function areaDrawingSnapshot(){
+    if (!areaDraft) return { strokes: [] };
+    return {
+      strokes: areaDraft.strokes.map(function(stroke){
+        return { points: stroke.points.map(function(point){ return { x: point.x, y: point.y }; }) };
+      })
+    };
+  }
   async function submitNewThread(){
     if (!pendingTarget || noteInFlight) return;
     var text = popoverText.value;
     if (!text || !text.trim()) { popoverText.focus(); return; }
     var target = pendingTarget;
+    var drawing = target.kind === "area" ? areaDrawingSnapshot() : null;
     if (!allowSubmission("note")) return;
     if (state.served) {
       noteInFlight = true;
       popoverSubmit.disabled = true;
       try {
-        var data = await apiPost({ action: "create", target: target, text: text, author: "owner" });
+        var payload = { action: "create", target: target, text: text, author: "owner" };
+        if (drawing) payload.drawing = drawing;
+        var data = await apiPost(payload);
         if (data) {
           if (pendingTarget === target && popoverText.value === text) closePopover();
           showCreatedThread(data.thread.id);
@@ -1370,6 +1583,7 @@ const viewerThreadScript = `  var decisionInFlight = false;
     closePopover();
     var now = new Date().toISOString();
     var message = { id: uuid(), author: "owner", createdAt: now, text: text };
+    if (drawing) message.drawing = drawing;
     var storedTarget = target;
     if (target.kind === "area") {
       storedTarget = { kind: "area", levelId: target.levelId, boundsCm: target.boundsCm, elements: intersectEntities(target.levelId, target.boundsCm).map(function(entity){ return { kind: entity.kind, id: entity.id, lastSeenName: entity.name }; }) };
@@ -1480,12 +1694,83 @@ const viewerThreadScript = `  var decisionInFlight = false;
     var when = relativeTime(thread.updatedAt || lastMessageTime(thread));
     return when ? label + " · " + when : label;
   }
-  function renderMessage(message){
+  function attachmentStrokesCount(message){
+    return message && message.drawing && Array.isArray(message.drawing.strokes) ? message.drawing.strokes.length : 0;
+  }
+  function attachmentCaption(message){
+    var label = attachmentStrokesCount(message) > 0 ? "drawing attached" : "area preview";
+    return label + " · " + String(message.attachment || "");
+  }
+  function renderAttachmentImage(message){
+    var src = previewSrc(message.attachment);
+    if (!src) return null;
+    var figure = make("figure", "note-attachment");
+    var img = make("img");
+    img.alt = "Annotated area note";
+    img.src = src;
+    figure.appendChild(img);
+    figure.appendChild(make("figcaption", "note-attachment-caption", attachmentCaption(message)));
+    return figure;
+  }
+  function renderAreaThreadPlaceholder(thread, message){
+    var bounds = thread.target.boundsCm;
+    var figure = make("figure", "note-attachment area-attachment");
+    var preview = make("div", "area-preview");
+    if (bounds && bounds.width > 0 && bounds.height > 0)
+      preview.style.aspectRatio = String(bounds.width) + " / " + String(bounds.height);
+    preview.appendChild(make("p", "area-preview-placeholder", "Level not shown in this offline export"));
+    preview.appendChild(make("span", "area-badge", areaBadgeText(bounds)));
+    figure.appendChild(preview);
+    if (message.attachment)
+      figure.appendChild(make("figcaption", "note-attachment-caption", attachmentCaption(message)));
+    return figure;
+  }
+  function renderAreaThreadFallbackPreview(thread, message){
+    if (message.attachment) {
+      var attachmentFigure = renderAttachmentImage(message);
+      if (attachmentFigure) return attachmentFigure;
+    }
+    return renderAreaThreadPlaceholder(thread, message);
+  }
+  function renderAreaThreadPreview(thread, message){
+    var target = thread.target;
+    var bounds = target.boundsCm;
+    var strokes = message && message.drawing && Array.isArray(message.drawing.strokes) ? message.drawing.strokes : [];
+    var clone = areaPreviewSvg(target.levelId, bounds);
+    if (!clone) return renderAreaThreadFallbackPreview(thread, message);
+    var figure = make("figure", "note-attachment area-attachment");
+    var preview = make("div", "area-preview");
+    if (bounds && bounds.width > 0 && bounds.height > 0)
+      preview.style.aspectRatio = String(bounds.width) + " / " + String(bounds.height);
+    var crop = make("div", "area-preview-crop");
+    crop.appendChild(clone);
+    preview.appendChild(crop);
+    var overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    overlay.setAttribute("class", "area-draw area-draw-readonly");
+    overlay.setAttribute("viewBox", areaViewBoxFor(bounds));
+    overlay.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    overlay.setAttribute("aria-hidden", "true");
+    overlay.style.pointerEvents = "none";
+    renderAreaStrokes(overlay, strokes, bounds);
+    preview.appendChild(overlay);
+    preview.appendChild(make("span", "area-badge", areaBadgeText(bounds)));
+    figure.appendChild(preview);
+    if (message.attachment)
+      figure.appendChild(make("figcaption", "note-attachment-caption", attachmentCaption(message)));
+    return figure;
+  }
+  function renderMessage(message, thread){
     var row = make("div", message.author === "agent" ? "msg agent" : "msg owner");
     var who = message.author === "agent" ? "Agent" : "You";
     var when = relativeTime(message.createdAt);
     row.setAttribute("title", when ? who + " · " + when : who);
     row.appendChild(make("p", "", message.text));
+    var hasAreaPreview = !!(message.drawing || message.attachment);
+    var attachmentNode = state.served && message.attachment ? renderAttachmentImage(message) : null;
+    if (attachmentNode) row.appendChild(attachmentNode);
+    else if (hasAreaPreview && thread && thread.target && thread.target.kind === "area") {
+      row.appendChild(renderAreaThreadPreview(thread, message));
+    }
     return row;
   }
   function statusCheckIcon(){
@@ -1553,7 +1838,7 @@ const viewerThreadScript = `  var decisionInFlight = false;
     return head;
   }
   function renderThreadMessages(thread){
-    return (thread.messages || []).map(function(message){ return renderMessage(message); });
+    return (thread.messages || []).map(function(message){ return renderMessage(message, thread); });
   }
   function renderThreadProposals(thread){
     return (thread.proposals || []).map(function(proposal){ return renderProposal(thread, proposal); });
@@ -1883,6 +2168,7 @@ const viewerInitScript = `  function updateLevelSummary(){
       if (event.newState === "closed") {
         noteOpen = false;
         pendingTarget = null;
+        resetAreaComposer();
       }
     });
     var zoomIn = document.getElementById("zoom-in");
@@ -1966,6 +2252,7 @@ const viewerInitScript = `  function updateLevelSummary(){
     var errorDismiss = document.getElementById("error-dismiss");
     if (errorDismiss) errorDismiss.addEventListener("click", clearErrorBanner);
     if (popoverSubmit) popoverSubmit.addEventListener("click", submitNewThread);
+    setupAreaDrawing();
   }
 
   function init(){
@@ -1997,6 +2284,7 @@ const viewerInitScript = `  function updateLevelSummary(){
   else init();
 })();`;
 const viewerScript = [
+  perfectFreehandBrowserSource(),
   viewerCoreScript,
   viewerWatcherScript,
   viewerPopoverScript,
@@ -2156,6 +2444,15 @@ ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" a
 <div id="note-popover" popover="auto" class="popover" aria-label="New note">
 <div class="popover-body">
 <div class="popover-head"><strong id="popover-title"></strong><button id="popover-close" type="button" class="btn" aria-label="Close">x</button></div>
+<div id="area-composer" class="area-composer" hidden>
+<div id="area-preview" class="area-preview">
+<div id="area-preview-crop" class="area-preview-crop"></div>
+<svg id="area-draw" class="area-draw" aria-label="Draw on area preview"></svg>
+<span id="area-badge" class="area-badge"></span>
+<button id="area-undo" type="button" class="area-undo" aria-label="Undo last stroke" disabled>Undo</button>
+<div id="area-hint" class="area-hint">Draw on the preview to mark changes</div>
+</div>
+</div>
 <div id="popover-chips" class="chips"></div>
 <textarea id="popover-text" rows="3" aria-label="Note text"></textarea>
 ${watcherPopup("note", input.served)}

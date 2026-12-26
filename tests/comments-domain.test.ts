@@ -1,3 +1,4 @@
+import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -11,7 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Either from "effect/Either";
 import { afterEach, describe, expect, it } from "vitest";
+import { attachMessageAttachment } from "../src/modules/comments/domain.js";
 import {
+  type AreaDrawingPayload,
   appendReply,
   applyProposalChange,
   applyProposalOnDisk,
@@ -21,18 +24,25 @@ import {
   type CommentThread,
   changeThreadStatus,
   commentsPathsFor,
+  createCommentOnDisk,
   createThread,
   decideProposal,
+  decodeCommentSidecar,
+  decodeImportedThreads,
   emptySidecar,
   importComments,
+  importCommentsOnDisk,
   listComments,
   proposeChanges,
   proposeCommentOnDisk,
   resolveThreads,
 } from "../src/modules/comments/index.js";
+import { MessageIdSchema } from "../src/modules/comments/schema.js";
 import {
   loadSidecarFile,
+  removeCommentAsset,
   saveSidecarFile,
+  writeCommentAsset,
 } from "../src/modules/comments/store.js";
 import type { HousePlan } from "../src/modules/plan/index.js";
 import { apply } from "../src/modules/plan/index.js";
@@ -1261,4 +1271,964 @@ describe("proposal state machine", () => {
     expect(proposal?.status).toBe("approved");
     expect(proposal?.appliedRevision).toBeUndefined();
   });
+});
+
+describe("area note drawing and attachment schema", () => {
+  const levelIdFor = (plan: HousePlan): string => plan.levels[0]?.id ?? "";
+  const areaTarget = (plan: HousePlan) => ({
+    kind: "area" as const,
+    levelId: levelIdFor(plan),
+    boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+  });
+  const validDrawing = {
+    strokes: [
+      {
+        points: [
+          { x: 120, y: 140 },
+          { x: 180, y: 160 },
+          { x: 240, y: 180 },
+        ],
+      },
+    ],
+  };
+
+  it("stores validated finite cm drawing strokes and attaches allowlisted attachments through the attach path", () => {
+    const plan = groundPlan();
+    const created = expectOk(
+      createThread(
+        plan,
+        emptySidecar(plan.revision),
+        {
+          target: areaTarget(plan),
+          text: "Mark the wall crack",
+          author: "owner",
+          drawing: validDrawing,
+        },
+        fixedClock(),
+      ),
+    );
+    expect(created.message.drawing).toEqual(validDrawing);
+    expect(created.message.attachment).toBeUndefined();
+    const attached = expectOk(
+      attachMessageAttachment(
+        created.sidecar,
+        created.thread.id,
+        created.message.id,
+        "note-thread-1-12345678.png",
+      ),
+    );
+    const decoded = decodeCommentSidecar(attached);
+    expect(Either.isRight(decoded)).toBe(true);
+    if (Either.isRight(decoded)) {
+      const message = decoded.right.threads[0]?.messages[0];
+      expect(message?.drawing).toEqual(validDrawing);
+      expect(message?.attachment).toBe("note-thread-1-12345678.png");
+    }
+  });
+
+  it("rejects out-of-bounds points, non-finite coordinates, oversized drawings and unsafe attachment names", () => {
+    const plan = groundPlan();
+    const sidecar = emptySidecar(plan.revision);
+    const attempt = (
+      input: Readonly<{
+        drawing?: AreaDrawingPayload;
+        target?: ReturnType<typeof areaTarget> | { kind: "plan" };
+      }>,
+    ) =>
+      createThread(
+        plan,
+        sidecar,
+        {
+          target: input.target ?? areaTarget(plan),
+          text: "Check",
+          author: "owner",
+          ...(input.drawing !== undefined ? { drawing: input.drawing } : {}),
+        },
+        fixedClock(),
+      );
+
+    expectFailure(
+      attempt({
+        drawing: {
+          strokes: [
+            {
+              points: [
+                { x: 100, y: 100 },
+                { x: 400.1, y: 120 },
+              ],
+            },
+          ],
+        },
+      }),
+      "invalid_input",
+    );
+    expectFailure(
+      attempt({
+        drawing: {
+          strokes: [{ points: [{ x: Number.NaN, y: 120 }] }],
+        },
+      }),
+      "invalid_input",
+    );
+    expectFailure(
+      attempt({
+        drawing: {
+          strokes: [{ points: [{ x: 120, y: 120 }] }, { points: [] }],
+        },
+      }),
+      "invalid_input",
+    );
+    const tooManyStrokes = {
+      strokes: Array.from({ length: 101 }, () => ({
+        points: [{ x: 150, y: 150 }],
+      })),
+    };
+    expectFailure(attempt({ drawing: tooManyStrokes }), "invalid_input");
+    const tooManyPoints = {
+      strokes: [
+        {
+          points: Array.from({ length: 2001 }, (_, index) => ({
+            x: 110 + (index % 100) * 0.1,
+            y: 110,
+          })),
+        },
+      ],
+    };
+    expectFailure(attempt({ drawing: tooManyPoints }), "invalid_input");
+    const splitPoints = Array.from({ length: 1001 }, () => ({
+      x: 150,
+      y: 150,
+    }));
+    expectFailure(
+      attempt({
+        drawing: {
+          strokes: [{ points: splitPoints }, { points: splitPoints }],
+        },
+      }),
+      "invalid_input",
+    );
+    const created = expectOk(
+      createThread(
+        plan,
+        sidecar,
+        {
+          target: areaTarget(plan),
+          text: "Check attachment",
+          author: "owner",
+        },
+        fixedClock(),
+      ),
+    );
+    expectFailure(
+      attachMessageAttachment(
+        created.sidecar,
+        created.thread.id,
+        created.message.id,
+        "../plan.png",
+      ),
+      "invalid_input",
+    );
+    expectFailure(
+      attachMessageAttachment(
+        created.sidecar,
+        created.thread.id,
+        created.message.id,
+        "note-1.PNG-script.svg",
+      ),
+      "invalid_input",
+    );
+    expectFailure(
+      attempt({ target: { kind: "plan" }, drawing: validDrawing }),
+      "invalid_input",
+    );
+  });
+
+  it("rejects message attachments on non-area notes", () => {
+    const plan = groundPlan();
+    const created = expectOk(
+      createThread(
+        plan,
+        emptySidecar(plan.revision),
+        {
+          target: { kind: "plan" },
+          text: "Plan-wide note",
+          author: "owner",
+        },
+        fixedClock(),
+      ),
+    );
+    expectFailure(
+      attachMessageAttachment(
+        created.sidecar,
+        created.thread.id,
+        created.message.id,
+        "note-thread-1-12345678.png",
+      ),
+      "invalid_input",
+    );
+  });
+
+  it("rasterizes a narrow area selection without exceeding the raster height guard", async () => {
+    const directory = await makeTempDirectory("house-plan-comments-narrow-");
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    const { savePlan } = await import("../src/modules/filesystem/plan-file.js");
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const levelId = plan.levels[0]?.id ?? "";
+    const created = await createCommentOnDisk(
+      paths,
+      {
+        target: {
+          kind: "area",
+          levelId,
+          boundsCm: { x: 100, y: 0, width: 20, height: 400 },
+        },
+        text: "Narrow wall selection",
+        author: "owner",
+      },
+      fixedClock(),
+    );
+    const attachment = created.thread.messages[0]?.attachment ?? "";
+    expect(attachment).toMatch(/^note-.*-[a-f0-9]{16}\.png$/u);
+    const bytes = await readFile(join(paths.assetsDir, attachment));
+    expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(bytes.readUInt32BE(16)).toBeGreaterThan(0);
+    expect(bytes.readUInt32BE(20)).toBeLessThanOrEqual(16384);
+  });
+
+  it.each([
+    { x: 0, y: 0, width: 600, height: 0.1 },
+    { x: 0, y: 0, width: 1000, height: 0.1 },
+    { x: 0, y: 0, width: 2000, height: 0.1 },
+    { x: 0, y: 0, width: 100000, height: 0.1 },
+    { x: 100, y: 0, width: 0.1, height: 2000 },
+  ])(
+    "rasterizes a thin area selection $width x $height cm and saves its PNG",
+    async ({ x, y, width, height }) => {
+      const directory = await makeTempDirectory("house-plan-comments-thin-");
+      const planPath = join(directory, "plan.houseplan.json");
+      const plan = groundPlan();
+      const { savePlan } = await import(
+        "../src/modules/filesystem/plan-file.js"
+      );
+      await savePlan(planPath, plan);
+      const paths = commentsPathsFor(planPath);
+      const levelId = plan.levels[0]?.id ?? "";
+      const created = await createCommentOnDisk(
+        paths,
+        {
+          target: {
+            kind: "area",
+            levelId,
+            boundsCm: { x, y, width, height },
+          },
+          text: "Thin selection",
+          author: "owner",
+        },
+        fixedClock(),
+      );
+      const attachment = created.thread.messages[0]?.attachment ?? "";
+      expect(attachment).toMatch(/^note-.*-[a-f0-9]{16}\.png$/u);
+      const bytes = await readFile(join(paths.assetsDir, attachment));
+      expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect(bytes.readUInt32BE(16)).toBeGreaterThan(0);
+      expect(bytes.readUInt32BE(20)).toBeGreaterThanOrEqual(1);
+      expect(bytes.readUInt32BE(20)).toBeLessThanOrEqual(16384);
+    },
+    20000,
+  );
+
+  it("decodes legacy v1 sidecars without attachment or drawing unchanged", () => {
+    const plan = groundPlan();
+    const legacyThread = {
+      id: "legacy-thread",
+      status: "open",
+      target: {
+        kind: "area",
+        levelId: levelIdFor(plan),
+        boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        elements: [],
+      },
+      messages: [
+        {
+          id: "legacy-message",
+          author: "owner",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          text: "Old note",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const decoded = decodeCommentSidecar({
+      schemaVersion: 1,
+      planRevision: plan.revision,
+      eventSeq: 1,
+      threads: [legacyThread],
+      events: [],
+    });
+    expect(Either.isRight(decoded)).toBe(true);
+    if (Either.isRight(decoded)) {
+      const message = decoded.right.threads[0]?.messages[0];
+      expect(message).toEqual(legacyThread.messages[0]);
+      expect(message && "drawing" in message).toBe(false);
+      expect(message && "attachment" in message).toBe(false);
+    }
+    const imported = decodeImportedThreads({
+      schemaVersion: 1,
+      threads: [legacyThread],
+    });
+    expect(Either.isRight(imported)).toBe(true);
+    if (Either.isRight(imported))
+      expect(imported.right[0]?.messages[0]).toEqual(legacyThread.messages[0]);
+    expect(
+      Either.isLeft(
+        decodeCommentSidecar({
+          schemaVersion: 1,
+          planRevision: plan.revision,
+          eventSeq: 1,
+          threads: [
+            {
+              ...legacyThread,
+              messages: [
+                {
+                  ...legacyThread.messages[0],
+                  attachment: "notes/shot.png",
+                },
+              ],
+            },
+          ],
+          events: [],
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      Either.isLeft(
+        decodeCommentSidecar({
+          schemaVersion: 1,
+          planRevision: plan.revision,
+          eventSeq: 1,
+          threads: [
+            {
+              ...legacyThread,
+              messages: [
+                {
+                  ...legacyThread.messages[0],
+                  drawing: {
+                    strokes: [
+                      { points: [{ x: Number.POSITIVE_INFINITY, y: 120 }] },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+          events: [],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it("preserves drawings and ignores client attachments through CommentImportMerge", () => {
+    const plan = groundPlan();
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const exportedThread = {
+      id: "imported-area",
+      status: "open",
+      target: {
+        kind: "area",
+        levelId: levelIdFor(plan),
+        boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        elements: [],
+      },
+      messages: [
+        {
+          id: "imported-message",
+          author: "owner",
+          createdAt: timestamp,
+          text: "Drawn note",
+          drawing: validDrawing,
+          attachment: "note-imported-area-12345678.png",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const merged = expectOk(
+      importComments(
+        plan,
+        emptySidecar(plan.revision),
+        { schemaVersion: 1, threads: [exportedThread] },
+        fixedClock(),
+      ),
+    );
+    const storedMessage = merged.sidecar.threads[0]?.messages[0];
+    expect(storedMessage?.drawing).toEqual(validDrawing);
+    expect(storedMessage?.attachment).toBeUndefined();
+
+    const followUp = {
+      ...exportedThread,
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      messages: [
+        ...exportedThread.messages,
+        {
+          id: "imported-second",
+          author: "agent",
+          createdAt: "2026-01-02T00:00:00.000Z",
+          text: "Agent reply",
+          attachment: "note-imported-area-second.png",
+        },
+      ],
+    };
+    const mergedAgain = expectOk(
+      importComments(
+        plan,
+        merged.sidecar,
+        { schemaVersion: 1, threads: [followUp] },
+        fixedClock(),
+      ),
+    );
+    expect(mergedAgain.sidecar.threads[0]?.messages).toHaveLength(2);
+    expect(
+      mergedAgain.sidecar.threads[0]?.messages[1]?.attachment,
+    ).toBeUndefined();
+  });
+
+  it("rejects out-of-bounds imported drawings and drawings on non-area threads", () => {
+    const plan = groundPlan();
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const exportedThread = {
+      id: "imported-area",
+      status: "open",
+      target: {
+        kind: "area",
+        levelId: levelIdFor(plan),
+        boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        elements: [],
+      },
+      messages: [
+        {
+          id: "imported-message",
+          author: "owner",
+          createdAt: timestamp,
+          text: "Drawn note",
+          drawing: validDrawing,
+          attachment: "note-imported-area-12345678.png",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const outOfBounds = {
+      ...exportedThread,
+      id: "bad-area",
+      messages: [
+        {
+          ...exportedThread.messages[0],
+          id: "bad-message",
+          drawing: {
+            strokes: [{ points: [{ x: 500, y: 120 }] }],
+          },
+        },
+      ],
+    };
+    expectFailure(
+      importComments(
+        plan,
+        emptySidecar(plan.revision),
+        { schemaVersion: 1, threads: [outOfBounds] },
+        fixedClock(),
+      ),
+      "invalid_input",
+    );
+
+    const nonArea = {
+      id: "bad-plan-thread",
+      status: "open",
+      target: { kind: "plan" },
+      messages: [
+        {
+          id: "bad-plan-message",
+          author: "owner",
+          createdAt: timestamp,
+          text: "Plan note",
+          drawing: validDrawing,
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    expectFailure(
+      importComments(
+        plan,
+        emptySidecar(plan.revision),
+        { schemaVersion: 1, threads: [nonArea] },
+        fixedClock(),
+      ),
+      "invalid_input",
+    );
+  });
+
+  it("bounds the number of newly imported area drawings in the domain merge", () => {
+    const plan = groundPlan();
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const threads = Array.from({ length: 101 }, (_, index) => ({
+      id: `cap-thread-${index}`,
+      status: "open",
+      target: { ...areaTarget(plan), elements: [] },
+      messages: [
+        {
+          id: `cap-message-${index}`,
+          author: "owner",
+          createdAt: timestamp,
+          text: "Drawn note",
+          drawing: validDrawing,
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
+    const imported = importComments(
+      plan,
+      emptySidecar(plan.revision),
+      { schemaVersion: 1, threads },
+      fixedClock(),
+    );
+    expect(Either.isLeft(imported)).toBe(true);
+    if (Either.isLeft(imported)) {
+      expect(imported.left.type).toBe("invalid_input");
+      expect(imported.left.message).toContain("at most 100");
+    }
+  });
+
+  it("rejects an imported drawing outside the retained area bounds without writing assets or the sidecar", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-retained-bounds-",
+    );
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    const { savePlan } = await import("../src/modules/filesystem/plan-file.js");
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const existingThread: CommentThread = {
+      id: threadId("area-retained"),
+      status: "open",
+      target: {
+        kind: "area",
+        levelId: levelIdFor(plan),
+        boundsCm: { x: 0, y: 0, width: 100, height: 100 },
+        elements: [],
+      },
+      messages: [
+        {
+          id: MessageIdSchema.make("existing-message"),
+          author: "owner",
+          createdAt: timestamp,
+          text: "Existing area note",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    await saveSidecarFile(paths.sidecarPath, {
+      schemaVersion: 1,
+      planRevision: plan.revision,
+      eventSeq: 1,
+      threads: [existingThread],
+      events: [],
+    });
+    const originalSidecar = await readFile(paths.sidecarPath, "utf8");
+    const importPath = join(directory, "out-of-retained-bounds.json");
+    await writeFile(
+      importPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        threads: [
+          {
+            ...existingThread,
+            target: {
+              ...existingThread.target,
+              boundsCm: { x: 200, y: 200, width: 100, height: 100 },
+            },
+            updatedAt: "2026-01-02T00:00:00.000Z",
+            messages: [
+              ...existingThread.messages,
+              {
+                id: "new-message",
+                author: "agent",
+                createdAt: "2026-01-02T00:00:00.000Z",
+                text: "Outside retained bounds",
+                drawing: { strokes: [{ points: [{ x: 250, y: 250 }] }] },
+              },
+            ],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    await expect(
+      importCommentsOnDisk(paths, importPath, fixedClock()),
+    ).rejects.toMatchObject({ type: "invalid_input" });
+    expect(await readFile(paths.sidecarPath, "utf8")).toBe(originalSidecar);
+    await expect(readdir(paths.assetsDir)).rejects.toThrow();
+  });
+
+  it("rejects importing drawings or attachments into a retained plan-wide thread", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-retained-plan-",
+    );
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    const { savePlan } = await import("../src/modules/filesystem/plan-file.js");
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const existingThread: CommentThread = {
+      id: threadId("plan-retained"),
+      status: "open",
+      target: { kind: "plan" },
+      messages: [
+        {
+          id: MessageIdSchema.make("existing-plan-message"),
+          author: "owner",
+          createdAt: timestamp,
+          text: "Plan-wide note",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    await saveSidecarFile(paths.sidecarPath, {
+      schemaVersion: 1,
+      planRevision: plan.revision,
+      eventSeq: 1,
+      threads: [existingThread],
+      events: [],
+    });
+    const originalSidecar = await readFile(paths.sidecarPath, "utf8");
+    const importedAreaTarget = {
+      kind: "area",
+      levelId: levelIdFor(plan),
+      boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+      elements: [],
+    };
+    const importWithNewMessage = async (
+      fileName: string,
+      newMessage: Record<string, unknown>,
+    ): Promise<string> => {
+      const importPath = join(directory, fileName);
+      await writeFile(
+        importPath,
+        JSON.stringify({
+          schemaVersion: 1,
+          threads: [
+            {
+              ...existingThread,
+              target: importedAreaTarget,
+              updatedAt: "2026-01-02T00:00:00.000Z",
+              messages: [
+                ...existingThread.messages,
+                {
+                  id: "new-plan-message",
+                  author: "agent",
+                  createdAt: "2026-01-02T00:00:00.000Z",
+                  text: "New media",
+                  ...newMessage,
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      );
+      return importPath;
+    };
+    const drawingImport = await importWithNewMessage("plan-drawing.json", {
+      drawing: { strokes: [{ points: [{ x: 150, y: 150 }] }] },
+    });
+    await expect(
+      importCommentsOnDisk(paths, drawingImport, fixedClock()),
+    ).rejects.toMatchObject({ type: "invalid_input" });
+    const attachmentImport = await importWithNewMessage(
+      "plan-attachment.json",
+      {
+        attachment: "note-plan-12345678.png",
+      },
+    );
+    await expect(
+      importCommentsOnDisk(paths, attachmentImport, fixedClock()),
+    ).rejects.toMatchObject({ type: "invalid_input" });
+    expect(await readFile(paths.sidecarPath, "utf8")).toBe(originalSidecar);
+    await expect(readdir(paths.assetsDir)).rejects.toThrow();
+  });
+
+  it("rasterizes a new imported drawing inside the retained area bounds while preserving existing messages", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-retained-valid-",
+    );
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    const { savePlan } = await import("../src/modules/filesystem/plan-file.js");
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const legacyDrawing = {
+      strokes: [{ points: [{ x: 250, y: 250 }] }],
+    };
+    const existingThread: CommentThread = {
+      id: threadId("area-retained-valid"),
+      status: "open",
+      target: {
+        kind: "area",
+        levelId: levelIdFor(plan),
+        boundsCm: { x: 0, y: 0, width: 100, height: 100 },
+        elements: [],
+      },
+      messages: [
+        {
+          id: MessageIdSchema.make("existing-legacy-message"),
+          author: "owner",
+          createdAt: timestamp,
+          text: "Legacy out-of-bounds drawing",
+          drawing: legacyDrawing,
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    await saveSidecarFile(paths.sidecarPath, {
+      schemaVersion: 1,
+      planRevision: plan.revision,
+      eventSeq: 1,
+      threads: [existingThread],
+      events: [],
+    });
+    const importPath = join(directory, "valid-retained.json");
+    await writeFile(
+      importPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        threads: [
+          {
+            ...existingThread,
+            target: {
+              ...existingThread.target,
+              boundsCm: { x: 200, y: 200, width: 100, height: 100 },
+            },
+            updatedAt: "2026-01-02T00:00:00.000Z",
+            messages: [
+              ...existingThread.messages,
+              {
+                id: "new-inside-retained",
+                author: "agent",
+                createdAt: "2026-01-02T00:00:00.000Z",
+                text: "Inside retained bounds",
+                drawing: { strokes: [{ points: [{ x: 50, y: 50 }] }] },
+              },
+            ],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    await importCommentsOnDisk(paths, importPath, fixedClock());
+    const persisted = await loadSidecarFile(paths.sidecarPath);
+    const persistedThread = persisted.threads[0];
+    expect(persistedThread?.target).toMatchObject({
+      kind: "area",
+      boundsCm: { x: 0, y: 0, width: 100, height: 100 },
+    });
+    const existingMessage = persistedThread?.messages[0];
+    expect(existingMessage?.attachment).toBeUndefined();
+    expect(existingMessage?.drawing).toEqual(legacyDrawing);
+    const newMessage = persistedThread?.messages[1];
+    expect(newMessage?.drawing).toEqual({
+      strokes: [{ points: [{ x: 50, y: 50 }] }],
+    });
+    const attachment = newMessage?.attachment ?? "";
+    expect(attachment).toMatch(
+      /^note-area-retained-valid-new-inside-retained-[a-f0-9]{16}\.png$/u,
+    );
+    expect(await readdir(paths.assetsDir)).toEqual([attachment]);
+    const bytes = await readFile(join(paths.assetsDir, attachment));
+    expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+  });
+
+  it("refuses to overwrite an existing area note PNG with different contents on import", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-area-conflict-",
+    );
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    const { savePlan } = await import("../src/modules/filesystem/plan-file.js");
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const importPath = join(directory, "area-conflict.json");
+    await writeFile(
+      importPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        threads: [
+          {
+            id: threadId("area-conflict"),
+            status: "open",
+            target: { ...areaTarget(plan), elements: [] },
+            messages: [
+              {
+                id: "conflict-message",
+                author: "owner",
+                createdAt: timestamp,
+                text: "Area note with deterministic asset",
+                drawing: validDrawing,
+              },
+            ],
+            proposals: [],
+            planRevision: plan.revision,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        ],
+      }),
+      "utf8",
+    );
+    await importCommentsOnDisk(paths, importPath, fixedClock());
+    const firstSidecar = await loadSidecarFile(paths.sidecarPath);
+    const attachment = firstSidecar.threads[0]?.messages[0]?.attachment ?? "";
+    const assetPath = join(paths.assetsDir, attachment);
+    await writeFile(assetPath, Buffer.from("different"));
+    await saveSidecarFile(paths.sidecarPath, emptySidecar(plan.revision));
+    await expect(
+      importCommentsOnDisk(paths, importPath, fixedClock()),
+    ).rejects.toMatchObject({ type: "invalid_input" });
+    expect((await loadSidecarFile(paths.sidecarPath)).threads).toEqual([]);
+    expect((await readFile(assetPath)).toString()).toBe("different");
+    expect(await readdir(paths.assetsDir)).toEqual([attachment]);
+  });
+
+  it("returns a typed failure when asked to remove an asset with an unsafe filename", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-remove-invalid-",
+    );
+    const paths = commentsPathsFor(join(directory, "plan.houseplan.json"));
+    const removed = await removeCommentAsset(paths, "../escape.png");
+    expect(Either.isLeft(removed)).toBe(true);
+    if (Either.isLeft(removed)) expect(removed.left.type).toBe("invalid_input");
+  });
+
+  it("removes an existing generated asset and treats a missing asset as success", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-remove-valid-",
+    );
+    const paths = commentsPathsFor(join(directory, "plan.houseplan.json"));
+    const missing = await removeCommentAsset(paths, "note-missing.png");
+    expect(Either.isRight(missing)).toBe(true);
+    await writeCommentAsset(
+      paths,
+      "note-existing.png",
+      Buffer.from("asset-bytes"),
+    );
+    const removed = await removeCommentAsset(paths, "note-existing.png");
+    expect(Either.isRight(removed)).toBe(true);
+    await expect(
+      readFile(join(paths.assetsDir, "note-existing.png")),
+    ).rejects.toThrow();
+  });
+
+  it("removes created area note PNGs when the sidecar commit fails", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-rollback-ok-",
+    );
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    const { savePlan } = await import("../src/modules/filesystem/plan-file.js");
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const levelId = plan.levels[0]?.id ?? "";
+    await expect(
+      createCommentOnDisk(
+        paths,
+        {
+          target: {
+            kind: "area",
+            levelId,
+            boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+          },
+          text: "Commit will fail",
+          author: "owner",
+        },
+        fixedClock(),
+        () => {
+          throw new Error("sidecar write blocked");
+        },
+      ),
+    ).rejects.toMatchObject({ type: "internal" });
+    expect(await readdir(paths.assetsDir)).toEqual([]);
+    expect((await loadSidecarFile(paths.sidecarPath)).threads).toEqual([]);
+  }, 20000);
+
+  it("surfaces area note PNG rollback failures when a created asset cannot be removed", async () => {
+    const directory = await makeTempDirectory(
+      "house-plan-comments-rollback-failed-",
+    );
+    const planPath = join(directory, "plan.houseplan.json");
+    const plan = groundPlan();
+    const { savePlan } = await import("../src/modules/filesystem/plan-file.js");
+    await savePlan(planPath, plan);
+    const paths = commentsPathsFor(planPath);
+    const levelId = plan.levels[0]?.id ?? "";
+    let failure: unknown;
+    try {
+      await createCommentOnDisk(
+        paths,
+        {
+          target: {
+            kind: "area",
+            levelId,
+            boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+          },
+          text: "Rollback blocked",
+          author: "owner",
+        },
+        fixedClock(),
+        () => {
+          const [filename] = readdirSync(paths.assetsDir);
+          const assetPath = join(paths.assetsDir, filename ?? "");
+          unlinkSync(assetPath);
+          mkdirSync(assetPath);
+          throw new Error("sidecar write blocked");
+        },
+      );
+    } catch (cause) {
+      failure = cause;
+    }
+    if (!(failure instanceof CommentsError)) {
+      expect(failure).toBeInstanceOf(CommentsError);
+      return;
+    }
+    expect(failure.type).toBe("internal");
+    expect(failure.message).toContain("Cannot write comments sidecar");
+    expect(failure.message).toContain("rollback could not remove");
+    expect(failure.message).toContain("Cannot remove comment asset");
+    expect(failure.hint).toContain("manual cleanup");
+    expect(await readdir(paths.assetsDir)).toHaveLength(1);
+  }, 20000);
 });
