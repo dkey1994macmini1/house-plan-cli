@@ -83,6 +83,8 @@ class FakeSvgElement {
   placeholder = "";
   disabled = false;
   hidden = true;
+  open = false;
+  focused = false;
   type = "";
   className = "";
   style: {
@@ -276,7 +278,9 @@ class FakeSvgElement {
   hidePopover() {
     this.popoverOpen = false;
   }
-  focus() {}
+  focus() {
+    this.focused = true;
+  }
   select() {}
   click() {
     this.dispatch("click");
@@ -395,13 +399,14 @@ const runViewerScript = (
     "zoom-pill",
     "canvas",
     "level-summary",
-    "export-menu-toggle",
-    "export-menu",
+    "versions-toggle",
+    "versions-popover",
+    "version-label-input",
+    "save-version",
+    "version-list",
+    "project-switcher",
     "reply-input",
     "reply-send",
-    "export-fallback",
-    "copy-json",
-    "download-json",
     "webhook-status",
     "popover-close",
     "popover-cancel",
@@ -885,7 +890,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(html).not.toContain('id="level-pill"');
   });
 
-  it("includes selection tools, zoom, popover, floating inspector, composer and export menu controls", () => {
+  it("includes selection tools, zoom, popover, floating inspector and composer controls", () => {
     const html = renderTwo();
     for (const id of [
       "new-note",
@@ -898,23 +903,30 @@ describe("self-contained Apple HIG Deference HTML document", () => {
       "note-popover",
       "popover-chips",
       "popover-text",
+      "reply-input",
+      "reply-send",
+      "webhook-status",
+    ])
+      expect(html).toContain(`id="${id}"`);
+    for (const id of [
       "export-menu-toggle",
       "export-menu",
       "copy-json",
       "download-json",
-      "reply-input",
-      "reply-send",
       "export-fallback",
-      "webhook-status",
-    ])
-      expect(html).toContain(`id="${id}"`);
+    ]) {
+      expect(html).not.toContain(`id="${id}"`);
+    }
+    expect(html).not.toContain("Export JSON");
+    expect(html).not.toContain("Copy JSON");
+    expect(html).not.toContain("Download JSON");
     expect(html).not.toContain('aria-label="Selection mode"');
     expect(html).toContain('popover="auto"');
     expect(html).toContain("showPopover");
     expect(html).toContain("textContent");
     expect(html).not.toContain("innerHTML");
     expect(html).toContain("data-room-ids=");
-    expect(html).toContain('id="export-menu" class="menu" data-open="false"');
+    expect(html).not.toContain('id="export-menu"');
   });
 
   it("renders the compact #theme-toggle button inside the dock right of #notes-toggle in every HTML variant", () => {
@@ -1146,7 +1158,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
   });
 
   it("opens an item on primary click and previews and saves a dragged area", () => {
-    const { svg, levelId, elements, getElement } = runViewerScript();
+    const { svg, elements, getElement } = runViewerScript();
     const room = new FakeSvgElement("g");
     room.setAttribute("data-kind", "room");
     room.setAttribute("data-id", "r-living");
@@ -1184,17 +1196,17 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(svg.children[0]?.children).toHaveLength(0);
     getElement("popover-text").value = "Area feedback";
     elements.get("popover-submit")?.dispatch("click");
-    expect(collectText(getElement("drawer-body"))).toContain("Area feedback");
-
-    elements.get("copy-json")?.dispatch("click");
-    expect(
-      JSON.parse(getElement("export-fallback").value).threads[0].target,
-    ).toEqual({
-      kind: "area",
-      levelId,
-      boundsCm: { x: 80, y: -130, width: 20, height: 30 },
-      elements: [],
-    });
+    const body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Area feedback");
+    const card = body.children[0];
+    expect(card).toBeTruthy();
+    if (!card) return;
+    const preview = findClass(card, "area-preview");
+    expect(preview).toBeTruthy();
+    expect(findTag(preview ?? card, "svg")?.getAttribute("viewBox")).toBe(
+      "80 100 20 30",
+    );
+    expect(collectText(card)).toContain("Area 20x30 cm");
   });
 
   it.each(["Escape", "pointercancel", "lostpointercapture"])(
@@ -1233,19 +1245,16 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(elements.get("zoom-readout")?.textContent).toBe("112%");
   });
 
-  it("creates and exports a plan note from the Notes panel with no selection", () => {
+  it("creates a plan note from the Notes panel with no selection", () => {
     const { elements, getElement } = runViewerScript();
     elements.get("new-note")?.dispatch("click");
     expect(elements.get("note-popover")?.popoverOpen).toBe(true);
     getElement("popover-text").value = "Review the whole plan";
     elements.get("popover-submit")?.dispatch("click");
-    expect(collectText(getElement("drawer-body"))).toContain(
-      "Review the whole plan",
-    );
-    elements.get("copy-json")?.dispatch("click");
-    expect(
-      JSON.parse(getElement("export-fallback").value).threads[0].target,
-    ).toEqual({ kind: "plan" });
+    const body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Review the whole plan");
+    expect(collectText(body)).toContain("Plan-wide");
+    expect(body.children[0]?.getAttribute("data-thread-id")).toBeTruthy();
   });
 
   it("renders a minimalist thread stream with clean names, relative times and preview proposal", () => {
@@ -1265,7 +1274,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(streamText).toContain("Shifted door 10 cm");
     expect(streamText).toContain("living");
     expect(streamText).toContain("Waiting");
-    expect(streamText).toContain("Done");
+    expect(streamText).not.toContain("Done");
     expect(streamText).not.toContain("You · 2m");
     expect(streamText).not.toContain("Agent · 2m");
     expect(streamText).toContain("2m");
@@ -1278,7 +1287,6 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(messages.map((message) => message.getAttribute("title"))).toEqual([
       "You · 2m",
       "Agent · 2m",
-      "You · 2m",
     ]);
     expect(findClass(body, "t-head")?.getAttribute("title")).toBe(
       "Waiting · 2m",
@@ -1321,9 +1329,8 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(body).toBeTruthy();
     if (!body) return;
     const waitingCard = cardFor(body, "thread-1");
-    const resolvedCard = cardFor(body, "thread-2");
-    expect(waitingCard && resolvedCard).toBeTruthy();
-    if (!waitingCard || !resolvedCard) return;
+    expect(waitingCard).toBeTruthy();
+    if (!waitingCard) return;
     const waitingChip = findClass(waitingCard, "status-chip");
     expect(waitingChip?.className).toBe("status-chip waiting");
     expect(collectText(waitingChip ?? waitingCard)).toContain("Waiting");
@@ -1335,6 +1342,18 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(waitingResolve?.textContent).toBe("Resolve");
     expect(waitingResolve?.className).toBe("btn-s secondary");
     expect(waitingResolve?.disabled).toBe(false);
+    elements
+      .get("drawer-filters")
+      ?.children.find(
+        (child) => child.getAttribute("data-filter") === "history",
+      )
+      ?.dispatch("click");
+    const resolvedBody = elements.get("drawer-body");
+    expect(resolvedBody).toBeTruthy();
+    if (!resolvedBody) return;
+    const resolvedCard = cardFor(resolvedBody, "thread-2");
+    expect(resolvedCard).toBeTruthy();
+    if (!resolvedCard) return;
     const resolvedChip = findClass(resolvedCard, "status-chip");
     expect(resolvedChip?.className).toBe("status-chip done");
     expect(collectText(resolvedChip ?? resolvedCard)).toContain("Done");
@@ -1368,8 +1387,13 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse("2026-12-25T00:02:00.000Z"));
     const fixture = streamFixture(groundPlan());
+    const activeThreads = fixture.threads.map((thread) =>
+      thread.id === "thread-2"
+        ? { ...thread, status: "open" as const }
+        : thread,
+    );
     const { elements } = runViewerScript({
-      threads: fixture.threads,
+      threads: activeThreads,
       entities: fixture.entities,
     });
     const replyInput = elements.get("reply-input");
@@ -1456,24 +1480,32 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(replySend.disabled).toBe(true);
   });
 
-  it("toggles the export menu and copies JSON offline", () => {
+  it("removes the Comments JSON export UI and points offline watcher copy at comments import", () => {
+    const html = renderTwo();
+    for (const id of [
+      "export-menu-toggle",
+      "export-menu",
+      "copy-json",
+      "download-json",
+      "export-fallback",
+    ]) {
+      expect(html).not.toContain(`id="${id}"`);
+    }
+    expect(html).not.toContain("Export JSON");
+    expect(html).not.toContain("Copy JSON");
+    expect(html).not.toContain("Download JSON");
+    expect(html).not.toContain(".menu-wrap");
+    expect(html).not.toContain(".menu-item");
+    expect(html).toContain(
+      "You can draft notes here and import them later with comments import.",
+    );
     const { elements } = runViewerScript();
-    const menu = elements.get("export-menu");
-    const toggle = elements.get("export-menu-toggle");
-    expect(menu && toggle).toBeTruthy();
-    if (!menu || !toggle) return;
-    expect(menu.getAttribute("data-open")).toBe("false");
-    toggle.dispatch("click");
-    expect(menu.getAttribute("data-open")).toBe("true");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    toggle.dispatch("click");
-    expect(menu.getAttribute("data-open")).toBe("false");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    toggle.dispatch("click");
-    elements.get("copy-json")?.dispatch("click");
-    expect(menu.getAttribute("data-open")).toBe("false");
-    expect(elements.get("webhook-status")?.textContent).toBe("JSON copied");
-    expect(elements.get("export-fallback")?.value).toContain("schemaVersion");
+    elements.get("new-note")?.dispatch("click");
+    const popoverText = elements.get("popover-text");
+    if (popoverText) popoverText.value = "Offline note";
+    elements.get("popover-submit")?.dispatch("click");
+    const body = elements.get("drawer-body");
+    expect(body ? collectText(body) : "").toContain("Offline note");
   });
 
   it("declutters verbose SVG header text in interactive HTML while keeping scale bar and north marker", () => {
@@ -1815,7 +1847,7 @@ describe("mobile interactive HTML viewer", () => {
     expect(html).toContain("min-height:44px");
     expect(html).toContain("min-width:44px");
     expect(html).toContain(
-      ".dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.menu-item,.more,.send{min-height:44px;min-width:44px}",
+      ".dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.version-item,.send{min-height:44px;min-width:44px}",
     );
     expect(html).toContain(
       "max-height:calc(70vh - var(--keyboard-offset,0px))",
@@ -2406,9 +2438,10 @@ describe("mobile interactive HTML viewer", () => {
     expect(getElement("notes-drawer").getAttribute("data-detent")).toBe("half");
   });
 
-  it("keeps offline mobile drafting, sheet access and JSON export working", () => {
+  it("keeps offline mobile drafting and sheet access working without JSON export controls", () => {
     const browser = runViewerScript(mobileOptions);
-    const { getElement } = browser;
+    const { getElement, html } = browser;
+    expect(html).not.toContain("export-menu-toggle");
     getElement("notes-toggle").dispatch("click");
     expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
       false,
@@ -2417,17 +2450,10 @@ describe("mobile interactive HTML viewer", () => {
     expect(getElement("note-popover").popoverOpen).toBe(true);
     getElement("popover-text").value = "Offline mobile note";
     getElement("popover-submit").dispatch("click");
-    expect(collectText(getElement("drawer-body"))).toContain(
-      "Offline mobile note",
-    );
-    getElement("export-menu-toggle").dispatch("click");
-    expect(getElement("export-menu").getAttribute("data-open")).toBe("true");
-    getElement("copy-json").dispatch("click");
-    expect(getElement("webhook-status").textContent).toBe("JSON copied");
-    const exported = JSON.parse(getElement("export-fallback").value) as {
-      threads: { messages: { text: string }[] }[];
-    };
-    expect(exported.threads[0]?.messages[0]?.text).toBe("Offline mobile note");
+    const body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Offline mobile note");
+    expect(collectText(body)).toContain("Plan-wide");
+    expect(body.children[0]?.getAttribute("data-thread-id")).toBeTruthy();
   });
 
   it("persists mobile touch item and area notes with resolved targets and intersecting elements", () => {
@@ -2468,15 +2494,10 @@ describe("mobile interactive HTML viewer", () => {
     });
     getElement("popover-text").value = "Touch item note";
     getElement("popover-submit").dispatch("click");
-    getElement("copy-json").dispatch("click");
-    let exported = JSON.parse(getElement("export-fallback").value) as {
-      threads: { target: Record<string, unknown> }[];
-    };
-    expect(exported.threads[0]?.target).toEqual({
-      kind: "element",
-      levelId,
-      element: { kind: "room", id: roomId, lastSeenName: "living" },
-    });
+    let body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Touch item note");
+    expect(collectText(body)).toContain("living");
+    expect(body.children[0]?.getAttribute("data-thread-id")).toBeTruthy();
 
     svg.dispatch("pointerdown", {
       pointerId: 62,
@@ -2501,19 +2522,18 @@ describe("mobile interactive HTML viewer", () => {
     expect(getElement("area-badge").textContent).toBe("30x20 cm");
     getElement("popover-text").value = "Touch area note";
     getElement("popover-submit").dispatch("click");
-    getElement("copy-json").dispatch("click");
-    exported = JSON.parse(getElement("export-fallback").value) as {
-      threads: { target: Record<string, unknown> }[];
-    };
-    const areaTarget = exported.threads[1]?.target;
-    expect(areaTarget).toMatchObject({
-      kind: "area",
-      boundsCm: { x: 100, y: 80, width: 30, height: 20 },
-      elements: [{ kind: "room", id: roomId, lastSeenName: "living" }],
-    });
+    body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Touch area note");
+    expect(collectText(body)).toContain("Area 30x20 cm · 1 entities");
+    expect(body.children).toHaveLength(2);
+    const areaCard = body.children[1];
+    const preview = findClass(areaCard ?? body, "area-preview");
+    expect(
+      findTag(preview ?? areaCard ?? body, "svg")?.getAttribute("viewBox"),
+    ).toBe("100 -100 30 20");
   });
 
-  it("keeps mobile thread filters, actions and proposal previews reachable inside the sheet", () => {
+  it("keeps mobile Active/History tabs, actions and proposal previews reachable inside the sheet", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse("2026-12-25T00:02:00.000Z"));
     const plan = groundPlan();
@@ -2529,23 +2549,27 @@ describe("mobile interactive HTML viewer", () => {
     expect(getElement("notes-drawer").classList.contains("collapsed")).toBe(
       false,
     );
-    const body = getElement("drawer-body");
+    let body = getElement("drawer-body");
     expect(collectText(body)).toContain("Widen island passage");
     expect(collectText(body)).toContain("Shift door");
     const filters = getElement("drawer-filters");
-    const doneTab = filters.children.find(
-      (child) => child.getAttribute("data-filter") === "resolved",
+    expect(
+      filters.children.map((child) => child.getAttribute("data-filter")),
+    ).toEqual(["active", "history"]);
+    const historyTab = filters.children.find(
+      (child) => child.getAttribute("data-filter") === "history",
     );
-    expect(doneTab).toBeTruthy();
-    doneTab?.dispatch("click");
+    expect(historyTab?.textContent).toBe("History");
+    historyTab?.dispatch("click");
     expect(collectText(getElement("drawer-body"))).toContain("Widen island");
     expect(collectText(getElement("drawer-body"))).not.toContain(
       "Widen island passage",
     );
-    const allTab = filters.children.find(
-      (child) => child.getAttribute("data-filter") === "all",
+    const activeTab = filters.children.find(
+      (child) => child.getAttribute("data-filter") === "active",
     );
-    allTab?.dispatch("click");
+    expect(activeTab?.textContent).toBe("Active");
+    activeTab?.dispatch("click");
     const waitingCard = cardFor(getElement("drawer-body"), "thread-1");
     const actions = waitingCard
       ? findClass(waitingCard, "t-actions")
@@ -2553,6 +2577,10 @@ describe("mobile interactive HTML viewer", () => {
     const resolve = actions ? findTag(actions, "button") : undefined;
     expect(resolve?.textContent).toBe("Resolve");
     resolve?.dispatch("click");
+    body = getElement("drawer-body");
+    expect(cardFor(body, "thread-1")).toBeUndefined();
+    expect(collectText(body)).toContain("No notes in this view.");
+    historyTab?.dispatch("click");
     const updatedCard = cardFor(getElement("drawer-body"), "thread-1");
     expect(updatedCard ? collectText(updatedCard) : "").toContain("Done");
   });
@@ -2639,8 +2667,10 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     [".dock", "box-shadow", "0 8px 30px var(--shadow)"],
     [".inspector", "background", "var(--glass)"],
     [".inspector", "box-shadow", "0 12px 40px var(--shadow)"],
-    [".menu", "background", "var(--surface)"],
-    [".menu-item:hover", "background", "var(--hover-tint)"],
+    [".versions-popover", "background", "var(--surface)"],
+    [".versions-popover", "box-shadow", "0 12px 32px var(--shadow)"],
+    [".versions-toggle:hover", "background", "var(--hover-tint)"],
+    [".thinking-indicator", "color", "var(--muted)"],
     [".thread:hover", "background", "var(--hover-tint)"],
     [".thread.active", "background", "var(--surface-2)"],
     [".dot", "background", "var(--wait)"],
@@ -2662,7 +2692,7 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     [".error-banner", "background", "var(--error-bg)"],
     [".error-banner", "color", "var(--error-ink)"],
     [".delivery-status", "background", "var(--surface)"],
-    [".history-panel input", "background", "var(--field-bg)"],
+    [".versions-popover input", "background", "var(--field-bg)"],
     [".version-item", "background", "var(--card)"],
     [".confirm-dialog", "background", "var(--scrim)"],
     [".confirm-card", "background", "var(--card)"],
@@ -2874,7 +2904,7 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     expect(style).toContain("background-color:#F7F5F2");
     expect(style).toContain("background:#FDECEA");
     expect(style.indexOf(DARK_MEDIA_QUERY)).toBeGreaterThan(
-      style.indexOf(".history-panel input:focus-visible"),
+      style.indexOf(".versions-popover input:focus-visible"),
     );
     expect(
       lightStyleRulesOf(html).some((rule) => rule.selectors.includes(":root")),
@@ -3759,7 +3789,292 @@ describe("served approval delivery and watcher acknowledgement", () => {
   });
 });
 
-describe("viewer History/Versions panel", () => {
+const notesTabsFixture = (plan: HousePlan) => {
+  const levelId = plan.levels[0]?.id ?? "";
+  const roomId = plan.storeys[0]?.rooms[0]?.id ?? "";
+  const iso = "2026-12-25T00:00:00.000Z";
+  const target = {
+    kind: "element" as const,
+    levelId,
+    element: { kind: "room" as const, id: roomId, lastSeenName: "living" },
+  };
+  const makeThread = (
+    id: string,
+    status: CommentThread["status"],
+    messages: Array<[string, "owner" | "agent", string]>,
+    proposals: CommentThread["proposals"] = [],
+  ): CommentThread => ({
+    id: ThreadIdSchema.make(id),
+    status,
+    target,
+    messages: messages.map(([messageId, author, text]) => ({
+      id: MessageIdSchema.make(messageId),
+      author,
+      createdAt: iso,
+      text,
+    })),
+    proposals,
+    planRevision: plan.revision,
+    createdAt: iso,
+    updatedAt: iso,
+  });
+  return {
+    levelId,
+    roomId,
+    threads: [
+      makeThread("thread-open-owner", "open", [
+        ["m-1", "owner", "Please widen the entry passage"],
+      ]),
+      makeThread("thread-open-agent", "open", [
+        ["m-2", "owner", "Add a shelf to the living room"],
+        ["m-3", "agent", "Added shelf preview, please check."],
+      ]),
+      makeThread(
+        "thread-waiting",
+        "waiting_approval",
+        [
+          ["m-4", "owner", "Move the entry door"],
+          ["m-5", "agent", "Prepared door move proposal."],
+        ],
+        [
+          {
+            id: ProposalIdSchema.make("p-1"),
+            status: "pending",
+            createdAt: iso,
+            updatedAt: iso,
+            baseRevision: plan.revision,
+            message: "Move entry door 20 cm",
+            operations: [],
+            previewPaths: [],
+          },
+        ],
+      ),
+      makeThread(
+        "thread-waiting-owner",
+        "waiting_approval",
+        [["m-7", "owner", "Owner followed up while waiting"]],
+        [
+          {
+            id: ProposalIdSchema.make("p-2"),
+            status: "pending",
+            createdAt: iso,
+            updatedAt: iso,
+            baseRevision: plan.revision,
+            message: "Awaiting review",
+            operations: [],
+            previewPaths: [],
+          },
+        ],
+      ),
+      makeThread("thread-resolved", "resolved", [
+        ["m-6", "owner", "Rename sofa to couch"],
+      ]),
+    ],
+    entities: {
+      [levelId]: [{ kind: "room", id: roomId, name: "living" }],
+    },
+  };
+};
+
+describe("notes drawer Active/History tabs and thinking indicator", () => {
+  it("renders exactly Active and History tabs with create, resolve and reopen transitions in served and static modes", () => {
+    const plan = groundPlan();
+    const fixture = notesTabsFixture(plan);
+    const { elements, getElement } = runViewerScript({
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const filters = getElement("drawer-filters");
+    expect(filters.children).toHaveLength(2);
+    expect(
+      filters.children.map((child) => child.getAttribute("data-filter")),
+    ).toEqual(["active", "history"]);
+    expect(filters.children.map((child) => child.textContent)).toEqual([
+      "Active",
+      "History",
+    ]);
+    for (const child of filters.children) {
+      expect(child.getAttribute("role")).toBe("tab");
+      expect(child.getAttribute("aria-selected")).toBe(
+        child.getAttribute("data-filter") === "active" ? "true" : "false",
+      );
+    }
+    let body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Please widen the entry passage");
+    expect(collectText(body)).toContain("Added shelf preview");
+    expect(collectText(body)).toContain("Prepared door move proposal.");
+    expect(collectText(body)).not.toContain("Rename sofa to couch");
+
+    const historyTab = filters.children.find(
+      (child) => child.getAttribute("data-filter") === "history",
+    );
+    const activeTab = filters.children.find(
+      (child) => child.getAttribute("data-filter") === "active",
+    );
+    historyTab?.dispatch("click");
+    expect(historyTab?.getAttribute("aria-selected")).toBe("true");
+    expect(activeTab?.getAttribute("aria-selected")).toBe("false");
+    body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Rename sofa to couch");
+    expect(collectText(body)).not.toContain("Please widen the entry passage");
+
+    elements.get("new-note")?.dispatch("click");
+    getElement("popover-text").value = "Created while on History";
+    elements.get("popover-submit")?.dispatch("click");
+    expect(activeTab?.getAttribute("aria-selected")).toBe("true");
+    expect(historyTab?.getAttribute("aria-selected")).toBe("false");
+    body = getElement("drawer-body");
+    expect(collectText(body)).toContain("Created while on History");
+    const cards = findAllClass(body, "thread");
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards.at(-1)?.className).toContain("active");
+
+    const resolveBrowser = runViewerScript({
+      plan,
+      threads: notesTabsFixture(plan).threads,
+      entities: fixture.entities,
+    });
+    const resolveBody = resolveBrowser.getElement("drawer-body");
+    const openCard = cardFor(resolveBody, "thread-open-owner");
+    const resolveAction = openCard
+      ? findTag(findClass(openCard, "t-actions") ?? openCard, "button")
+      : undefined;
+    expect(resolveAction?.textContent).toBe("Resolve");
+    resolveAction?.dispatch("click");
+    expect(
+      cardFor(resolveBrowser.getElement("drawer-body"), "thread-open-owner"),
+    ).toBeUndefined();
+    const resolveHistory = resolveBrowser
+      .getElement("drawer-filters")
+      .children.find(
+        (child) => child.getAttribute("data-filter") === "history",
+      );
+    resolveHistory?.dispatch("click");
+    const resolvedCard = cardFor(
+      resolveBrowser.getElement("drawer-body"),
+      "thread-open-owner",
+    );
+    expect(resolvedCard ? collectText(resolvedCard) : "").toContain("Done");
+    const reopenAction = resolvedCard
+      ? findTag(findClass(resolvedCard, "t-actions") ?? resolvedCard, "button")
+      : undefined;
+    expect(reopenAction?.textContent).toBe("Reopen");
+    reopenAction?.dispatch("click");
+    expect(
+      cardFor(resolveBrowser.getElement("drawer-body"), "thread-open-owner"),
+    ).toBeUndefined();
+    const resolveActive = resolveBrowser
+      .getElement("drawer-filters")
+      .children.find((child) => child.getAttribute("data-filter") === "active");
+    resolveActive?.dispatch("click");
+    expect(
+      cardFor(resolveBrowser.getElement("drawer-body"), "thread-open-owner"),
+    ).toBeTruthy();
+
+    for (const served of [false, true]) {
+      const html = renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served,
+        assetsBase: served ? "/api/assets/" : "./",
+        ...(served
+          ? { apiBase: "/api/comments", versionsApi: "/api/versions" }
+          : {}),
+      });
+      const filterStart = html.indexOf('id="drawer-filters"');
+      const filterEnd = html.indexOf("</div>", filterStart);
+      const filterMarkup = html.slice(filterStart, filterEnd);
+      expect(filterMarkup).toContain('data-filter="active"');
+      expect(filterMarkup).toContain('data-filter="history"');
+      expect(filterMarkup).not.toContain('data-filter="all"');
+      expect(filterMarkup).not.toContain('data-filter="open"');
+      expect(filterMarkup).not.toContain('data-filter="waiting_approval"');
+      expect(filterMarkup).not.toContain('data-filter="resolved"');
+      expect(html).not.toContain('id="history-tab"');
+    }
+  });
+
+  it("renders the Agent is thinking indicator only for open owner-last threads and preserves waiting approval cards", () => {
+    const plan = groundPlan();
+    const fixture = notesTabsFixture(plan);
+    const { getElement, html } = runViewerScript({
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    let body = getElement("drawer-body");
+
+    const waitingForAgent = cardFor(body, "thread-open-owner");
+    const indicator = waitingForAgent
+      ? findClass(waitingForAgent, "thinking-indicator")
+      : undefined;
+    expect(indicator).toBeTruthy();
+    expect(indicator?.getAttribute("role")).toBe("status");
+    expect(collectText(indicator ?? waitingForAgent ?? body)).toContain(
+      "Agent is thinking…",
+    );
+
+    const agentReplied = cardFor(body, "thread-open-agent");
+    expect(
+      agentReplied ? findClass(agentReplied, "thinking-indicator") : undefined,
+    ).toBeUndefined();
+    const waitingApproval = cardFor(body, "thread-waiting");
+    expect(
+      waitingApproval
+        ? findClass(waitingApproval, "thinking-indicator")
+        : undefined,
+    ).toBeUndefined();
+    expect(
+      waitingApproval ? findClass(waitingApproval, "preview-box") : undefined,
+    ).toBeTruthy();
+    expect(findButtonWithText(waitingApproval ?? body, "Approve")).toBeTruthy();
+    expect(findButtonWithText(waitingApproval ?? body, "Reject")).toBeTruthy();
+    const waitingWithOwnerLast = cardFor(body, "thread-waiting-owner");
+    expect(waitingWithOwnerLast).toBeTruthy();
+    expect(
+      waitingWithOwnerLast
+        ? findClass(waitingWithOwnerLast, "thinking-indicator")
+        : undefined,
+    ).toBeUndefined();
+    expect(
+      waitingWithOwnerLast
+        ? findClass(waitingWithOwnerLast, "preview-box")
+        : undefined,
+    ).toBeTruthy();
+    expect(
+      findButtonWithText(waitingWithOwnerLast ?? body, "Approve"),
+    ).toBeTruthy();
+    expect(
+      findButtonWithText(waitingWithOwnerLast ?? body, "Reject"),
+    ).toBeTruthy();
+
+    cardFor(body, "thread-open-agent")?.dispatch("click");
+    const replyInput = getElement("reply-input");
+    replyInput.value = "One more question";
+    getElement("reply-send").dispatch("click");
+    body = getElement("drawer-body");
+    const repliedCard = cardFor(body, "thread-open-agent");
+    expect(
+      repliedCard ? findClass(repliedCard, "thinking-indicator") : undefined,
+    ).toBeTruthy();
+
+    const historyTab = getElement("drawer-filters").children.find(
+      (child) => child.getAttribute("data-filter") === "history",
+    );
+    historyTab?.dispatch("click");
+    body = getElement("drawer-body");
+    const resolvedCard = cardFor(body, "thread-resolved");
+    expect(
+      resolvedCard ? findClass(resolvedCard, "thinking-indicator") : undefined,
+    ).toBeUndefined();
+    expect(html).toContain(".thinking-indicator{");
+    expect(html).toContain("color:var(--muted)");
+  });
+});
+
+describe("viewer Plan Versions popover", () => {
   const servedVersionsFixture = () => {
     const plan = groundPlan();
     const createdAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
@@ -3782,7 +4097,7 @@ describe("viewer History/Versions panel", () => {
     };
   };
 
-  it("exposes the History tab, versions API base and confirmation dialog in served registry and single-plan documents", () => {
+  it("exposes the top-left versions trigger, popover and confirmation dialog in served registry and single-plan documents but not static HTML", () => {
     const plan = groundPlan();
     const registry = renderHtmlDocument({
       plan,
@@ -3798,9 +4113,20 @@ describe("viewer History/Versions panel", () => {
         { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
       ],
     });
-    expect(registry).toContain('data-filter="history"');
-    expect(registry).toContain("History");
+    const toggleStart = registry.indexOf('<button id="versions-toggle"');
+    const toggleEnd = registry.indexOf("</button>", toggleStart);
+    const toggleMarkup = registry.slice(toggleStart, toggleEnd);
+    expect(toggleStart).toBeGreaterThan(-1);
+    expect(toggleMarkup).toContain('aria-haspopup="dialog"');
+    expect(toggleMarkup).toContain('aria-expanded="false"');
+    expect(toggleMarkup).toContain('aria-controls="versions-popover"');
+    expect(toggleMarkup).toContain('id="level-summary"');
+    expect(registry).toContain('id="versions-popover"');
+    expect(registry).toContain('id="version-label-input"');
+    expect(registry).toContain('id="save-version"');
+    expect(registry).toContain('id="version-list"');
     expect(registry).toContain('id="revert-dialog"');
+    expect(registry).toContain('id="project-switcher"');
     expect(registry).toContain('"versionsApi":"/api/projects/dom/versions"');
 
     const singlePlan = renderHtmlDocument({
@@ -3813,9 +4139,19 @@ describe("viewer History/Versions panel", () => {
       versionsApi: "/api/versions",
       project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
     });
-    expect(singlePlan).toContain('data-filter="history"');
+    expect(singlePlan).toContain('id="versions-toggle"');
+    expect(singlePlan).toContain('id="versions-popover"');
     expect(singlePlan).toContain('"versionsApi":"/api/versions"');
     expect(singlePlan).not.toContain('id="project-switcher"');
+    expect(
+      singlePlan.slice(
+        singlePlan.indexOf('<button id="versions-toggle"'),
+        singlePlan.indexOf(
+          "</button>",
+          singlePlan.indexOf('<button id="versions-toggle"'),
+        ),
+      ),
+    ).toContain('id="level-summary"');
 
     const offline = renderHtmlDocument({
       plan,
@@ -3824,11 +4160,22 @@ describe("viewer History/Versions panel", () => {
       served: false,
       assetsBase: "./",
     });
-    expect(offline).not.toContain('data-filter="history"');
-    expect(offline).not.toContain('id="revert-dialog"');
+    for (const id of [
+      "versions-toggle",
+      "versions-popover",
+      "version-label-input",
+      "save-version",
+      "version-list",
+      "revert-dialog",
+    ]) {
+      expect(offline).not.toContain(`id="${id}"`);
+    }
+    expect(offline).toContain('id="level-summary"');
+    expect(offline).toContain('data-filter="active"');
+    expect(offline).toContain('data-filter="history"');
   });
 
-  it("lists versions, saves with an optional label, confirms revert and reloads after success", async () => {
+  it("opens the popover, lists and saves versions, and opens the revert dialog from a clicked version row", async () => {
     const { plan, createdAt, versions } = servedVersionsFixture();
     let currentVersions = versions.slice();
     const requests: Array<{
@@ -3925,23 +4272,36 @@ describe("viewer History/Versions panel", () => {
           request.method === "GET",
       ),
     ).toBe(true);
-    const filters = browser.getElement("drawer-filters");
-    const historyTab = filters.children.find(
-      (child) => child.getAttribute("data-filter") === "history",
-    );
-    expect(historyTab?.textContent).toBe("History");
-    historyTab?.dispatch("click");
-    const body = browser.getElement("drawer-body");
-    const text = collectText(body);
+
+    const notesHistory = browser
+      .getElement("drawer-filters")
+      .children.find(
+        (child) => child.getAttribute("data-filter") === "history",
+      );
+    notesHistory?.dispatch("click");
+    const notesBody = browser.getElement("drawer-body");
+    expect(collectText(notesBody)).not.toContain("Before kitchen");
+    expect(findButtonWithText(notesBody, "Save version")).toBeUndefined();
+    expect(findTag(notesBody, "input")).toBeUndefined();
+
+    const toggle = browser.getElement("versions-toggle");
+    const popover = browser.getElement("versions-popover");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(popover.hidden).toBe(true);
+    toggle.dispatch("click");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(popover.hidden).toBe(false);
+    const list = browser.getElement("version-list");
+    const text = collectText(list);
     expect(text).toContain("Before kitchen");
     expect(text).toContain(`rev ${plan.revision}`);
     expect(text).toContain("5m");
-    expect(findButtonWithText(body, "Save version")).toBeTruthy();
+    expect(browser.getElement("save-version")).toBeTruthy();
+    expect(browser.getElement("version-list")).toBeTruthy();
 
-    const labelInput = findTag(body, "input");
-    expect(labelInput).toBeTruthy();
-    if (labelInput) labelInput.value = "Review baseline";
-    findButtonWithText(body, "Save version")?.dispatch("click");
+    const labelInput = browser.getElement("version-label-input");
+    labelInput.value = "Review baseline";
+    browser.getElement("save-version").dispatch("click");
     await tick();
     const savePost = requests.find(
       (request) =>
@@ -3952,19 +4312,22 @@ describe("viewer History/Versions panel", () => {
       action: "save",
       label: "Review baseline",
     });
-    expect(collectText(browser.getElement("drawer-body"))).toContain(
-      "Review baseline",
-    );
+    expect(labelInput.value).toBe("");
+    expect(collectText(list)).toContain("Review baseline");
 
-    const item = findAllClass(
-      browser.getElement("drawer-body"),
-      "version-item",
-    ).find((candidate) => collectText(candidate).includes("Before kitchen"));
+    const item = findAllClass(list, "version-item").find((candidate) =>
+      collectText(candidate).includes("Before kitchen"),
+    );
     expect(item).toBeTruthy();
-    findButtonWithText(item ?? body, "Revert")?.dispatch("click");
+    item?.dispatch("click");
+    expect(popover.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     const dialog = browser.getElement("revert-dialog");
     expect(dialog.hidden).toBe(false);
     const dialogText = browser.getElement("revert-dialog-message").textContent;
+    expect(browser.getElement("revert-dialog-title").textContent).toContain(
+      "Before kitchen",
+    );
     expect(dialogText).toContain("Before kitchen");
     expect(dialogText).toMatch(/forward/iu);
     expect(dialogText).toMatch(/pending/iu);
@@ -3987,6 +4350,70 @@ describe("viewer History/Versions panel", () => {
     expect(reloads).toBe(1);
     expect(dialog.hidden).toBe(true);
     expect(createdAt).toBeTruthy();
+  });
+
+  it("dismisses the versions popover on Escape and outside click, keeps inside clicks open, and closes each menu when the other opens", async () => {
+    const { plan, versions } = servedVersionsFixture();
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      apiBase: "/api/projects/dom/comments",
+      versionsApi: "/api/projects/dom/versions",
+      project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+      projects: [
+        { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
+      ],
+      fetch: async (url) => {
+        if (String(url) === "/api/projects/dom/versions") {
+          return Response.json({
+            ok: true,
+            type: "versions.list",
+            data: { versionsDir: "/tmp/v", versions },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision,
+            eventSeq: 0,
+            watcherConnected: false,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const toggle = browser.getElement("versions-toggle");
+    const popover = browser.getElement("versions-popover");
+    const switcher = browser.getElement("project-switcher");
+
+    toggle.dispatch("click");
+    expect(popover.hidden).toBe(false);
+    browser.documentEvents.dispatch("click", { target: popover });
+    expect(popover.hidden).toBe(false);
+    toggle.focused = false;
+    browser.documentEvents.dispatch("keydown", { key: "Escape" });
+    expect(popover.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.focused).toBe(true);
+
+    toggle.dispatch("click");
+    expect(popover.hidden).toBe(false);
+    browser.documentEvents.dispatch("click", { target: browser.body });
+    expect(popover.hidden).toBe(true);
+
+    switcher.open = true;
+    switcher.setAttribute("open", "");
+    toggle.dispatch("click");
+    expect(popover.hidden).toBe(false);
+    expect(switcher.open).toBe(false);
+    expect(switcher.getAttribute("open")).toBeNull();
+    switcher.open = true;
+    switcher.setAttribute("open", "");
+    switcher.dispatch("toggle");
+    expect(popover.hidden).toBe(true);
   });
 
   it("displays save and revert failures in the inline error banner without reloading", async () => {
@@ -4054,14 +4481,8 @@ describe("viewer History/Versions panel", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
     };
     await tick();
-    browser
-      .getElement("drawer-filters")
-      .children.find((child) => child.getAttribute("data-filter") === "history")
-      ?.dispatch("click");
-    findButtonWithText(
-      browser.getElement("drawer-body"),
-      "Save version",
-    )?.dispatch("click");
+    browser.getElement("versions-toggle").dispatch("click");
+    browser.getElement("save-version").dispatch("click");
     await tick();
     expect(browser.getElement("error-banner").hidden).toBe(false);
     expect(browser.getElement("error-message").textContent).toContain(
@@ -4070,13 +4491,10 @@ describe("viewer History/Versions panel", () => {
 
     failRevert = true;
     const item = findAllClass(
-      browser.getElement("drawer-body"),
+      browser.getElement("version-list"),
       "version-item",
     ).find((candidate) => collectText(candidate).includes("Before kitchen"));
-    findButtonWithText(
-      item ?? browser.getElement("drawer-body"),
-      "Revert",
-    )?.dispatch("click");
+    item?.dispatch("click");
     browser.getElement("revert-confirm").dispatch("click");
     await tick();
     expect(browser.getElement("error-banner").hidden).toBe(false);
@@ -4137,20 +4555,17 @@ describe("viewer History/Versions panel", () => {
       },
     });
     await new Promise<void>((resolve) => setImmediate(resolve));
-    browser
-      .getElement("drawer-filters")
-      .children.find((child) => child.getAttribute("data-filter") === "history")
-      ?.dispatch("click");
-    const body = browser.getElement("drawer-body");
+    browser.getElement("versions-toggle").dispatch("click");
+    const list = browser.getElement("version-list");
     expect(urls).toContain("/api/versions");
-    expect(collectText(body)).toContain(hostileLabel);
-    expect(collectText(body)).toContain(hostileIdLabel);
-    expect(findAllTags(body, "img")).toHaveLength(0);
-    expect(findAllTags(body, "script")).toHaveLength(0);
+    expect(collectText(list)).toContain(hostileLabel);
+    expect(collectText(list)).toContain(hostileIdLabel);
+    expect(findAllTags(list, "img")).toHaveLength(0);
+    expect(findAllTags(list, "script")).toHaveLength(0);
     expect(browser.html).not.toContain("</script><script>window.__xss=2");
   });
 
-  it("keeps History/Versions controls reachable in the mobile sheet with 44 px targets and safe-area dialog", async () => {
+  it("keeps Plan Versions controls reachable from the top-left capsule on mobile with 44 px targets and safe-area dialog", async () => {
     const { plan, versions } = servedVersionsFixture();
     const tasks: Array<() => void> = [];
     const browser = runViewerScript({
@@ -4188,10 +4603,17 @@ describe("viewer History/Versions panel", () => {
     });
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(browser.html).toContain("viewport-fit=cover");
-    expect(browser.html).toContain(".history-panel");
+    expect(browser.html).toContain(".versions-popover");
+    expect(browser.html).toMatch(/\.float-title\{[^}]*z-index:20/);
     expect(browser.html).toContain(".confirm-dialog");
     expect(browser.html).toMatch(
-      /\.history-panel input\{[^}]*min-height:44px[^}]*\}/u,
+      /\.versions-popover input\{[^}]*min-height:44px[^}]*\}/u,
+    );
+    expect(browser.html).toMatch(
+      /\.versions-toggle[^{]*\{[^}]*min-height:44px/u,
+    );
+    expect(browser.html).toMatch(
+      /@media \(max-width: 767px\), \(max-height: 500px\)\{[\s\S]*?\.versions-popover\{position:fixed/u,
     );
     expect(browser.html).toMatch(
       /\.confirm-dialog\{[^}]*env\(safe-area-inset/u,
@@ -4201,21 +4623,17 @@ describe("viewer History/Versions panel", () => {
     expect(browser.getElement("notes-drawer").className).not.toContain(
       "collapsed",
     );
-    const historyTab = browser
-      .getElement("drawer-filters")
-      .children.find(
-        (child) => child.getAttribute("data-filter") === "history",
-      );
-    expect(historyTab?.textContent).toBe("History");
-    historyTab?.dispatch("click");
-    const body = browser.getElement("drawer-body");
-    expect(findButtonWithText(body, "Save version")).toBeTruthy();
-    expect(findTag(body, "input")).toBeTruthy();
-    const item = findAllClass(body, "version-item").find((candidate) =>
-      collectText(candidate).includes("Before kitchen"),
-    );
+
+    browser.getElement("versions-toggle").dispatch("click");
+    const popover = browser.getElement("versions-popover");
+    expect(popover.hidden).toBe(false);
+    const item = findAllClass(
+      browser.getElement("version-list"),
+      "version-item",
+    ).find((candidate) => collectText(candidate).includes("Before kitchen"));
     expect(item).toBeTruthy();
-    findButtonWithText(item ?? body, "Revert")?.dispatch("click");
+    item?.dispatch("click");
+    expect(popover.hidden).toBe(true);
     expect(browser.getElement("revert-dialog").hidden).toBe(false);
     expect(browser.getElement("revert-dialog-message").textContent).toContain(
       "Before kitchen",
@@ -4430,6 +4848,41 @@ describe("area note drawing composer and thread attachments", () => {
     svg.dispatch("pointerup", { ...start, ...to });
   };
 
+  const servedAreaBrowser = () => {
+    const posts: Record<string, unknown>[] = [];
+    const browser = runViewerScript({
+      served: true,
+      schedule: () => {},
+      fetch: async (_url, init) => {
+        if (typeof init?.body === "string") {
+          posts.push(JSON.parse(init.body) as Record<string, unknown>);
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: 1,
+              eventSeq: 1,
+              watcherConnected: true,
+              watcherDeliveredSeq: null,
+              threads: [],
+              thread: { id: "area-created" },
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: 1,
+            eventSeq: 0,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    return { browser, posts };
+  };
+
   it("embeds vendored MIT perfect-freehand, the area preview composer and a 44px undo control in both themes", () => {
     const html = renderTwo();
     expect(html).toContain("perfect-freehand v1.2.2");
@@ -4603,7 +5056,7 @@ describe("area note drawing composer and thread attachments", () => {
     );
   });
 
-  it("draws perfect-freehand paths with pointer capture, undoes only the last stroke and exports bounded drawing coordinates offline", () => {
+  it("draws perfect-freehand paths with pointer capture, undoes only the last stroke and renders them offline", () => {
     const { svg, getElement } = runViewerScript();
     openAreaDrag(
       svg,
@@ -4696,31 +5149,6 @@ describe("area note drawing composer and thread attachments", () => {
     });
     getElement("popover-text").value = "Drawn area note";
     getElement("popover-submit").dispatch("click");
-    getElement("copy-json").dispatch("click");
-    const exported = JSON.parse(getElement("export-fallback").value) as {
-      threads: Array<{
-        target: { kind: string; boundsCm?: Record<string, number> };
-        messages: Array<{
-          drawing?: {
-            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
-          };
-        }>;
-      }>;
-    };
-    const thread = exported.threads[0];
-    expect(thread?.target.kind).toBe("area");
-    const drawing = thread?.messages[0]?.drawing;
-    expect(drawing?.strokes).toHaveLength(1);
-    const points = drawing?.strokes[0]?.points ?? [];
-    expect(points.length).toBeGreaterThanOrEqual(2);
-    for (const point of points) {
-      expect(Number.isFinite(point.x)).toBe(true);
-      expect(Number.isFinite(point.y)).toBe(true);
-      expect(point.x).toBeGreaterThanOrEqual(80);
-      expect(point.x).toBeLessThanOrEqual(100);
-      expect(point.y).toBeGreaterThanOrEqual(-130);
-      expect(point.y).toBeLessThanOrEqual(-100);
-    }
     const body = getElement("drawer-body");
     const card = body.children.find(
       (child) => child.getAttribute("data-thread-id") !== null,
@@ -4737,14 +5165,15 @@ describe("area note drawing composer and thread attachments", () => {
     expect(strokePath?.getAttribute("d")).toMatch(/^M/);
   });
 
-  it("maps area draw pointer coordinates through xMidYMid meet letterboxing", () => {
-    const { svg, getElement } = runViewerScript();
+  it("maps area draw pointer coordinates through xMidYMid meet letterboxing", async () => {
+    const { browser, posts } = servedAreaBrowser();
+    await tick();
     openAreaDrag(
-      svg,
+      browser.svg,
       { clientX: 100, clientY: 100 },
       { clientX: 80, clientY: 130 },
     );
-    const draw = getElement("area-draw");
+    const draw = browser.getElement("area-draw");
     draw.dispatch("pointerdown", {
       pointerId: 61,
       pointerType: "mouse",
@@ -4759,20 +5188,13 @@ describe("area note drawing composer and thread attachments", () => {
       clientX: 420,
       clientY: 300,
     });
-    getElement("popover-text").value = "Letterboxed area note";
-    getElement("popover-submit").dispatch("click");
-    getElement("copy-json").dispatch("click");
-    const exported = JSON.parse(getElement("export-fallback").value) as {
-      threads: Array<{
-        messages: Array<{
-          drawing?: {
-            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
-          };
-        }>;
-      }>;
+    browser.getElement("popover-text").value = "Letterboxed area note";
+    browser.getElement("popover-submit").dispatch("click");
+    await tick();
+    const drawing = posts[0]?.drawing as {
+      strokes: Array<{ points: Array<{ x: number; y: number }> }>;
     };
-    const points =
-      exported.threads[0]?.messages[0]?.drawing?.strokes[0]?.points ?? [];
+    const points = drawing.strokes[0]?.points ?? [];
     expect(points[0]).toEqual({ x: 94.2, y: -118 });
   });
 
@@ -4905,8 +5327,10 @@ describe("area note drawing composer and thread attachments", () => {
     }
   });
 
-  it("caps submitted area drawings at 2,000 distinct in-bounds points", () => {
-    const { svg, getElement } = runViewerScript();
+  it("caps submitted area drawings at 2,000 distinct in-bounds points", async () => {
+    const { browser, posts } = servedAreaBrowser();
+    await tick();
+    const { svg, getElement } = browser;
     openAreaDrag(
       svg,
       { clientX: 100, clientY: 100 },
@@ -4943,20 +5367,11 @@ describe("area note drawing composer and thread attachments", () => {
     });
     getElement("popover-text").value = "Bounded";
     getElement("popover-submit").dispatch("click");
-    getElement("copy-json").dispatch("click");
-    const exported = JSON.parse(getElement("export-fallback").value) as {
-      threads: Array<{
-        messages: Array<{
-          drawing?: {
-            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
-          };
-        }>;
-      }>;
+    await tick();
+    const drawing = posts[0]?.drawing as {
+      strokes: Array<{ points: Array<{ x: number; y: number }> }>;
     };
-    const points =
-      exported.threads[0]?.messages[0]?.drawing?.strokes.flatMap(
-        (stroke) => stroke.points,
-      ) ?? [];
+    const points = drawing.strokes.flatMap((stroke) => stroke.points) ?? [];
     expect(points).toHaveLength(2000);
     expect(new Set(points.map((point) => `${point.x},${point.y}`)).size).toBe(
       2000,
@@ -5011,8 +5426,10 @@ describe("area note drawing composer and thread attachments", () => {
     expect(mobile.getElement("area-hint").hidden).toBe(true);
   });
 
-  it("clamps drawn points to the selected bounds before export", () => {
-    const { svg, elements, getElement } = runViewerScript();
+  it("clamps drawn points to the selected bounds before submission", async () => {
+    const { browser, posts } = servedAreaBrowser();
+    await tick();
+    const { svg, getElement } = browser;
     openAreaDrag(
       svg,
       { clientX: 100, clientY: 100 },
@@ -5040,22 +5457,15 @@ describe("area note drawing composer and thread attachments", () => {
     });
     getElement("popover-text").value = "Clamped";
     getElement("popover-submit").dispatch("click");
-    getElement("copy-json").dispatch("click");
-    const exported = JSON.parse(getElement("export-fallback").value) as {
-      threads: Array<{
-        messages: Array<{
-          drawing?: {
-            strokes: Array<{ points: Array<{ x: number; y: number }> }>;
-          };
-        }>;
-      }>;
+    await tick();
+    const drawing = posts[0]?.drawing as {
+      strokes: Array<{ points: Array<{ x: number; y: number }> }>;
     };
-    const points =
-      exported.threads[0]?.messages[0]?.drawing?.strokes[0]?.points ?? [];
+    const points = drawing.strokes[0]?.points ?? [];
     expect(points.length).toBeGreaterThanOrEqual(2);
     expect(points[0]).toEqual({ x: 80, y: -100 });
     expect(points[points.length - 1]).toEqual({ x: 100, y: -130 });
-    expect(elements.get("area-composer")?.hidden).toBe(true);
+    expect(getElement("area-composer")?.hidden).toBe(true);
   });
 
   it("renders served thread cards with attached PNG images and captions while keeping offline cards live", async () => {

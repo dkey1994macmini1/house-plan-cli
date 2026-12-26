@@ -326,8 +326,9 @@ const renderHeader = (
     ? ""
     : `${renderLines(titleLines, top + 50, 32)}${renderLines(wrapText(subtitle, 18, available), top + 110, 18)}${renderLines(wrapText("Rysunek roboczy — nie projekt budowlany; bez potwierdzenia WT/MPZP i kosztu.", 16, available), top + 178, 16)}`;
   const scaleBarY = interactive ? top + 112 : top + 270;
-  const northY = interactive ? top + 100 : top + 200;
-  return `<g id="header" font-family="DejaVu Sans, sans-serif">${heading}${renderScaleBar(left + 12, scaleBarY, contentPaperBounds.width - 220, palette, interactive)}${renderNorthMarker(left + contentPaperBounds.width - 40, northY, palette, interactive)}</g>`;
+  const northX = left + contentPaperBounds.width - (interactive ? 96 : 40);
+  const northY = interactive ? top + 150 : top + 200;
+  return `<g id="header" font-family="DejaVu Sans, sans-serif">${heading}${renderScaleBar(left + 12, scaleBarY, contentPaperBounds.width - 220, palette, interactive)}${renderNorthMarker(northX, northY, palette, interactive)}</g>`;
 };
 
 const renderNotesPanel = (

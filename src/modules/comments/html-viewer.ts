@@ -96,9 +96,15 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .plan-svg .area-selection{fill:rgba(0,113,227,0.12);stroke:#0071E3;stroke-dasharray:8 5;pointer-events:none}
 .plan-svg .selection-overlay{pointer-events:none}
 .plan-svg #room-labels,.plan-svg #dimensions,.plan-svg #annotations,.plan-svg #header,.plan-svg #notes{pointer-events:none}
-.float-title{position:fixed;top:18px;left:20px;z-index:10;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 4px 20px rgba(0,0,0,0.04)}
+.float-title{position:fixed;top:18px;left:20px;z-index:20;display:flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 4px 20px rgba(0,0,0,0.04)}
 .float-title strong{font-weight:600;letter-spacing:-0.015em;font-size:13px}
-.float-title span{color:var(--subtle);font-size:12px}
+#level-summary{color:var(--subtle);font-size:12px}
+.versions-toggle{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:inherit;font:inherit;padding:0;cursor:pointer;border-radius:999px}
+.versions-toggle:hover{background:rgba(29,29,31,0.06)}
+.versions-toggle:hover #level-summary,.versions-toggle[aria-expanded="true"] #level-summary{color:var(--ink)}
+.versions-popover{position:absolute;top:calc(100% + 8px);left:0;z-index:30;width:320px;max-width:calc(100vw - 24px);max-height:min(70vh, 480px);overflow-y:auto;padding:12px;border-radius:14px;border:1px solid var(--line);background:rgba(255,253,251,0.96);box-shadow:0 12px 32px rgba(0,0,0,0.14);color:var(--ink);display:flex;flex-direction:column;gap:12px}
+.versions-popover[hidden]{display:none}
+.versions-head strong{font-size:13px;font-weight:600}
 .project-switcher{position:relative}
 .project-switcher summary{display:flex;align-items:center;gap:8px;list-style:none;cursor:pointer}
 .project-switcher summary::-webkit-details-marker{display:none}
@@ -124,13 +130,6 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .inspector.collapsed{display:none}
 .ins-head{padding:16px 18px 12px;display:flex;align-items:center;gap:8px}
 .ins-head h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-0.015em;margin-right:auto}
-.more{width:28px;height:28px;border-radius:999px;border:0;background:transparent;color:var(--muted);font-size:16px;cursor:pointer;line-height:1}
-.more:hover{background:rgba(29,29,31,0.06);color:var(--ink)}
-.menu-wrap{position:relative;display:flex;align-items:center;gap:6px}
-.menu{position:absolute;top:32px;right:0;z-index:20;min-width:150px;padding:4px;border-radius:12px;border:1px solid var(--line);background:rgba(255,253,251,0.96);box-shadow:0 12px 32px rgba(0,0,0,0.14);display:none;flex-direction:column;gap:2px}
-.menu[data-open="true"]{display:flex}
-.menu-item{border:0;background:transparent;color:var(--ink);font:inherit;font-size:12.5px;text-align:left;padding:7px 10px;border-radius:8px;cursor:pointer;white-space:nowrap}
-.menu-item:hover{background:rgba(29,29,31,0.06)}
 .tabs{display:flex;gap:16px;padding:0 18px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
 .tabs button{border:0;background:transparent;color:var(--subtle);font:inherit;font-weight:500;padding:0 0 6px;position:relative;cursor:pointer}
 .tabs button.active{color:var(--ink)}
@@ -148,6 +147,12 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .msg{display:flex;flex-direction:column;gap:3px;padding:0}
 .msg p{margin:0;font-size:13px;line-height:1.45;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .msg.agent{border-left:2px solid rgba(0,113,227,0.22);padding-left:10px}
+.thinking-indicator{display:inline-flex;align-items:center;gap:7px;padding:2px 0 2px 10px;font-size:12px;color:var(--muted)}
+.thinking-dots{display:inline-flex;align-items:center;gap:3px}
+.thinking-dots span{width:4px;height:4px;border-radius:999px;background:currentColor;opacity:.35;animation:thinking-pulse 1.2s ease-in-out infinite}
+.thinking-dots span:nth-child(2){animation-delay:.18s}
+.thinking-dots span:nth-child(3){animation-delay:.36s}
+@keyframes thinking-pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:.9;transform:scale(1)}}
 .preview-box{margin-left:0;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#fff}
 .preview-box img{width:100%;height:126px;object-fit:cover;display:block}
 .preview-caption{padding:8px 10px 0;font-size:12px;color:var(--muted)}
@@ -175,17 +180,17 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .delivery-status{margin:0 14px 6px;padding:6px 10px;border:1px solid var(--line);border-radius:12px;background:rgba(255,253,251,0.72);color:var(--muted);font-size:12px}
 .delivery-status[hidden]{display:none}
 .preview-delivery{padding:0 10px 8px;font-size:11.5px;color:var(--muted)}
-.history-panel{display:flex;flex-direction:column;gap:14px}
 .history-section{display:flex;flex-direction:column;gap:8px}
 .history-title{font-size:11.5px;font-weight:600;color:var(--subtle);text-transform:uppercase;letter-spacing:0.04em}
 .history-save{display:flex;gap:8px;align-items:center}
-.history-panel input{flex:1;min-width:0;border:0;background:rgba(29,29,31,0.05);border-radius:999px;padding:8px 14px;font:inherit;font-size:13px;color:var(--ink);outline:none}
+.versions-popover input{flex:1;min-width:0;border:0;background:rgba(29,29,31,0.05);border-radius:999px;padding:8px 14px;font:inherit;font-size:13px;color:var(--ink);outline:none}
 .version-list{display:flex;flex-direction:column;gap:8px}
-.version-item{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,253,251,0.72)}
+.version-item{display:flex;flex-direction:column;gap:6px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,253,251,0.72);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.version-item:hover{border-color:var(--subtle)}
 .version-head{display:flex;align-items:baseline;gap:8px;min-width:0}
 .version-label{flex:1;min-width:0;font-weight:600;font-size:13px;overflow-wrap:anywhere}
 .version-meta{font-size:11.5px;color:var(--subtle);white-space:nowrap}
-.version-actions{display:flex;justify-content:flex-end}
+.version-revert-hint{align-self:flex-start;font-size:11.5px;font-weight:500;color:var(--accent)}
 .confirm-dialog{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;padding:calc(18px + env(safe-area-inset-top,0px)) calc(18px + env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) calc(18px + env(safe-area-inset-left,0px));background:rgba(29,29,31,0.28)}
 .confirm-dialog[hidden]{display:none}
 .confirm-card{width:min(420px,100%);max-height:100%;overflow-y:auto;padding:18px;border-radius:18px;border:1px solid var(--line);background:rgba(255,253,251,0.98);box-shadow:0 18px 50px rgba(0,0,0,0.2);display:flex;flex-direction:column;gap:10px}
@@ -248,6 +253,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));overflow-x:auto;z-index:14}
 .inspector,.popover{background:var(--glass);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border:1px solid var(--line);box-shadow:0 18px 50px rgba(0,0,0,0.18);overscroll-behavior:contain}
 .project-menu{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));max-height:60vh;overflow-y:auto}
+.versions-popover{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));width:auto;max-width:none;max-height:60vh;overflow-y:auto}
 .inspector{top:auto;left:0;right:0;bottom:calc(72px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px));width:auto;max-width:none;height:55vh;max-height:calc(100vh - 90px - var(--keyboard-offset,0px));border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
 .inspector[data-detent="half"]{height:55vh}
 .inspector[data-detent="full"]{height:90vh}
@@ -272,13 +278,13 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .area-preview{max-height:28vh}
 }
 @media (pointer: coarse), (max-width: 767px), (max-height: 500px){
-.dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.menu-item,.more,.send{min-height:44px;min-width:44px}
-.project-switcher summary,.project-option{min-height:44px;min-width:44px}
+.dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.version-item,.send{min-height:44px;min-width:44px}
+.project-switcher summary,.project-option,.versions-toggle{min-height:44px;min-width:44px}
 .composer input,.popover textarea{font-size:16px}
 .composer input{min-height:44px}
-.history-panel input{min-height:44px;font-size:16px;min-width:0}
-.dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.menu-item:active,.more:active,.send:active{background:rgba(29,29,31,0.08)}
-.dock-btn:focus-visible,.pill:focus-visible,.tabs button:focus-visible,.chip:focus-visible,.btn:focus-visible,.btn-s:focus-visible,.menu-item:focus-visible,.more:focus-visible,.send:focus-visible,.composer input:focus-visible,.popover textarea:focus-visible,.history-panel input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.versions-popover input{min-height:44px;font-size:16px;min-width:0}
+.dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.version-item:active,.send:active{background:rgba(29,29,31,0.08)}
+.dock-btn:focus-visible,.pill:focus-visible,.tabs button:focus-visible,.chip:focus-visible,.btn:focus-visible,.btn-s:focus-visible,.version-item:focus-visible,.versions-toggle:focus-visible,.send:focus-visible,.composer input:focus-visible,.popover textarea:focus-visible,.versions-popover input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 }
 `;
 
@@ -295,9 +301,8 @@ const darkChromeRules: readonly string[] = [
   ".level-pills .pill.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
   ".dock{box-shadow:0 8px 30px var(--shadow)}",
   ".inspector{background:var(--glass);box-shadow:0 12px 40px var(--shadow)}",
-  ".more:hover{background:var(--hover-tint)}",
-  ".menu{background:var(--surface);box-shadow:0 12px 32px var(--shadow)}",
-  ".menu-item:hover{background:var(--hover-tint)}",
+  ".versions-popover{background:var(--surface);box-shadow:0 12px 32px var(--shadow)}",
+  ".versions-toggle:hover{background:var(--hover-tint)}",
   ".sep{background:var(--line-2)}",
   ".thread:hover{background:var(--hover-tint)}",
   ".thread.active{background:var(--surface-2);border-color:var(--line)}",
@@ -305,6 +310,7 @@ const darkChromeRules: readonly string[] = [
   ".dot.open{background:var(--open)}",
   ".dot.done{background:var(--done)}",
   ".msg.agent{border-left:2px solid rgba(133,168,243,.35)}",
+  ".thinking-indicator{color:var(--muted)}",
   ".preview-box{background:var(--card)}",
   ".btn-s.primary{background:var(--accent);color:var(--on-accent)}",
   ".btn-s.ghost{background:var(--hover-tint);color:var(--ink)}",
@@ -315,14 +321,13 @@ const darkChromeRules: readonly string[] = [
   ".badge.error{color:var(--error-ink)}",
   ".error-banner{border:1px solid var(--error-line);background:var(--error-bg);color:var(--error-ink)}",
   ".delivery-status{background:var(--surface);color:var(--muted)}",
-  ".history-panel input{background:var(--field-bg);color:var(--ink)}",
+  ".versions-popover input{background:var(--field-bg);color:var(--ink)}",
   ".version-item{background:var(--card)}",
   ".confirm-dialog{background:var(--scrim)}",
   ".confirm-card{background:var(--card);box-shadow:0 18px 50px var(--shadow)}",
   ".composer{background:var(--surface)}",
   ".composer input{background:var(--field-bg);color:var(--ink)}",
   ".watcher-popup{background:var(--card)}",
-  "#export-fallback{background:var(--field-bg);color:var(--ink)}",
   ".send{background:var(--accent);color:var(--on-accent)}",
   ".send:hover:not(:disabled){background:var(--ink)}",
   ".send:disabled{background:rgba(250,250,250,.14);color:var(--subtle)}",
@@ -337,7 +342,7 @@ const darkChromeRules: readonly string[] = [
   ".area-preview,.note-attachment{background:var(--card)}",
   ".area-badge,.area-undo,.area-hint{background:var(--glass);border-color:var(--line);color:var(--ink)}",
   ".sheet-handle span{background:rgba(250,250,250,.22)}",
-  ".dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.menu-item:active,.more:active,.send:active{background:rgba(250,250,250,.08)}",
+  ".dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.version-item:active,.send:active{background:rgba(250,250,250,.08)}",
 ];
 
 const scopedDarkChromeRule = (rule: string, scope: string): string => {
@@ -396,7 +401,7 @@ const watcherPopup = (id: string, served: boolean): string =>
   `<div id="${id}-watcher-popup" class="watcher-popup" hidden><strong>Connect a watcher</strong><p>${
     served
       ? "Run a watcher for this viewer, then submit here."
-      : "Open the served viewer for a live review. You can draft and export notes here."
+      : "Open the served viewer for a live review. You can draft notes here and import them later with comments import."
   }</p><button id="${id}-copy-prompt" type="button" class="btn">Copy prompt</button><span id="${id}-prompt-status" role="status"></span></div>`;
 
 const viewerCoreScript = `
@@ -413,7 +418,7 @@ const viewerCoreScript = `
     });
   });
   var app = {
-    filter: "all",
+    filter: "active",
     activeLevelId: state.levels && state.levels.length ? state.levels[0].id : null,
     activeThreadId: null,
     threads: Array.isArray(state.threads) ? state.threads.slice() : [],
@@ -1840,6 +1845,23 @@ const viewerThreadScript = `  var decisionInFlight = false;
   function renderThreadMessages(thread){
     return (thread.messages || []).map(function(message){ return renderMessage(message, thread); });
   }
+  function threadAwaitsAgentReply(thread){
+    if (!thread || thread.status !== "open") return false;
+    var messages = thread.messages || [];
+    var last = messages.length > 0 ? messages[messages.length - 1] : null;
+    return !!last && last.author === "owner";
+  }
+  function renderThinkingIndicator(thread){
+    if (!threadAwaitsAgentReply(thread)) return null;
+    var row = make("div", "thinking-indicator");
+    row.setAttribute("role", "status");
+    var dots = make("span", "thinking-dots");
+    dots.setAttribute("aria-hidden", "true");
+    for (var index = 0; index < 3; index++) dots.appendChild(make("span"));
+    row.appendChild(dots);
+    row.appendChild(make("span", "thinking-text", "Agent is thinking…"));
+    return row;
+  }
   function renderThreadProposals(thread){
     return (thread.proposals || []).map(function(proposal){ return renderProposal(thread, proposal); });
   }
@@ -1860,6 +1882,8 @@ const viewerThreadScript = `  var decisionInFlight = false;
     card.addEventListener("click", function(){ selectThread(thread.id); });
     card.appendChild(renderThreadHead(thread));
     renderThreadMessages(thread).forEach(function(node){ card.appendChild(node); });
+    var thinking = renderThinkingIndicator(thread);
+    if (thinking) card.appendChild(thinking);
     renderThreadProposals(thread).forEach(function(node){ card.appendChild(node); });
     card.appendChild(renderThreadActions(thread));
     return card;
@@ -1902,14 +1926,12 @@ const viewerThreadScript = `  var decisionInFlight = false;
   }
 
 `;
-const viewerHistoryScript = `  var versionsApi = state.versionsApi || "/api/versions";
+const viewerVersionsScript = `  var versionsApi = state.versionsApi || "/api/versions";
   var versions = Array.isArray(state.versions) ? state.versions.slice() : [];
   var versionsLoaded = false;
   var versionSaving = false;
   var versionReverting = false;
   var pendingRevertVersion = null;
-  var versionLabelInput = null;
-  var versionSaveButton = null;
 
   function formatVersionLabel(version){
     return version && version.label ? String(version.label) : "Untitled version";
@@ -1938,8 +1960,8 @@ const viewerHistoryScript = `  var versionsApi = state.versionsApi || "/api/vers
       reportRequestFailure(error);
     } finally {
       versionsLoaded = true;
+      renderVersionList();
     }
-    if (app.filter === "history") renderDrawer();
   }
   function openRevertDialog(version){
     if (!version) return;
@@ -1957,14 +1979,63 @@ const viewerHistoryScript = `  var versionsApi = state.versionsApi || "/api/vers
     var dialog = document.getElementById("revert-dialog");
     if (dialog) { dialog.hidden = true; dialog.setAttribute("hidden", ""); }
   }
+  function isVersionsPopoverOpen(){
+    var toggle = document.getElementById("versions-toggle");
+    return !!toggle && toggle.getAttribute("aria-expanded") === "true";
+  }
+  function renderVersionList(){
+    var list = document.getElementById("version-list");
+    if (!list) return;
+    list.textContent = "";
+    if (versions.length === 0) {
+      list.appendChild(make("div", "empty", versionsLoaded ? "No saved versions yet." : "Loading versions…"));
+      return;
+    }
+    versions.forEach(function(version){
+      var item = button("", function(){ setVersionsPopoverOpen(false); openRevertDialog(version); }, "version-item");
+      item.setAttribute("data-version-id", version.id);
+      item.setAttribute("title", "Revert to " + formatVersionLabel(version));
+      var head = make("div", "version-head");
+      head.appendChild(make("span", "version-label", formatVersionLabel(version)));
+      var when = relativeTime(version.createdAt);
+      var meta = "rev " + version.planRevision + (when ? " · " + when : "");
+      var metaNode = make("span", "version-meta", meta);
+      metaNode.setAttribute("title", String(version.createdAt || ""));
+      head.appendChild(metaNode);
+      item.appendChild(head);
+      item.appendChild(make("span", "version-revert-hint", "Revert"));
+      list.appendChild(item);
+    });
+  }
+  function setVersionsPopoverOpen(open){
+    var toggle = document.getElementById("versions-toggle");
+    var popover = document.getElementById("versions-popover");
+    if (!toggle || !popover) return;
+    if (open) {
+      popover.hidden = false;
+      popover.removeAttribute("hidden");
+      toggle.setAttribute("aria-expanded", "true");
+      var switcher = document.getElementById("project-switcher");
+      if (switcher) { switcher.open = false; switcher.removeAttribute("open"); }
+      if (!versionsLoaded) loadVersions();
+      renderVersionList();
+    } else {
+      popover.hidden = true;
+      popover.setAttribute("hidden", "");
+      toggle.setAttribute("aria-expanded", "false");
+    }
+  }
+  function toggleVersionsPopover(){
+    setVersionsPopoverOpen(!isVersionsPopoverOpen());
+  }
   async function saveVersion(){
     if (versionSaving) return;
-    var input = versionLabelInput || document.getElementById("version-label-input");
+    var input = document.getElementById("version-label-input");
     var raw = input && input.value ? input.value.trim() : "";
     var payload = { action: "save" };
     if (raw.length > 0) payload.label = raw;
     versionSaving = true;
-    var saveButton = versionSaveButton || document.getElementById("save-version");
+    var saveButton = document.getElementById("save-version");
     if (saveButton) saveButton.disabled = true;
     try {
       await versionsRequest(payload);
@@ -1975,7 +2046,7 @@ const viewerHistoryScript = `  var versionsApi = state.versionsApi || "/api/vers
     } finally {
       versionSaving = false;
       if (saveButton) saveButton.disabled = false;
-      renderDrawer();
+      renderVersionList();
     }
   }
   async function confirmRevert(){
@@ -1999,57 +2070,10 @@ const viewerHistoryScript = `  var versionsApi = state.versionsApi || "/api/vers
     }
     closeRevertDialog();
   }
-  function renderHistoryPanel(body){
-    var panel = make("div", "history-panel");
-    var saveSection = make("div", "history-section");
-    saveSection.appendChild(make("div", "history-title", "Save version"));
-    var saveRow = make("div", "history-save");
-    var input = make("input");
-    input.setAttribute("id", "version-label-input");
-    input.setAttribute("type", "text");
-    input.setAttribute("placeholder", "Version label (optional)");
-    input.setAttribute("aria-label", "Version label");
-    input.value = "";
-    versionLabelInput = input;
-    saveRow.appendChild(input);
-    var saveButton = button("Save version", saveVersion, "btn primary");
-    saveButton.setAttribute("id", "save-version");
-    saveButton.disabled = versionSaving;
-    versionSaveButton = saveButton;
-    saveRow.appendChild(saveButton);
-    saveSection.appendChild(saveRow);
-    panel.appendChild(saveSection);
-    var listSection = make("div", "history-section");
-    listSection.appendChild(make("div", "history-title", "Versions"));
-    var list = make("div", "version-list");
-    list.setAttribute("id", "version-list");
-    if (versions.length === 0) {
-      list.appendChild(make("div", "empty", versionsLoaded ? "No saved versions yet." : "Loading versions…"));
-    }
-    versions.forEach(function(version){
-      var item = make("div", "version-item");
-      item.setAttribute("data-version-id", version.id);
-      var head = make("div", "version-head");
-      head.appendChild(make("span", "version-label", formatVersionLabel(version)));
-      var when = relativeTime(version.createdAt);
-      var meta = "rev " + version.planRevision + (when ? " · " + when : "");
-      var metaNode = make("span", "version-meta", meta);
-      metaNode.setAttribute("title", String(version.createdAt || ""));
-      head.appendChild(metaNode);
-      item.appendChild(head);
-      var actions = make("div", "version-actions");
-      actions.appendChild(button("Revert", function(){ openRevertDialog(version); }, "btn-s secondary"));
-      item.appendChild(actions);
-      list.appendChild(item);
-    });
-    listSection.appendChild(list);
-    panel.appendChild(listSection);
-    body.appendChild(panel);
-  }
 `;
 
-const viewerExportScript = `  function showCreatedThread(threadId){
-    if (app.filter !== "all" && app.filter !== "open") app.filter = "all";
+const viewerDrawerScript = `  function showCreatedThread(threadId){
+    if (app.filter !== "active") app.filter = "active";
     app.activeThreadId = threadId;
     setSheetOpen(true);
     renderDrawer();
@@ -2057,8 +2081,8 @@ const viewerExportScript = `  function showCreatedThread(threadId){
     if (card) card.scrollIntoView({ block: "nearest" });
   }
   function filteredThreads(){
-    if (app.filter === "all") return app.threads;
-    return app.threads.filter(function(thread){ return thread.status === app.filter; });
+    if (app.filter === "history") return app.threads.filter(function(thread){ return thread.status === "resolved"; });
+    return app.threads.filter(function(thread){ return thread.status === "open" || thread.status === "waiting_approval"; });
   }
   function ensureActiveThreadIsVisible(threads){
     var activeVisible = false;
@@ -2071,16 +2095,10 @@ const viewerExportScript = `  function showCreatedThread(threadId){
     if (count) count.textContent = String(app.threads.length);
     var filters = document.getElementById("drawer-filters");
     if (filters) Array.prototype.forEach.call(filters.children, function(child){
-      child.classList.toggle("active", child.getAttribute("data-filter") === app.filter);
+      var selected = child.getAttribute("data-filter") === app.filter;
+      child.classList.toggle("active", selected);
+      child.setAttribute("aria-selected", selected ? "true" : "false");
     });
-    if (app.filter === "history") {
-      if (body) {
-        body.textContent = "";
-        renderHistoryPanel(body);
-      }
-      updateComposer();
-      return;
-    }
     var threads = filteredThreads();
     ensureActiveThreadIsVisible(threads);
     if (body) {
@@ -2092,38 +2110,6 @@ const viewerExportScript = `  function showCreatedThread(threadId){
       }
     }
     updateComposer();
-  }
-
-  function exportPayload(){
-    return JSON.stringify({ schemaVersion: 1, threads: app.threads }, null, 2);
-  }
-  function copyJson(){
-    var text = exportPayload();
-    function fallback(){
-      var area = document.getElementById("export-fallback");
-      if (!area) return;
-      area.value = text;
-      area.focus();
-      area.select();
-      try { document.execCommand("copy"); setStatus("JSON copied", false); } catch (error) { warnIgnored("clipboard fallback", error); setStatus("Select the JSON and copy manually", false); }
-    }
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(text).then(function(){ setStatus("JSON copied", false); }, fallback);
-    } else {
-      fallback();
-    }
-  }
-  function downloadJson(){
-    var blob = new Blob([exportPayload()], { type: "application/json" });
-    var url = URL.createObjectURL(blob);
-    var link = document.createElement("a");
-    link.href = url;
-    link.download = "comments.json";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
-    setStatus("JSON downloaded", false);
   }
 
 `;
@@ -2155,11 +2141,12 @@ const viewerInitScript = `  function updateLevelSummary(){
     });
     if ((state.levels || []).length <= 1 && pill.parentNode) pill.parentNode.removeChild(pill);
   }
-  function setExportMenuOpen(open){
-    var menu = document.getElementById("export-menu");
-    var toggle = document.getElementById("export-menu-toggle");
-    if (menu) menu.setAttribute("data-open", open ? "true" : "false");
-    if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  function isVersionsControlTarget(target){
+    if (!target) return false;
+    var toggle = document.getElementById("versions-toggle");
+    if (toggle && toggle.contains && toggle.contains(target)) return true;
+    var popover = document.getElementById("versions-popover");
+    return !!(popover && popover.contains && popover.contains(target));
   }
   function wireControls(){
     var newNote = document.getElementById("new-note");
@@ -2203,33 +2190,41 @@ const viewerInitScript = `  function updateLevelSummary(){
     var filters = document.getElementById("drawer-filters");
     if (filters) {
       filters.textContent = "";
-      var filterNames = ["all", "open", "waiting_approval", "resolved"];
-      if (state.served) filterNames.push("history");
-      filterNames.forEach(function(filter){
-        var label = filter === "all" ? "All" : (filter === "history" ? "History" : statusLabel(filter));
-        var node = button(label, function(){
+      [["active", "Active"], ["history", "History"]].forEach(function(entry){
+        var filter = entry[0];
+        var node = button(entry[1], function(){
           app.filter = filter;
           renderDrawer();
-          if (filter === "history" && !versionsLoaded) loadVersions();
-        }, "tab" + (filter === "all" ? " active" : ""));
+        }, "tab");
         node.setAttribute("data-filter", filter);
+        node.setAttribute("role", "tab");
         filters.appendChild(node);
       });
     }
+    var versionsToggle = document.getElementById("versions-toggle");
+    if (versionsToggle) versionsToggle.addEventListener("click", toggleVersionsPopover);
+    var saveVersionButton = document.getElementById("save-version");
+    if (saveVersionButton) saveVersionButton.addEventListener("click", saveVersion);
     var revertConfirm = document.getElementById("revert-confirm");
     var revertCancel = document.getElementById("revert-cancel");
     if (revertConfirm) revertConfirm.addEventListener("click", confirmRevert);
     if (revertCancel) revertCancel.addEventListener("click", closeRevertDialog);
-    var exportToggle = document.getElementById("export-menu-toggle");
-    if (exportToggle) exportToggle.addEventListener("click", function(){
-      var menu = document.getElementById("export-menu");
-      var open = menu && menu.getAttribute("data-open") === "true";
-      setExportMenuOpen(!open);
+    var projectSwitcher = document.getElementById("project-switcher");
+    if (projectSwitcher) projectSwitcher.addEventListener("toggle", function(){
+      if (projectSwitcher.open) setVersionsPopoverOpen(false);
     });
-    var copyBtn = document.getElementById("copy-json");
-    var downloadBtn = document.getElementById("download-json");
-    if (copyBtn) copyBtn.addEventListener("click", function(){ copyJson(); setExportMenuOpen(false); });
-    if (downloadBtn) downloadBtn.addEventListener("click", function(){ downloadJson(); setExportMenuOpen(false); });
+    document.addEventListener("click", function(event){
+      if (!isVersionsPopoverOpen()) return;
+      var target = event && event.target;
+      if (isVersionsControlTarget(target)) return;
+      setVersionsPopoverOpen(false);
+    });
+    document.addEventListener("keydown", function(event){
+      if (!event || event.key !== "Escape" || !isVersionsPopoverOpen()) return;
+      setVersionsPopoverOpen(false);
+      var toggle = document.getElementById("versions-toggle");
+      if (toggle && toggle.focus) toggle.focus();
+    });
     var replyInput = document.getElementById("reply-input");
     var replySend = document.getElementById("reply-send");
     if (replySend) replySend.addEventListener("click", sendReply);
@@ -2269,12 +2264,12 @@ const viewerInitScript = `  function updateLevelSummary(){
     });
     var active = document.querySelector(".level-view:not([hidden])");
     if (active) app.activeLevelId = active.getAttribute("data-level-id");
-    setExportMenuOpen(false);
     wireResponsive();
     renderDrawer();
     updateZoomReadout();
     applyVisualViewport();
     if (state.served) {
+      if (document.getElementById("versions-toggle")) setVersionsPopoverOpen(false);
       pollWatcher();
       loadVersions();
     }
@@ -2289,8 +2284,8 @@ const viewerScript = [
   viewerWatcherScript,
   viewerPopoverScript,
   viewerThreadScript,
-  viewerHistoryScript,
-  viewerExportScript,
+  viewerVersionsScript,
+  viewerDrawerScript,
   viewerInitScript,
 ].join("\n");
 
@@ -2402,6 +2397,13 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
   const singleLevel = input.levelName !== undefined || levelState.length <= 1;
   const activeLevelName = levelState[0]?.name ?? "";
   const projectTitle = projectTitleMarkup(input);
+  const levelSummary = `${escapeXml(activeLevelName)} · rev ${input.plan.revision}`;
+  const versionsToggleMarkup = input.served
+    ? `<button id="versions-toggle" type="button" class="versions-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="versions-popover"><span id="level-summary">${levelSummary}</span></button>`
+    : `<span id="level-summary">${levelSummary}</span>`;
+  const versionsPopoverMarkup = input.served
+    ? `<div id="versions-popover" class="versions-popover" role="dialog" aria-label="Plan versions" hidden><div class="versions-head"><strong>Plan versions</strong></div><div class="history-section"><div class="history-title">Save version</div><div class="history-save"><input id="version-label-input" type="text" placeholder="Version label (optional)" aria-label="Version label"><button id="save-version" type="button" class="btn primary">Save version</button></div></div><div class="history-section"><div class="history-title">Versions</div><div id="version-list" class="version-list"></div></div></div>`
+    : "";
   return `<!doctype html>
 <html lang="en" data-house-plan-viewer="1">
 <head>
@@ -2414,7 +2416,7 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 <section id="canvas" class="stage" aria-label="Plan canvas">
 ${views.join("")}
 </section>
-<div class="float-title">${projectTitle}<span id="level-summary">${escapeXml(activeLevelName)} · rev ${input.plan.revision}</span>${singleLevel ? "" : `<div id="level-pill" class="level-pills" role="tablist" aria-label="Levels">${levelButtons}</div>`}</div>
+<div class="float-title">${projectTitle}${versionsToggleMarkup}${singleLevel ? "" : `<div id="level-pill" class="level-pills" role="tablist" aria-label="Levels">${levelButtons}</div>`}${versionsPopoverMarkup}</div>
 <div class="dock" role="toolbar" aria-label="Canvas controls">
 <div id="zoom-pill" class="zoom-group" role="group" aria-label="Zoom">
 <button id="zoom-out" type="button" class="dock-btn" aria-label="Zoom out">−</button>
@@ -2430,15 +2432,14 @@ ${views.join("")}
 <div id="gesture-hint" class="gesture-hint" role="note" hidden><span>Tap: item note · Drag: area note · Two fingers: pan &amp; zoom</span><button id="gesture-hint-dismiss" type="button" class="btn">Got it</button></div>
 <aside id="notes-drawer" class="inspector" aria-label="Notes">
 <div id="notes-handle" class="sheet-handle" role="separator" aria-label="Drag notes sheet"><span></span></div>
-<div class="ins-head"><h2>Notes</h2><button id="new-note" type="button" class="btn-s ghost">New note</button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><div class="menu-wrap"><button id="export-menu-toggle" type="button" class="more" aria-label="Export JSON" title="Export JSON" aria-haspopup="true" aria-expanded="false">⋯</button><div id="export-menu" class="menu" data-open="false"><button id="copy-json" type="button" class="menu-item">Copy JSON</button><button id="download-json" type="button" class="menu-item">Download JSON</button></div></div><button id="notes-close" type="button" class="sheet-close" aria-label="Close notes">×</button></div>
+<div class="ins-head"><h2>Notes</h2><button id="new-note" type="button" class="btn-s ghost">New note</button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><button id="notes-close" type="button" class="sheet-close" aria-label="Close notes">×</button></div>
 <div id="error-banner" class="error-banner" role="alert" hidden><span id="error-message"></span><button id="error-dismiss" type="button" class="btn-s ghost" aria-label="Dismiss error">Dismiss</button></div>
 <div id="delivery-status" class="delivery-status" role="status" aria-live="polite" hidden></div>
-<div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes">${input.served ? '<button type="button" class="tab" data-filter="history" id="history-tab">History</button>' : ""}</div>
+<div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes"><button type="button" class="tab active" data-filter="active" role="tab" aria-selected="true">Active</button><button type="button" class="tab" data-filter="history" role="tab" aria-selected="false">History</button></div>
 <div id="drawer-body" class="stream"></div>
 <div id="watcher-status" class="badge" role="status">No watcher connected</div>
 <div class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" enterkeyhint="send" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" title="Send reply" disabled><svg class="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.5 2.5 2.5 10l8 3 3 8 8-18.5Z"/><path d="m10.5 13 11-10.5"/></svg></button></div>
 ${watcherPopup("reply", input.served)}
-<textarea id="export-fallback" class="badge" rows="2" aria-label="Exported JSON fallback" style="display:none"></textarea>
 </aside>
 ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="revert-dialog-title" hidden><div class="confirm-card"><strong id="revert-dialog-title">Revert version</strong><p id="revert-dialog-message"></p><div class="confirm-actions"><button id="revert-confirm" type="button" class="btn primary">Revert plan</button><button id="revert-cancel" type="button" class="btn">Cancel</button></div></div></div>' : ""}
 <div id="note-popover" popover="auto" class="popover" aria-label="New note">

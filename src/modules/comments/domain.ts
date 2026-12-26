@@ -1397,7 +1397,7 @@ class CommentImportMerge {
       return commentFailure(
         "invalid_input",
         `Import document is not a valid comment export: ${decoded.left}`,
-        "Export JSON from the HTML viewer (Copy JSON / Download JSON) and pass it with --input.",
+        "Pass a comments JSON document (a sidecar, a threads array or a previously saved JSON file) with --input.",
       );
     const now = context.now();
     let working = this.document.withPlanRevision(plan.revision);

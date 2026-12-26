@@ -436,6 +436,61 @@ describe("interactive SVG mode", () => {
     );
   });
 
+  it("insets the interactive North marker away from the top-right corner while non-interactive output stays unchanged", () => {
+    const interactive = renderSvg(
+      interactivePlan,
+      interactiveStorey,
+      "presentation",
+      "axis",
+      { interactive: true },
+    );
+    const plain = renderSvg(
+      interactivePlan,
+      interactiveStorey,
+      "presentation",
+      "axis",
+    );
+    const viewBoxOf = (svg: string): readonly number[] => {
+      const match = svg.match(/viewBox="([^"]+)"/);
+      expect(match).toBeTruthy();
+      return String(match?.[1] ?? "")
+        .split(/\s+/)
+        .map(Number);
+    };
+    const northLineOf = (svg: string): readonly [number, number] => {
+      const match = svg.match(
+        /<g class="north"><line x1="([^"]+)" y1="([^"]+)" x2="[^"]+" y2="[^"]+"/,
+      );
+      expect(match).toBeTruthy();
+      return [Number(match?.[1]), Number(match?.[2])];
+    };
+    const [interactiveX, interactiveY, interactiveWidth] =
+      viewBoxOf(interactive);
+    const [northInteractiveX, northInteractiveY] = northLineOf(interactive);
+    expect(northInteractiveX).toBe(
+      (interactiveX ?? 0) + (interactiveWidth ?? 0) - 176,
+    );
+    expect(northInteractiveY).toBe((interactiveY ?? 0) + 150);
+    expect(northInteractiveX).toBeLessThanOrEqual(
+      (interactiveX ?? 0) + (interactiveWidth ?? 0) - 176,
+    );
+    expect(
+      interactive.match(
+        /<text x="([^"]+)" y="([^"]+)" font-size="24" font-weight="bold" text-anchor="middle"[^>]*>N<\/text>/,
+      ),
+    ).toBeTruthy();
+    const interactiveN = interactive.match(
+      /<text x="[^"]+" y="([^"]+)" font-size="24" font-weight="bold" text-anchor="middle"[^>]*>N<\/text>/,
+    );
+    expect(Number(interactiveN?.[1])).toBe((interactiveY ?? 0) + 60);
+
+    const [plainX, plainY, plainWidth] = viewBoxOf(plain);
+    const [northPlainX, northPlainY] = northLineOf(plain);
+    expect(northPlainX).toBe((plainX ?? 0) + (plainWidth ?? 0) - 120);
+    expect(northPlainY).toBe((plainY ?? 0) + 200);
+    expect(northInteractiveX).not.toBe(northPlainX);
+  });
+
   it("omits the verbose header title and disclaimer in interactive mode while keeping scale bar and north marker", () => {
     const interactive = renderSvg(
       interactivePlan,
