@@ -208,7 +208,10 @@ const renderFurnitureLayer = (
         ? elementAttrs("object", object.id, object.name, levelId)
         : "";
       const shapeSvg = furnitureShapeSvg(object, palette, interactive);
-      if (object.kind && object.label.trim() === "") {
+      if (
+        object.kind === "fireplace" ||
+        (object.kind && object.label.trim() === "")
+      ) {
         return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g>`;
       }
       const bounds = new PlanObject(object).bounds;

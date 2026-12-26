@@ -35,4 +35,20 @@ describe("renderObjectSymbol", () => {
     // 200 * 0.42 = 84 cm arm depth; y0 = -(200 + 100) = -300, y0 + 84 = -216
     expect(svg).toContain("-216");
   });
+
+  it("renders a fireplace symbol with a flame icon instead of a plain labeled block", () => {
+    const svg = renderObjectSymbol({
+      id: "obj_3",
+      name: "Kominek",
+      label: "Kominek",
+      kind: "fireplace",
+      center: { x: 400, y: 300 },
+      width: 100,
+      depth: 50,
+      rotation: 0,
+    });
+    expect(svg).toBeDefined();
+    expect(svg).toContain('class="symbol-fireplace"');
+    expect(svg).toContain('stroke="#d95d1e"');
+  });
 });

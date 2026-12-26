@@ -132,6 +132,16 @@ export const renderObjectSymbol = (
       const sinkY = y0 + h * 0.24;
       return `<g class="symbol-kitchen-island"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${x0 + w * 0.15}" y="${sinkY - 22}" width="${w * 0.48}" height="44" rx="3" fill="none" stroke="${stroke}" stroke-width="1.5"/><rect x="${x0 + w * 0.15}" y="${stoveY - 26}" width="${w * 0.52}" height="52" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${x0 + w * 0.29}" cy="${stoveY - 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${x0 + w * 0.53}" cy="${stoveY - 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${x0 + w * 0.29}" cy="${stoveY + 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${x0 + w * 0.53}" cy="${stoveY + 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/></g>`;
     }
+    case "fireplace": {
+      const pad = Math.min(w, h) * 0.14;
+      const flameH = Math.min(w, h) * 0.56;
+      const flameW = flameH * 0.72;
+      const fyTop = cy - flameH * 0.5;
+      const fyBot = cy + flameH * 0.5;
+      const outerFlame = `M${cx} ${fyTop} C${cx + flameW * 0.55} ${cy - flameH * 0.12} ${cx + flameW * 0.52} ${cy + flameH * 0.36} ${cx} ${fyBot} C${cx - flameW * 0.52} ${cy + flameH * 0.36} ${cx - flameW * 0.55} ${cy - flameH * 0.12} ${cx} ${fyTop} Z`;
+      const innerFlame = `M${cx} ${cy - flameH * 0.1} C${cx + flameW * 0.24} ${cy + flameH * 0.12} ${cx + flameW * 0.22} ${cy + flameH * 0.38} ${cx} ${fyBot - flameH * 0.08} C${cx - flameW * 0.22} ${cy + flameH * 0.38} ${cx - flameW * 0.24} ${cy + flameH * 0.12} ${cx} ${cy - flameH * 0.1} Z`;
+      return `<g class="symbol-fireplace"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${x0 + pad}" y="${y0 + pad}" width="${w - 2 * pad}" height="${h - 2 * pad}" rx="2" fill="none" stroke="${stroke}" stroke-width="1.3"/><path d="${outerFlame}" fill="#e86f2c" fill-opacity="0.22" stroke="#d95d1e" stroke-width="1.6" stroke-linejoin="round"/><path d="${innerFlame}" fill="#e86f2c" fill-opacity="0.45" stroke="none"/></g>`;
+    }
     default:
       return `<rect class="object-fill" x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
   }
