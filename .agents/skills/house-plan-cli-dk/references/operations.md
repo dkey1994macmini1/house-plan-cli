@@ -9,6 +9,7 @@
 | `room.upsert` | `entity: {name,type,seed:{x,y}}` | Seed strictly inside one derived zone; bounds/area are derived, not authored. |
 | `opening.upsert` | `entity: {name,wall,type:"door"|"window",variant,offset,width}` | Offset from host wall's canonical start. Hinged doors also use `hinge` and `swing`; see reference fixture for valid forms. |
 | `object.upsert` | `entity: {name,label,kind?,center:{x,y},width,depth,rotation}` | Rotation 0/90/180/270. Optional `kind` (`car`, `bed_double`, `bed_single`, `sofa`, `sofa_corner`, `dining_set`, `desk`, `bathtub`, `shower`, `toilet`, `sink`, `double_sink`, `kitchen_island`) and `clearance:{front,left,right,back}`. |
+| `object.upsert` with preset in `apply` | `entity: {name,preset,center:{x,y},rotation}` | Inherits width, depth, kind, label and clearance. Any of those fields may be supplied explicitly. |
 | `site.upsert` | `entity: {name,variant:"terrace"|"porch"|"driveway"|"eaves"|"column"|"entry_arrow",bounds?,points?,direction?,label?}` | Exterior site/landscaping elements rendered outside the interior wall graph. |
 | `stair.upsert` | `entity: {name,run,direction:"up"|"down",bounds:{x,y,width,height}}` | Pair runs across two levels with aligned bounds. |
 | `void.upsert` | `entity: {name,bounds:{x,y,width,height}}` | Upper-level void contains stair footprint. |
@@ -30,6 +31,13 @@ the apparent result. Use `survey`/`render` after a dry run rather than guessing.
 | right → left | south | north |
 | bottom → top | west | east |
 | top → bottom | east | west |
+
+## Furniture catalog
+
+- `furniture list [--catalog FILE] [--search TEXT] [--limit N] [--fields LIST]` lists resolved presets in ID order. Search matches ID, label and kind without regard to case. The default limit is 50. Project a comma-separated subset of `id,extends,kind,label,width,depth,clearance,source`.
+- `furniture show --id ID [--catalog FILE]` shows the resolved definition. `furniture add --id ID --extends PARENT --width 190.5 [--catalog FILE]` demonstrates partial overrides. Supply width and depth directly for a standalone preset.
+- The optional custom file defaults to `~/.local/share/house-plan/furniture.json` and contains `{"schemaVersion":1,"presets":[...]}`. Each definition has an `id` and may have `extends`, `kind`, `label`, `width`, `depth` or `clearance`. References can point to custom or built-in parents. IDs are unique across both sources. `furniture remove --id ID` requires a custom ID with no dependents.
+- For `apply`, put `preset` inside the object entity. Keep `name`, `center` and `rotation` explicit. An empty label overrides a preset label. An explicit clearance replaces the whole four-sided value. `apply --catalog FILE` selects the custom file for the batch. Persisted plans store concrete object fields, and comment proposals use the concrete object operation form.
 
 ## Object symbol orientation, sizing & placement
 

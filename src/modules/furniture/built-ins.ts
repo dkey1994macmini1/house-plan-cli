@@ -1,0 +1,52 @@
+import type { ResolvedPreset } from "./schema.js";
+
+const builtIn = (
+  id: string,
+  label: string,
+  width: number,
+  depth: number,
+  kind = id,
+): ResolvedPreset => ({ id, kind, label, width, depth, source: "built-in" });
+
+export const builtInPresets: readonly ResolvedPreset[] = [
+  builtIn("sofa", "Sofa", 220, 95),
+  builtIn("sofa_corner", "Corner sofa", 280, 210),
+  builtIn("bed_double", "Double bed", 160, 200),
+  builtIn("bed_single", "Single bed", 90, 200),
+  builtIn("dining_set", "Dining set", 200, 160),
+  builtIn("desk", "Desk", 120, 95),
+  builtIn("bathtub", "Bathtub", 170, 75),
+  builtIn("shower", "Shower", 90, 90),
+  builtIn("toilet", "Toilet", 40, 65),
+  builtIn("sink", "Sink", 60, 50),
+  builtIn("double_sink", "Double sink", 120, 50),
+  builtIn("kitchen_island", "Kitchen island", 180, 90),
+  builtIn("fireplace", "Fireplace", 100, 50),
+  builtIn("car", "Car", 185, 450),
+  builtIn("ikea.metod.base.60", "IKEA METOD base 60", 60, 60, "cabinet"),
+  builtIn("ikea.metod.base.37", "IKEA METOD base 37", 60, 37, "cabinet"),
+  builtIn("ikea.metod.base.80", "IKEA METOD base 80", 80, 60, "cabinet"),
+  builtIn(
+    "ikea.metod.corner.88",
+    "IKEA METOD corner 88",
+    87.5,
+    87.5,
+    "cabinet",
+  ),
+  builtIn(
+    "ikea.metod.corner.128",
+    "IKEA METOD corner 128",
+    127.5,
+    67.5,
+    "cabinet",
+  ),
+  builtIn("ikea.pax.50x58", "IKEA PAX 50×58", 50, 58, "wardrobe"),
+  builtIn("ikea.pax.75x58", "IKEA PAX 75×58", 75, 58, "wardrobe"),
+  builtIn("ikea.pax.100x58", "IKEA PAX 100×58", 100, 58, "wardrobe"),
+  builtIn("ikea.pax.150x58", "IKEA PAX 150×58", 150, 58, "wardrobe"),
+  builtIn("ikea.pax.200x58", "IKEA PAX 200×58", 200, 58, "wardrobe"),
+  builtIn("ikea.pax.100x35", "IKEA PAX 100×35", 100, 35, "wardrobe"),
+  builtIn("ikea.malm.90x200", "IKEA MALM 90×200", 105, 210, "bed_single"),
+  builtIn("ikea.malm.140x200", "IKEA MALM 140×200", 155, 210, "bed_double"),
+  builtIn("ikea.malm.160x200", "IKEA MALM 160×200", 175, 210, "bed_double"),
+];

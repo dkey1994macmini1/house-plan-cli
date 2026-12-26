@@ -163,6 +163,8 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .btn-s{border:0;border-radius:999px;padding:5px 12px;font:inherit;font-size:12px;font-weight:500;cursor:pointer}
 .btn-s.primary{background:var(--accent);color:#fff}
 .btn-s.ghost{background:rgba(29,29,31,0.06);color:var(--ink)}
+.icon-btn{width:30px;height:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;flex:none}
+.icon-btn svg{width:16px;height:16px;display:block}
 .btn-s.secondary{background:#FFFDFB;border:1px solid rgba(29,29,31,0.18);color:var(--ink)}
 .btn-s.secondary:hover{border-color:rgba(29,29,31,0.34);background:#fff}
 .btn-s:disabled{opacity:.55;cursor:default}
@@ -2549,14 +2551,14 @@ ${versionsPopoverMarkup}
 <button id="zoom-reset" type="button" class="dock-btn">Reset</button>
 </div>
 <div class="div"></div>
-<button id="notes-toggle" type="button" class="dock-btn">Notes <span id="notes-count" class="count">0</span></button>
+<button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
 <div class="div"></div>
 <button id="theme-toggle" type="button" class="dock-btn theme-toggle" aria-pressed="false" aria-label="Switch to dark theme" title="Switch to dark theme"><svg id="theme-icon-moon" class="theme-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></svg><svg id="theme-icon-sun" class="theme-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
 </div>
 <div id="gesture-hint" class="gesture-hint" role="note" hidden><span>Tap: item note · Drag: area note · Two fingers: pan &amp; zoom</span><button id="gesture-hint-dismiss" type="button" class="btn">Got it</button></div>
-<aside id="notes-drawer" class="inspector" aria-label="Notes">
-<div id="notes-handle" class="sheet-handle" role="separator" aria-label="Drag notes sheet"><span></span></div>
-<div class="ins-head"><h2>Notes</h2><button id="new-note" type="button" class="btn-s ghost">New note</button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><button id="notes-close" type="button" class="sheet-close" aria-label="Close notes">×</button></div>
+<aside id="notes-drawer" class="inspector" aria-label="Comments">
+<div id="notes-handle" class="sheet-handle" role="separator" aria-label="Drag comments sheet"><span></span></div>
+<div class="ins-head"><h2>Comments</h2><button id="new-note" type="button" class="btn-s ghost icon-btn" aria-label="New comment" title="New comment"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><button id="notes-close" type="button" class="sheet-close" aria-label="Close comments">×</button></div>
 <div id="error-banner" class="error-banner" role="alert" hidden><span id="error-message"></span><button id="error-dismiss" type="button" class="btn-s ghost" aria-label="Dismiss error">Dismiss</button></div>
 <div id="delivery-status" class="delivery-status" role="status" aria-live="polite" hidden></div>
 <div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes"><button type="button" class="tab active" data-filter="active" role="tab" aria-selected="true">Active</button><button type="button" class="tab" data-filter="history" role="tab" aria-selected="false">History</button></div>

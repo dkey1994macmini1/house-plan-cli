@@ -35,9 +35,16 @@ import {
 import { commentEventTypes } from "./modules/comments/schema.js";
 import { loadPlan, savePlan } from "./modules/filesystem/plan-file.js";
 import {
+  allPresetFields,
+  FurnitureError,
+  loadFurnitureCatalog,
+  updateFurnitureCatalog,
+} from "./modules/furniture/index.js";
+import {
   apply,
   emptyPlan,
   failure,
+  type Operation,
   resolvePlan,
   success,
   surveyPlan,
@@ -47,9 +54,11 @@ import {
   validate,
 } from "./modules/plan/index.js";
 import {
-  decodeOperations,
+  type ApplyOperationList,
+  decodeApplyOperations,
   operationJsonSchema,
   operationKinds,
+  type PresetObjectOperation,
   validateOpeningVariants,
 } from "./modules/plan/schema.js";
 import type {
@@ -185,20 +194,78 @@ const revisionFlag = Options.integer("expected-revision").pipe(
 );
 const dryRunFlag = Options.boolean("dry-run").pipe(Options.withDefault(false));
 
+const catalogFlag = Options.text("catalog").pipe(Options.optional);
+
+const furnitureCommandError = (error: FurnitureError) =>
+  new CommandError({
+    type: error.type,
+    message: error.message,
+    hint: error.hint,
+    exit:
+      error.type === "invalid_input" ? 2 : error.type === "internal" ? 1 : 5,
+    cause: error,
+  });
+
+const furnitureEffect = <A>(task: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: task,
+    catch: (cause) =>
+      cause instanceof FurnitureError
+        ? furnitureCommandError(cause)
+        : new CommandError({
+            type: "internal",
+            message: "Unexpected furniture catalog failure",
+            hint: "Report this unexpected failure.",
+            exit: 1,
+            cause,
+          }),
+  });
+
+const hasFurniturePreset = (
+  operation: ApplyOperationList[number],
+): operation is PresetObjectOperation =>
+  operation.kind === "object.upsert" && operation.entity.preset !== undefined;
+
+const materializeFurniture = Effect.fn("Furniture.materializeBatch")(function* (
+  operations: ApplyOperationList,
+  path: Option.Option<string>,
+) {
+  const concrete: Operation[] = [];
+  let catalog: Awaited<ReturnType<typeof loadFurnitureCatalog>> | undefined;
+  for (const operation of operations) {
+    if (!hasFurniturePreset(operation)) {
+      concrete.push(operation);
+      continue;
+    }
+    catalog ??= yield* furnitureEffect(() =>
+      loadFurnitureCatalog(Option.getOrUndefined(path)),
+    );
+    concrete.push(
+      yield* Effect.mapError(
+        catalog.materialize(operation),
+        furnitureCommandError,
+      ),
+    );
+  }
+  return concrete;
+});
+
 const applyHandler = ({
   plan: planPath,
   input,
   expectedRevision,
   dryRun,
+  catalog,
 }: {
   readonly plan: string;
   readonly input: string;
   readonly expectedRevision: Option.Option<number>;
   readonly dryRun: boolean;
+  readonly catalog: Option.Option<string>;
 }) =>
   Effect.gen(function* () {
     const rawOperations = yield* readOperations(input);
-    const decoded = decodeOperations(rawOperations);
+    const decoded = decodeApplyOperations(rawOperations);
     if (decoded._tag === "Left") {
       yield* fail(
         new CommandError({
@@ -234,7 +301,8 @@ const applyHandler = ({
       return;
     }
     const plan = yield* loadPlanFromDisk(planPath);
-    const result = apply(plan, expectedRevision.value, decoded.right);
+    const operations = yield* materializeFurniture(decoded.right, catalog);
+    const result = apply(plan, expectedRevision.value, operations);
     if ("ok" in result) {
       const exitCode: 1 | 2 | 5 =
         result.error.type === "revision_conflict" ||
@@ -2446,13 +2514,133 @@ const projectsCommand = Command.make("projects").pipe(
 
 const cliVersion = "0.8.7";
 
+const furnitureListCommand = Command.make(
+  "list",
+  {
+    catalog: catalogFlag,
+    search: Options.text("search").pipe(Options.withDefault("")),
+    limit: Options.integer("limit").pipe(Options.withDefault(50)),
+    fields: Options.text("fields").pipe(Options.withDefault(allPresetFields)),
+  },
+  Effect.fn("Furniture.list")(function* ({ catalog, search, limit, fields }) {
+    const loaded = yield* furnitureEffect(() =>
+      loadFurnitureCatalog(Option.getOrUndefined(catalog)),
+    );
+    const presets = yield* Effect.mapError(
+      loaded.list(search, limit, fields),
+      furnitureCommandError,
+    );
+    yield* writeSuccess("furniture.list", { presets });
+  }),
+).pipe(
+  Command.withDescription(
+    "List resolved presets by ID. Search ID, kind and label, limit results (default 50), and project comma-separated fields.\n\nExamples:\n  house-plan furniture list --search METOD --limit 5 --fields id,width,depth",
+  ),
+);
+
+const furnitureShowCommand = Command.make(
+  "show",
+  { catalog: catalogFlag, id: Options.text("id") },
+  Effect.fn("Furniture.show")(function* ({ catalog, id }) {
+    const loaded = yield* furnitureEffect(() =>
+      loadFurnitureCatalog(Option.getOrUndefined(catalog)),
+    );
+    const preset = yield* Effect.mapError(
+      loaded.show(id),
+      furnitureCommandError,
+    );
+    yield* writeSuccess("furniture.show", preset);
+  }),
+).pipe(
+  Command.withDescription(
+    "Show one resolved preset.\n\nExamples:\n  house-plan furniture show --id ikea.malm.140x200",
+  ),
+);
+
+const furnitureAddCommand = Command.make(
+  "add",
+  {
+    catalog: catalogFlag,
+    id: Options.text("id"),
+    extends: Options.text("extends").pipe(Options.optional),
+    kind: Options.text("kind").pipe(Options.optional),
+    label: Options.text("label").pipe(Options.optional),
+    width: Options.float("width").pipe(Options.optional),
+    depth: Options.float("depth").pipe(Options.optional),
+  },
+  Effect.fn("Furniture.add")(function* ({
+    catalog,
+    id,
+    extends: parent,
+    kind,
+    label,
+    width,
+    depth,
+  }) {
+    const updated = yield* furnitureEffect(() =>
+      updateFurnitureCatalog(Option.getOrUndefined(catalog), (current) =>
+        current.add({
+          id,
+          ...(Option.isSome(parent) ? { extends: parent.value } : {}),
+          ...(Option.isSome(kind) ? { kind: kind.value } : {}),
+          ...(Option.isSome(label) ? { label: label.value } : {}),
+          ...(Option.isSome(width) ? { width: width.value } : {}),
+          ...(Option.isSome(depth) ? { depth: depth.value } : {}),
+        }),
+      ),
+    );
+    const preset = yield* Effect.mapError(
+      updated.show(id),
+      furnitureCommandError,
+    );
+    yield* writeSuccess("furniture.added", preset);
+  }),
+).pipe(
+  Command.withDescription(
+    "Add a custom preset. Supply both dimensions in centimetres or inherit them with --extends.\n\nExamples:\n  house-plan furniture add --id guest-sofa --extends sofa --width 190.5 --catalog furniture.json",
+  ),
+);
+
+const furnitureRemoveCommand = Command.make(
+  "remove",
+  { catalog: catalogFlag, id: Options.text("id") },
+  Effect.fn("Furniture.remove")(function* ({ catalog, id }) {
+    yield* furnitureEffect(() =>
+      updateFurnitureCatalog(Option.getOrUndefined(catalog), (current) =>
+        current.remove(id),
+      ),
+    );
+    yield* writeSuccess("furniture.removed", { id });
+  }),
+).pipe(
+  Command.withDescription(
+    "Remove a custom preset by ID. Presets with dependents and built-ins are protected.\n\nExamples:\n  house-plan furniture remove --id guest-sofa --catalog furniture.json",
+  ),
+);
+
+const furnitureCommand = Command.make("furniture").pipe(
+  Command.withDescription(
+    "Browse built-in and custom furniture presets. The custom catalog defaults to ~/.local/share/house-plan/furniture.json.",
+  ),
+  Command.withSubcommands([
+    furnitureListCommand,
+    furnitureShowCommand,
+    furnitureAddCommand,
+    furnitureRemoveCommand,
+  ]),
+);
+
 const commandsHandler = () =>
   writeSuccess("commands", {
     version: cliVersion,
     operations: operationKinds,
     commands: [
       "init --out FILE",
-      "apply --plan FILE --input FILE --expected-revision N [--dry-run]",
+      "apply --plan FILE --input FILE --expected-revision N [--dry-run] [--catalog FILE]",
+      "furniture list [--catalog FILE] [--search TEXT] [--limit N] [--fields LIST]",
+      "furniture show --id ID [--catalog FILE]",
+      "furniture add --id ID [--extends PARENT_ID] [--kind KIND] [--label TEXT] [--width N] [--depth N] [--catalog FILE]",
+      "furniture remove --id ID [--catalog FILE]",
       "transform --plan FILE --expected-revision N --mode reflect-x|reflect-y|reflect-diagonal|rotate-90|rotate-180|rotate-270|translate [--dx X] [--dy Y] [--out FILE] [--dry-run]",
       "validate --plan FILE",
       "render --plan FILE --level LEVEL --out FILE [--style technical|presentation] [--format svg|png|html] [--area-mode axis|net] [--width N] [--visualize-out FILE] [--comments FILE] [--allow-invalid] [--overwrite]",
@@ -2514,7 +2702,7 @@ const commandsHandler = () =>
       "0": "success",
       "1": "internal error",
       "2": "invalid input or plan has validation errors",
-      "5": "revision conflict or unknown project, level, thread, proposal, version or asset",
+      "5": "revision conflict or unknown preset, project, level, thread, proposal, version or asset",
     },
   });
 
@@ -2541,11 +2729,12 @@ const applyCommand = Command.make(
     input: operationsFile,
     expectedRevision: revisionFlag,
     dryRun: dryRunFlag,
+    catalog: catalogFlag,
   },
   applyHandler,
 ).pipe(
   Command.withDescription(
-    "Apply a JSON operation document to a plan (transactional; requires --expected-revision).",
+    "Apply a JSON operation document to a plan (transactional; requires --expected-revision). Use --catalog FILE to resolve furniture presets from an alternate custom catalog.",
   ),
 );
 
@@ -2638,6 +2827,7 @@ const housePlanCommand = Command.make("house-plan").pipe(
   Command.withSubcommands([
     initCommand,
     applyCommand,
+    furnitureCommand,
     transformCommand,
     validateCommand,
     renderCommand,

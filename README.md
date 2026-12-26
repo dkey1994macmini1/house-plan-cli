@@ -84,6 +84,38 @@ house-plan transform --plan my-house.json --expected-revision 2 --mode rotate-90
 
 Supported operation types include `level`, `wall`, `room`, `opening`, `object`, `site`, `stair`, `void`, `annotation`, and `dimension` (`*.upsert` and `*.remove`). Run `house-plan schema` for the full JSON Schema.
 
+### Use furniture presets
+
+Browse architectural symbols and IKEA METOD, PAX, and MALM baselines by preset ID. Add custom presets with their own dimensions or inherit from a built-in or custom parent.
+
+```bash
+house-plan furniture list --search METOD --limit 5 --fields id,width,depth
+house-plan furniture show --id ikea.malm.140x200
+house-plan furniture add --id guest-bed --extends ikea.malm.140x200 --label "Guest bed" --catalog furniture.json
+house-plan apply --plan my-house.json --input changes.json --expected-revision 1 --catalog furniture.json --dry-run
+house-plan furniture remove --id guest-bed --catalog furniture.json
+```
+
+Put the preset ID in `object.upsert.entity.preset`. Supply the object's name, centre and rotation. Each explicit `width`, `depth`, `kind`, `label` or `clearance` replaces its inherited value. Clearance is a single value with `front`, `left`, `right` and `back` distances. Saved objects contain the resolved fields, so the resulting plan is portable across machines and catalog changes.
+
+```json
+[
+  {
+    "kind": "object.upsert",
+    "level": "ground",
+    "entity": {
+      "name": "guest-bed",
+      "preset": "guest-bed",
+      "center": { "x": 250, "y": 300 },
+      "rotation": 0,
+      "depth": 215
+    }
+  }
+]
+```
+
+The optional custom file defaults to `~/.local/share/house-plan/furniture.json` and has the shape `{"schemaVersion":1,"presets":[...]}`. A missing file starts with the built-in catalog. Custom definitions use `id`, optional `extends`, and the same five defaultable fields as the operation. Without a parent, provide positive grid-aligned width and depth. The label defaults to the ID if neither the definition nor its parent supplies one. Catalog changes are atomic. Built-in IDs are reserved, and deleting a custom preset requires removing any definitions that extend it first.
+
 ### Render all storeys
 
 ```bash

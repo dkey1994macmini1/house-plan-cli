@@ -85,29 +85,40 @@ const OpeningOperation = Schema.Struct({
     }),
   ),
 });
+export const ObjectDimension = GridCentimetre.pipe(Schema.greaterThan(0));
+export const ObjectClearance = Schema.Struct({
+  front: GridCentimetre,
+  left: GridCentimetre,
+  right: GridCentimetre,
+  back: GridCentimetre,
+});
+const ObjectPlacement = {
+  ...Named.fields,
+  center: Point,
+  rotation: Schema.Literal(0, 90, 180, 270),
+  kind: Schema.optionalWith(Schema.String, { exact: true }),
+  clearance: Schema.optionalWith(ObjectClearance, { exact: true }),
+};
 const ObjectOperation = Schema.Struct({
   kind: Schema.Literal("object.upsert"),
   level: Schema.String.pipe(Schema.minLength(1)),
-  entity: Schema.extend(
-    Named,
-    Schema.Struct({
-      label: Schema.String,
-      kind: Schema.optionalWith(Schema.String, { exact: true }),
-      center: Point,
-      width: GridCentimetre.pipe(Schema.greaterThan(0)),
-      depth: GridCentimetre.pipe(Schema.greaterThan(0)),
-      rotation: Schema.Literal(0, 90, 180, 270),
-      clearance: Schema.optionalWith(
-        Schema.Struct({
-          front: GridCentimetre,
-          left: GridCentimetre,
-          right: GridCentimetre,
-          back: GridCentimetre,
-        }),
-        { exact: true },
-      ),
-    }),
-  ),
+  entity: Schema.Struct({
+    ...ObjectPlacement,
+    preset: Schema.optionalWith(Schema.Never, { exact: true }),
+    label: Schema.String,
+    width: ObjectDimension,
+    depth: ObjectDimension,
+  }),
+});
+const PresetObjectOperation = Schema.Struct({
+  ...ObjectOperation.fields,
+  entity: Schema.Struct({
+    ...ObjectPlacement,
+    preset: Schema.String.pipe(Schema.minLength(1)),
+    label: Schema.optionalWith(Schema.String, { exact: true }),
+    width: Schema.optionalWith(ObjectDimension, { exact: true }),
+    depth: Schema.optionalWith(ObjectDimension, { exact: true }),
+  }),
 });
 const SiteOperation = Schema.Struct({
   kind: Schema.Literal("site.upsert"),
@@ -212,8 +223,25 @@ export type OperationList = Schema.Schema.Type<typeof OperationListSchema>;
 
 export const decodeOperations = Schema.decodeUnknownEither(OperationListSchema);
 
+const ApplyOperationListSchema = Schema.Array(
+  Schema.Union(...OperationSchema.members, PresetObjectOperation),
+).annotations({
+  identifier: "HousePlanApplyOperationList",
+  title: "HousePlan apply operation document",
+});
+
+export const decodeApplyOperations = Schema.decodeUnknownEither(
+  ApplyOperationListSchema,
+);
+export type ApplyOperationList = Schema.Schema.Type<
+  typeof ApplyOperationListSchema
+>;
+export type PresetObjectOperation = Schema.Schema.Type<
+  typeof PresetObjectOperation
+>;
+
 export const validateOpeningVariants = (
-  operations: readonly OperationList[number][],
+  operations: ApplyOperationList,
 ): string | undefined => {
   for (const operation of operations) {
     if (operation.kind !== "opening.upsert") continue;
@@ -234,7 +262,7 @@ export const validateOpeningVariants = (
 };
 
 export const operationJsonSchema = (): JSONSchema.JsonSchema7Root =>
-  JSONSchema.make(OperationListSchema, { target: "jsonSchema7" });
+  JSONSchema.make(ApplyOperationListSchema, { target: "jsonSchema7" });
 
 const Identifier = Schema.String.pipe(Schema.minLength(1));
 const PersistedNamed = Schema.Struct({ id: Identifier, name: Identifier });
