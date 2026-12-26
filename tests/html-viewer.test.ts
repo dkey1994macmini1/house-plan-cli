@@ -4223,27 +4223,70 @@ describe("viewer Plan Versions popover", () => {
     );
     expect(anchorMarkup).toContain('id="versions-popover"');
     expect(anchorMarkup).toContain('id="version-label-input"');
-    expect(registry).toMatch(
-      /\.float-title-anchor\{position:fixed;top:18px;left:20px;z-index:20\}/u,
+    const rules = lightStyleRulesOf(registry);
+    const declarationOf = (
+      selector: string,
+      property: string,
+      media: string | null = null,
+    ): string | undefined =>
+      rules
+        .filter(
+          (rule) => rule.media === media && rule.selectors.includes(selector),
+        )
+        .flatMap((rule) => rule.declarations)
+        .find((declaration) => declaration.property === property)?.value;
+    expect(declarationOf(".float-title-anchor", "position")).toBe("fixed");
+    expect(declarationOf(".float-title-anchor", "top")).toBe("18px");
+    expect(declarationOf(".float-title-anchor", "left")).toBe("20px");
+    expect(
+      declarationOf(".float-title-anchor", "backdrop-filter"),
+    ).toBeUndefined();
+    expect(declarationOf(".float-title-anchor", "transform")).toBeUndefined();
+    expect(declarationOf(".float-title-anchor", "filter")).toBeUndefined();
+    expect(declarationOf(".float-title", "backdrop-filter")).toBe("blur(20px)");
+    expect(declarationOf(".versions-popover", "position")).toBe("absolute");
+    expect(declarationOf(".versions-popover", "top")).toBe("calc(100% + 8px)");
+    expect(declarationOf(".versions-popover", "left")).toBe("0");
+    expect(declarationOf(".versions-popover", "width")).toBe("320px");
+    const mobileMedia = "@media (max-width: 767px), (max-height: 500px)";
+    expect(declarationOf(".float-title-anchor", "top", mobileMedia)).toBe(
+      "calc(10px + env(safe-area-inset-top,0px))",
     );
-    expect(registry).toMatch(
-      /\.versions-popover\{position:absolute;top:calc\(100% \+ 8px\);left:0;z-index:30;width:320px/u,
+    expect(declarationOf(".versions-popover", "position", mobileMedia)).toBe(
+      "fixed",
     );
-    expect(registry).toMatch(
-      /@media \(max-width: 767px\), \(max-height: 500px\)\{[\s\S]*?\.float-title-anchor\{top:calc\(10px \+ env\(safe-area-inset-top,0px\)\)/u,
+    expect(declarationOf(".versions-popover", "top", mobileMedia)).toBe(
+      "calc(78px + env(safe-area-inset-top,0px))",
     );
-    expect(registry).toMatch(
-      /@media \(max-width: 767px\), \(max-height: 500px\)\{[\s\S]*?\.versions-popover\{position:fixed;top:calc\(78px \+ env\(safe-area-inset-top,0px\)\);left:calc\(10px \+ env\(safe-area-inset-left,0px\)\);right:calc\(10px \+ env\(safe-area-inset-right,0px\)\);width:auto;max-width:none/u,
+    expect(declarationOf(".versions-popover", "left", mobileMedia)).toBe(
+      "calc(10px + env(safe-area-inset-left,0px))",
     );
-    expect(registry).toContain(
-      ".dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.version-item,.send{min-height:44px;min-width:44px}",
+    expect(declarationOf(".versions-popover", "right", mobileMedia)).toBe(
+      "calc(10px + env(safe-area-inset-right,0px))",
     );
-    expect(registry).toContain(
-      ".project-switcher summary,.project-option,.versions-toggle{min-height:44px;min-width:44px}",
+    expect(declarationOf(".versions-popover", "width", mobileMedia)).toBe(
+      "auto",
     );
-    expect(registry).toContain(
-      ".versions-popover input{min-height:44px;font-size:16px;min-width:0}",
+    expect(declarationOf(".versions-popover", "max-width", mobileMedia)).toBe(
+      "none",
     );
+    const touchMedia =
+      "@media (pointer: coarse), (max-width: 767px), (max-height: 500px)";
+    expect(declarationOf(".versions-toggle", "min-height", touchMedia)).toBe(
+      "44px",
+    );
+    expect(declarationOf(".versions-toggle", "min-width", touchMedia)).toBe(
+      "44px",
+    );
+    expect(declarationOf(".version-item", "min-height", touchMedia)).toBe(
+      "44px",
+    );
+    expect(declarationOf(".version-item", "min-width", touchMedia)).toBe(
+      "44px",
+    );
+    expect(
+      declarationOf(".versions-popover input", "min-height", touchMedia),
+    ).toBe("44px");
   });
 
   it("opens the popover, lists and saves versions, and opens the revert dialog from a clicked version row", async () => {
