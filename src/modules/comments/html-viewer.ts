@@ -155,7 +155,8 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .thinking-dots span:nth-child(3){animation-delay:.36s}
 @keyframes thinking-pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:.9;transform:scale(1)}}
 .preview-box{margin-left:0;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#fff}
-.preview-box img{width:100%;height:126px;object-fit:cover;display:block}
+.preview-box img{width:100%;height:auto;max-height:360px;object-fit:contain;display:block}
+.preview-box img + img{border-top:1px solid var(--line)}
 .preview-caption{padding:8px 10px 0;font-size:12px;color:var(--muted)}
 .preview-bar{padding:8px 10px;display:flex;align-items:center;gap:8px}
 .preview-bar span{font-size:12px;color:var(--muted);margin-right:auto}

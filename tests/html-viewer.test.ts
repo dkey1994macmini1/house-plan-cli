@@ -1314,6 +1314,10 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     );
     expect(html).toContain(".preview-box{margin-left:0;");
     expect(html).toContain(
+      ".preview-box img{width:100%;height:auto;max-height:360px;object-fit:contain;display:block}",
+    );
+    expect(html).not.toContain(".preview-box img{width:100%;height:126px");
+    expect(html).toContain(
       ".t-actions{display:flex;align-items:center;gap:8px}",
     );
     expect(html).not.toContain('class="who"');
