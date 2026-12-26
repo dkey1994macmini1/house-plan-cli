@@ -19,6 +19,7 @@ import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Either from "effect/Either";
 import * as Option from "effect/Option";
+import { agentSkillManual } from "./cli-manual.js";
 import type {
   CommentsPaths,
   CommentThreadField,
@@ -2141,7 +2142,7 @@ const versionsListCommand = Command.make(
   versionsListHandler,
 ).pipe(
   Command.withDescription(
-    "List saved version summaries newest first. Use --limit N for bounded retrieval and --fields id,label,createdAt,planRevision for projection. Use --project SLUG [--registry FILE] or --plan FILE [--comments FILE].\n\nExamples:\n  node dist/bin.js versions list --plan plan.houseplan.json\n  node dist/bin.js versions list --project dom --registry registry.json --limit 5 --fields id,label,planRevision",
+    "List saved version summaries newest first. Use --limit N for bounded retrieval and --fields id,label,createdAt,planRevision for projection. Use --project SLUG [--registry FILE] or --plan FILE [--comments FILE].\n\nExamples:\n  house-plan versions list --plan plan.houseplan.json\n  house-plan versions list --project dom --registry registry.json --limit 5 --fields id,label,planRevision",
   ),
 );
 
@@ -2512,7 +2513,7 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.9.0";
+const cliVersion = "0.9.1";
 
 const furnitureListCommand = Command.make(
   "list",
@@ -2697,6 +2698,7 @@ const commandsHandler = () =>
       "survey --plan FILE",
       "commands",
       "schema",
+      "--skill",
     ],
     exitCodes: {
       "0": "success",
@@ -2719,7 +2721,9 @@ const initCommand = Command.make(
   { out: Options.text("out") },
   initHandler,
 ).pipe(
-  Command.withDescription("Create an empty HousePlan JSON file at --out."),
+  Command.withDescription(
+    "Create an empty HousePlan JSON file at --out (refuses to overwrite an existing file).\n\nExamples:\n  house-plan init --out plan.houseplan.json",
+  ),
 );
 
 const applyCommand = Command.make(
@@ -2734,7 +2738,7 @@ const applyCommand = Command.make(
   applyHandler,
 ).pipe(
   Command.withDescription(
-    "Apply a JSON operation document to a plan (transactional; requires --expected-revision). Use --catalog FILE to resolve furniture presets from an alternate custom catalog.",
+    "Apply a JSON operation array to a plan (transactional; requires --expected-revision). Use --dry-run to preview without writing and --catalog FILE for an alternate furniture catalog.\n\nExamples:\n  house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0 --dry-run\n  house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0",
   ),
 );
 
@@ -2752,7 +2756,7 @@ const transformCommand = Command.make(
   transformHandler,
 ).pipe(
   Command.withDescription(
-    "Transform all storeys of a plan (reflect-x, reflect-y, reflect-diagonal, rotate-90, rotate-180, rotate-270, translate) while preserving door swings, object rotations and net areas.",
+    "Transform all storeys of a plan (reflect-x, reflect-y, reflect-diagonal, rotate-90, rotate-180, rotate-270, translate) while preserving door swings, object rotations and net areas.\n\nExamples:\n  house-plan transform --plan plan.houseplan.json --expected-revision 1 --mode reflect-x --dry-run",
   ),
 );
 
@@ -2762,7 +2766,7 @@ const validateCommand = Command.make(
   validateHandler,
 ).pipe(
   Command.withDescription(
-    "Validate a plan; print diagnostics and a valid flag.",
+    "Validate a plan; print diagnostics and a valid flag.\n\nExamples:\n  house-plan validate --plan plan.houseplan.json",
   ),
 );
 
@@ -2788,7 +2792,7 @@ const renderCommand = Command.make(
   renderHandler,
 ).pipe(
   Command.withDescription(
-    "Render a single level (--level + --out) or all levels to a directory (--all-levels + --out-dir). Style: --style technical|presentation (default technical). Format: --format svg|png (default svg); PNG accepts --width in pixels (default 2400, max 8192). Area mode: --area-mode axis|net (default axis). Optional --visualize-out writes a normalized 0,0 viewBox SVG fragment for inline chat display. Existing outputs need --overwrite; the source plan and inputs are never overwritten.",
+    "Render a single level (--level + --out), all levels (--all-levels + --out-dir), or an interactive HTML viewer (--format html --out FILE [--level LEVEL] [--comments FILE]). Style: --style technical|presentation (default technical, presentation for html). Format: --format svg|png|html (default svg); PNG accepts --width in pixels (default 2400, max 8192). Area mode: --area-mode axis|net (default axis). Existing outputs need --overwrite; protected inputs are never overwritten.\n\nExamples:\n  house-plan render --plan plan.houseplan.json --level ground --style presentation --format png --width 2400 --out out.png\n  house-plan render --plan plan.houseplan.json --format html --out viewer.html",
   ),
 );
 
@@ -2798,7 +2802,7 @@ const reportCommand = Command.make(
   reportHandler,
 ).pipe(
   Command.withDescription(
-    "Print the resolved plan plus diagnostics. Prefer survey for a compact spatial reading.",
+    "Print the resolved plan plus diagnostics. Prefer survey for a compact spatial reading.\n\nExamples:\n  house-plan report --plan plan.houseplan.json",
   ),
 );
 
@@ -2808,21 +2812,25 @@ const surveyCommand = Command.make(
   surveyHandler,
 ).pipe(
   Command.withDescription(
-    "Print a compact spatial reading: rooms, unique areas, openings, and connections.",
+    "Print a compact spatial reading: rooms, unique areas, openings, and connections.\n\nExamples:\n  house-plan survey --plan plan.houseplan.json",
   ),
 );
 
 const commandsCommand = Command.make("commands", {}, commandsHandler).pipe(
-  Command.withDescription("List command grammar and exit-code semantics."),
+  Command.withDescription(
+    "List command grammar and exit-code semantics.\n\nExamples:\n  house-plan commands",
+  ),
 );
 
 const schemaCommand = Command.make("schema", {}, schemaHandler).pipe(
-  Command.withDescription("Emit the JSON Schema for HousePlan operations."),
+  Command.withDescription(
+    "Emit the JSON Schema for HousePlan operations.\n\nExamples:\n  house-plan schema",
+  ),
 );
 
 const housePlanCommand = Command.make("house-plan").pipe(
   Command.withDescription(
-    "Deterministic 2D house-plan geometry and validation CLI for LLM agents.",
+    "Deterministic 2D house-plan geometry and validation CLI for LLM agents. Agent? Run: house-plan --skill",
   ),
   Command.withSubcommands([
     initCommand,
@@ -2846,50 +2854,66 @@ const cli = Command.run(housePlanCommand, {
   version: cliVersion,
 });
 
-const cliProgram = Console.consoleWith((console) =>
-  pipe(
-    cli([
-      process.argv[0] ?? "node",
-      process.argv[1] ?? "house-plan",
-      ...process.argv.slice(2),
-    ]),
-    // @effect/cli prints ValidationError prose before failing. The adapter owns
-    // stderr so every failure is emitted exactly once as a JSON envelope.
-    Console.withConsole({ ...console, error: () => Effect.void }),
-    Effect.catchAllCause((cause) =>
-      Option.match(Cause.failureOption(cause), {
-        onSome: (error) =>
-          error instanceof CommandError
-            ? writeFailureAndExit(error)
-            : writeFailureAndExit(
-                new CommandError({
-                  type: "invalid_input",
-                  message: ValidationError.isValidationError(error)
-                    ? HelpDoc.toAnsiText(error.error).trim()
-                    : String(error),
-                  hint: "Run house-plan --help for valid arguments and flags.",
-                  exit: 2,
-                }),
-              ),
-        onNone: () =>
-          writeFailureAndExit(
-            new CommandError({
-              type: "internal",
-              message: String(cause),
-              hint: "Report this unexpected failure.",
-              exit: 1,
-              cause,
-            }),
-          ),
-      }),
+const rawArgs = process.argv.slice(2);
+const isRootHelp =
+  rawArgs.length === 0 ||
+  (rawArgs.length === 1 && (rawArgs[0] === "--help" || rawArgs[0] === "-h"));
+
+if (rawArgs.length === 1 && rawArgs[0] === "--skill") {
+  process.stdout.write(agentSkillManual);
+} else {
+  const cliProgram = Console.consoleWith((console) =>
+    pipe(
+      cli([
+        process.argv[0] ?? "node",
+        process.argv[1] ?? "house-plan",
+        ...rawArgs,
+      ]),
+      // @effect/cli prints ValidationError prose before failing. The adapter owns
+      // stderr so every failure is emitted exactly once as a JSON envelope.
+      Console.withConsole({ ...console, error: () => Effect.void }),
+      Effect.tap(() =>
+        isRootHelp
+          ? Effect.sync(() => {
+              process.stdout.write("\nAgent? Run: house-plan --skill\n");
+            })
+          : Effect.void,
+      ),
+      Effect.catchAllCause((cause) =>
+        Option.match(Cause.failureOption(cause), {
+          onSome: (error) =>
+            error instanceof CommandError
+              ? writeFailureAndExit(error)
+              : writeFailureAndExit(
+                  new CommandError({
+                    type: "invalid_input",
+                    message: ValidationError.isValidationError(error)
+                      ? HelpDoc.toAnsiText(error.error).trim()
+                      : String(error),
+                    hint: "Run house-plan --help for valid arguments and flags.",
+                    exit: 2,
+                  }),
+                ),
+          onNone: () =>
+            writeFailureAndExit(
+              new CommandError({
+                type: "internal",
+                message: String(cause),
+                hint: "Report this unexpected failure.",
+                exit: 1,
+                cause,
+              }),
+            ),
+        }),
+      ),
     ),
-  ),
-);
+  );
 
-const mainLayer = Layer.mergeAll(
-  nodeFileSystemLayer,
-  nodeTerminalLayer,
-  nodePathLayer,
-);
+  const mainLayer = Layer.mergeAll(
+    nodeFileSystemLayer,
+    nodeTerminalLayer,
+    nodePathLayer,
+  );
 
-Effect.runPromise(cliProgram.pipe(Effect.provide(mainLayer)));
+  Effect.runPromise(cliProgram.pipe(Effect.provide(mainLayer)));
+}

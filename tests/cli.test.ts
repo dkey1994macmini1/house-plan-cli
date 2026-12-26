@@ -70,8 +70,8 @@ describe("house-plan executable", () => {
     });
   });
 
-  it("applies the skill's operation templates as valid batches", async () => {
-    const templates = join(root, ".agents/skills/house-plan-cli-dk/templates");
+  it("applies the operation template fixtures as valid batches", async () => {
+    const templates = join(root, "tests/fixtures");
     for (const template of ["ground-shell.json", "two-storey-stairs.json"]) {
       const directory = await mkdtemp(join(tmpdir(), "house-plan-template-"));
       const planPath = join(directory, "plan.json");
