@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -549,6 +550,106 @@ describe("single-plan mode shares the project runtime aggregate", () => {
         "/api/projects/dom/versions",
       );
       expect(missingScopedVersions.status).toBe(404);
+    } finally {
+      watcher.close();
+      await server.close();
+    }
+  });
+});
+
+describe("project-scoped area drawing comments", () => {
+  it("rasterizes drawings under the project's comments assets and serves project-scoped asset routes", async () => {
+    const fixture = await makeFixture();
+    const server = await startCommentsServer({
+      versions: versionsServicePort,
+      projects: [fixture.dom, fixture.cabin],
+      port: 0,
+    });
+    const domPaths = commentsPathsFor(fixture.domPath);
+    const watcher = new WatcherRegistration(domPaths, server.port, {
+      projectSlug: "dom",
+    });
+    try {
+      await watcher.heartbeat(new AbortController().signal);
+      const domPlan = JSON.parse(await readFile(fixture.domPath, "utf8")) as {
+        levels: Array<{ id: string }>;
+      };
+      const levelId = domPlan.levels[0]?.id ?? "";
+      const drawing = {
+        strokes: [
+          {
+            points: [
+              { x: 150, y: 140 },
+              { x: 220, y: 180 },
+            ],
+          },
+        ],
+      };
+      const created = await send(server.port, "/api/projects/dom/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          target: {
+            kind: "area",
+            levelId,
+            boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+          },
+          text: "Dom drawn area",
+          author: "owner",
+          drawing,
+        }),
+      });
+      expect(created.status, created.body).toBe(201);
+      const body = JSON.parse(created.body) as {
+        data: {
+          thread: {
+            messages: Array<{ attachment?: string; drawing?: unknown }>;
+          };
+        };
+      };
+      const message = body.data.thread.messages[0];
+      expect(message?.drawing).toEqual(drawing);
+      const attachment = message?.attachment ?? "";
+      expect(attachment).toMatch(/^note-/u);
+      const assetPath = join(domPaths.assetsDir, attachment);
+      expect(existsSync(assetPath)).toBe(true);
+      expect((await readFile(assetPath)).subarray(0, 8).toString("hex")).toBe(
+        "89504e470d0a1a0a",
+      );
+      const asset = await send(
+        server.port,
+        `/api/projects/dom/assets/${attachment}`,
+      );
+      expect(asset.status).toBe(200);
+      expect(String(asset.headers["content-type"])).toBe("image/png");
+      expect(asset.body).toContain("PNG");
+      const cabinAsset = await send(
+        server.port,
+        `/api/projects/cabin/assets/${attachment}`,
+      );
+      expect(cabinAsset.status).toBe(404);
+
+      const invalid = await send(server.port, "/api/projects/dom/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "create",
+          target: {
+            kind: "area",
+            levelId,
+            boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+          },
+          text: "Bad drawn area",
+          author: "owner",
+          drawing: { strokes: [{ points: [{ x: 600, y: 500 }] }] },
+        }),
+      });
+      expect(invalid.status).toBe(400);
+      expect(JSON.parse(invalid.body)).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
     } finally {
       watcher.close();
       await server.close();

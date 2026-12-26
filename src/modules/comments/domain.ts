@@ -10,6 +10,8 @@ import {
   type Operation,
   validateOpeningVariants,
 } from "../plan/index.js";
+import { type AreaDrawing, areaDrawingForBounds } from "./area-drawing.js";
+import type { AreaNoteAssetRequest } from "./area-note-assets.js";
 import {
   type CommentAuthor,
   type CommentContext,
@@ -18,6 +20,7 @@ import {
   type CommentMessage,
   type CommentProposal,
   type CommentSidecar,
+  CommentsError,
   type CommentsResult,
   type CommentTarget,
   type CommentThread,
@@ -30,7 +33,9 @@ import {
   type ThreadStatus,
 } from "./model.js";
 import {
+  type AreaDrawingPayload,
   decodeImportedThreads,
+  isAttachmentFilename,
   type PlanCommentTarget,
   ProposalIdSchema,
   ThreadIdSchema,
@@ -53,6 +58,149 @@ const mapApplyFailure = <T>(failure: Failure): CommentsResult<T> => {
 };
 
 const hasNonEmptyText = (text: string): boolean => text.trim().length > 0;
+
+type AreaCommentTarget = Extract<CommentTarget, { kind: "area" }>;
+
+class AreaNoteMedia {
+  private constructor(
+    readonly drawing: Option.Option<AreaDrawing>,
+    readonly attachment: Option.Option<string>,
+  ) {}
+
+  static empty(): AreaNoteMedia {
+    return new AreaNoteMedia(Option.none(), Option.none());
+  }
+
+  static forAreaNote(
+    target: CommentTarget,
+    input: Readonly<{
+      drawing?: AreaDrawingPayload;
+    }>,
+    subject = "Area drawing",
+  ): CommentsResult<AreaNoteMedia> {
+    return AreaNoteMedia.validated(
+      target,
+      Option.fromNullable(input.drawing),
+      Option.none(),
+      subject,
+    );
+  }
+
+  static forAttachment(
+    target: CommentTarget,
+    attachment: string,
+  ): CommentsResult<AreaNoteMedia> {
+    return AreaNoteMedia.validated(
+      target,
+      Option.none(),
+      Option.some(attachment),
+      "Area attachment",
+    );
+  }
+
+  /**
+   * Imported messages never trust a client-supplied attachment: only the
+   * drawing is validated, and the server-derived attachment is applied after
+   * rasterization. Media on a non-area target is still rejected.
+   */
+  static forImportedMessage(
+    target: CommentTarget,
+    message: CommentMessage,
+    subject: string,
+  ): CommentsResult<AreaNoteMedia> {
+    const hasClientMedia =
+      message.drawing !== undefined || message.attachment !== undefined;
+    if (target.kind !== "area" && hasClientMedia)
+      return Either.left(AreaNoteMedia.nonAreaFailure());
+    return AreaNoteMedia.validated(
+      target,
+      Option.fromNullable(message.drawing),
+      Option.none(),
+      subject,
+    );
+  }
+
+  get needsRasterization(): boolean {
+    return Option.isSome(this.drawing) && Option.isNone(this.attachment);
+  }
+
+  messageFields(): Pick<CommentMessage, "drawing" | "attachment"> {
+    return {
+      ...(Option.isSome(this.drawing)
+        ? { drawing: this.drawing.value.toPayload() }
+        : {}),
+      ...(Option.isSome(this.attachment)
+        ? { attachment: this.attachment.value }
+        : {}),
+    };
+  }
+
+  /** Normalized imported message: client-supplied attachment is never trusted. */
+  importedMessage(message: CommentMessage): CommentMessage {
+    const {
+      attachment: _clientAttachment,
+      drawing: _clientDrawing,
+      ...retained
+    } = message;
+    return { ...retained, ...this.messageFields() };
+  }
+
+  private static validated(
+    target: CommentTarget,
+    drawing: Option.Option<AreaDrawingPayload>,
+    attachment: Option.Option<string>,
+    subject: string,
+  ): CommentsResult<AreaNoteMedia> {
+    if (Option.isNone(drawing) && Option.isNone(attachment))
+      return commentSuccess(AreaNoteMedia.empty());
+    const areaTarget = AreaNoteMedia.areaTarget(target);
+    if (Either.isLeft(areaTarget)) return Either.left(areaTarget.left);
+    if (Option.isSome(attachment) && !isAttachmentFilename(attachment.value))
+      return Either.left(
+        AreaNoteMedia.invalidAttachmentFailure(attachment.value),
+      );
+    const validatedDrawing: CommentsResult<Option.Option<AreaDrawing>> =
+      Option.isNone(drawing)
+        ? commentSuccess(Option.none())
+        : Either.map(
+            areaDrawingForBounds(
+              drawing.value,
+              areaTarget.right.boundsCm,
+              subject,
+            ),
+            (value) => Option.some(value),
+          );
+    if (Either.isLeft(validatedDrawing))
+      return Either.left(validatedDrawing.left);
+    return commentSuccess(
+      new AreaNoteMedia(validatedDrawing.right, attachment),
+    );
+  }
+
+  private static areaTarget(
+    target: CommentTarget,
+  ): CommentsResult<AreaCommentTarget> {
+    return target.kind === "area"
+      ? commentSuccess(target)
+      : Either.left(AreaNoteMedia.nonAreaFailure());
+  }
+
+  private static nonAreaFailure(): CommentsError {
+    return new CommentsError(
+      "invalid_input",
+      "Drawings and attachments are only supported on area notes",
+      "Select an area on the plan before adding a drawing or image attachment, or export area notes from the HTML viewer.",
+    );
+  }
+
+  private static invalidAttachmentFailure(attachment: string): CommentsError {
+    return new CommentsError(
+      "invalid_input",
+      `Attachment '${attachment}' is not an allowlisted PNG filename`,
+      "Attachment names may only contain letters, digits, dots, underscores and hyphens and end in .png.",
+    );
+  }
+}
 
 const parseThreadId = (raw: string): CommentsResult<ThreadId> =>
   raw.length > 0
@@ -94,6 +242,7 @@ export type CreateThreadInput = Readonly<{
   target: CreateThreadTargetInput;
   text: string;
   author?: CommentAuthor;
+  drawing?: AreaDrawingPayload;
 }>;
 
 export type ReplyInput = Readonly<{
@@ -174,6 +323,13 @@ type ImportedMergeOutcome = Readonly<{
   changedProposals: readonly CommentProposal[];
   statusEvent?: "thread.resolved" | "thread.reopened";
 }>;
+
+type ImportedAreaNoteMessage = Readonly<{
+  message: CommentMessage;
+  media: AreaNoteMedia;
+}>;
+
+export const maxImportedAreaNoteRenders = 100;
 
 class CommentProposalEntity {
   constructor(readonly value: CommentProposal) {}
@@ -453,6 +609,29 @@ class CommentThreadEntity {
     });
   }
 
+  withMessageAttachment(
+    messageId: string,
+    attachment: string,
+  ): CommentsResult<CommentThreadEntity> {
+    const media = AreaNoteMedia.forAttachment(this.value.target, attachment);
+    if (Either.isLeft(media)) return Either.left(media.left);
+    if (!this.value.messages.some((message) => message.id === messageId))
+      return commentFailure(
+        "not_found",
+        `Unknown message '${messageId}' on thread '${this.id}'`,
+        "Reload the comments sidecar and retry.",
+      );
+    return commentSuccess(
+      this.copy({
+        messages: this.value.messages.map((message) =>
+          message.id === messageId
+            ? { ...message, ...media.right.messageFields() }
+            : message,
+        ),
+      }),
+    );
+  }
+
   withProposal(
     proposal: CommentProposalEntity,
     message: CommentMessage,
@@ -598,6 +777,7 @@ class CommentsSidecarDocument {
       thread: CommentThread;
       message: CommentMessage;
       event: CommentEvent;
+      drawing: Option.Option<AreaDrawing>;
     }>
   > {
     if (!hasNonEmptyText(input.text))
@@ -608,12 +788,15 @@ class CommentsSidecarDocument {
       );
     const target = this.targetForCreate(plan, input.target);
     if (Either.isLeft(target)) return Either.left(target.left);
+    const media = AreaNoteMedia.forAreaNote(target.right, input);
+    if (Either.isLeft(media)) return Either.left(media.left);
     const now = context.now();
     const message: CommentMessage = {
       id: context.newMessageId(),
       author: input.author ?? "owner",
       createdAt: now,
       text: input.text,
+      ...media.right.messageFields(),
     };
     const thread: CommentThread = {
       id: context.newThreadId(),
@@ -640,6 +823,7 @@ class CommentsSidecarDocument {
       thread,
       message,
       event: recorded.event,
+      drawing: media.right.drawing,
     });
   }
 
@@ -958,9 +1142,22 @@ class CommentsSidecarDocument {
       sidecar: CommentSidecar;
       summary: ImportSummary;
       events: readonly CommentEvent[];
+      areaDrawings: readonly AreaNoteAssetRequest[];
     }>
   > {
     return new CommentImportMerge(this).merge(plan, rawImport, context);
+  }
+
+  attachMessageAttachment(
+    threadId: string,
+    messageId: string,
+    attachment: string,
+  ): CommentsResult<CommentSidecar> {
+    const existing = this.findThread(threadId);
+    if (Either.isLeft(existing)) return Either.left(existing.left);
+    const updated = existing.right.withMessageAttachment(messageId, attachment);
+    if (Either.isLeft(updated)) return Either.left(updated.left);
+    return commentSuccess(this.withThread(updated.right).value);
   }
 
   private validBounds(bounds: Bounds): boolean {
@@ -1192,6 +1389,7 @@ class CommentImportMerge {
       sidecar: CommentSidecar;
       summary: ImportSummary;
       events: readonly CommentEvent[];
+      areaDrawings: readonly AreaNoteAssetRequest[];
     }>
   > {
     const decoded = decodeImportedThreads(rawImport);
@@ -1204,6 +1402,7 @@ class CommentImportMerge {
     const now = context.now();
     let working = this.document.withPlanRevision(plan.revision);
     const events: CommentEvent[] = [];
+    const areaDrawings: AreaNoteAssetRequest[] = [];
     const summary: {
       threadsAdded: number;
       threadsMerged: number;
@@ -1220,7 +1419,26 @@ class CommentImportMerge {
         (candidate) => candidate.id === imported.id,
       );
       if (!existing) {
-        const added = this.addImportedThread(working, imported, plan);
+        const validatedMessages = this.validatedImportedAreaNoteMessages(
+          imported.id,
+          imported.target,
+          imported.messages,
+        );
+        if (Either.isLeft(validatedMessages))
+          return Either.left(validatedMessages.left);
+        areaDrawings.push(
+          ...this.areaDrawingsForImportedMessages(
+            imported.id,
+            imported.target,
+            validatedMessages.right,
+          ),
+        );
+        const added = this.addImportedThread(
+          working,
+          imported,
+          validatedMessages.right,
+          plan,
+        );
         working = this.recordAddedThreadImportEvents(
           added.sidecar,
           events,
@@ -1233,16 +1451,33 @@ class CommentImportMerge {
         summary.proposalsAdded += added.thread.proposals.length;
         continue;
       }
+      const existingThread = new CommentThreadEntity(existing);
+      const newMessages = this.newImportedMessages(existingThread, imported);
+      const validatedMessages = this.validatedImportedAreaNoteMessages(
+        imported.id,
+        existingThread.value.target,
+        newMessages,
+      );
+      if (Either.isLeft(validatedMessages))
+        return Either.left(validatedMessages.left);
       const merged = this.mergeImportedThread(
         working,
-        new CommentThreadEntity(existing),
+        existingThread,
         imported,
+        validatedMessages.right.map((entry) => entry.message),
         plan.revision,
       );
       if (Either.isLeft(merged)) return Either.left(merged.left);
       const outcome = merged.right;
       working = outcome.sidecar;
       if (!outcome.changed) continue;
+      areaDrawings.push(
+        ...this.areaDrawingsForImportedMessages(
+          imported.id,
+          existingThread.value.target,
+          validatedMessages.right,
+        ),
+      );
       summary.threadsMerged += 1;
       summary.messagesAdded += outcome.newMessages.length;
       summary.proposalsAdded += outcome.newProposals.length;
@@ -1254,10 +1489,61 @@ class CommentImportMerge {
         now,
       );
     }
+    if (areaDrawings.length > maxImportedAreaNoteRenders)
+      return commentFailure(
+        "invalid_input",
+        `Import contains ${areaDrawings.length} new area drawings; at most ${maxImportedAreaNoteRenders} can be rasterized per import`,
+        "Split the export into smaller batches of area notes and import them again.",
+      );
     return commentSuccess({
       sidecar: working.value,
       summary,
       events,
+      areaDrawings,
+    });
+  }
+
+  private validatedImportedAreaNoteMessages(
+    threadId: CommentThread["id"],
+    target: CommentTarget,
+    messages: readonly CommentMessage[],
+  ): CommentsResult<readonly ImportedAreaNoteMessage[]> {
+    const validated: ImportedAreaNoteMessage[] = [];
+    for (const message of messages) {
+      const media = AreaNoteMedia.forImportedMessage(
+        target,
+        message,
+        `Imported area drawing on thread '${threadId}'`,
+      );
+      if (Either.isLeft(media)) return Either.left(media.left);
+      validated.push({
+        message: media.right.importedMessage(message),
+        media: media.right,
+      });
+    }
+    return commentSuccess(validated);
+  }
+
+  private areaDrawingsForImportedMessages(
+    threadId: CommentThread["id"],
+    target: CommentTarget,
+    messages: readonly ImportedAreaNoteMessage[],
+  ): readonly AreaNoteAssetRequest[] {
+    if (target.kind !== "area") return [];
+    const areaTarget = target;
+    return messages.flatMap(({ message, media }) => {
+      if (!media.needsRasterization || Option.isNone(media.drawing)) return [];
+      return [
+        {
+          threadId,
+          messageId: message.id,
+          target: {
+            levelId: areaTarget.levelId,
+            boundsCm: areaTarget.boundsCm,
+          },
+          drawing: media.drawing.value,
+        },
+      ];
     });
   }
 
@@ -1274,6 +1560,7 @@ class CommentImportMerge {
   private addImportedThread(
     doc: CommentsSidecarDocument,
     imported: CommentThread,
+    validatedMessages: readonly ImportedAreaNoteMessage[],
     plan: HousePlan,
   ): Readonly<{ sidecar: CommentsSidecarDocument; thread: CommentThread }> {
     const normalizedProposals = imported.proposals.map((proposal) =>
@@ -1284,7 +1571,7 @@ class CommentImportMerge {
       status: new CommentThreadEntity(imported).statusAfterImport(
         normalizedProposals,
       ),
-      messages: [...imported.messages],
+      messages: validatedMessages.map((entry) => entry.message),
       proposals: normalizedProposals,
     };
     return {
@@ -1394,9 +1681,9 @@ class CommentImportMerge {
     doc: CommentsSidecarDocument,
     existing: CommentThreadEntity,
     imported: CommentThread,
+    newMessages: readonly CommentMessage[],
     planRevision: number,
   ): CommentsResult<ImportedMergeOutcome> {
-    const newMessages = this.newImportedMessages(existing, imported);
     const newProposals = this.newImportedProposals(existing, imported);
     const mergedExistingProposals = this.mergedExistingImportedProposals(
       existing,
@@ -1506,6 +1793,19 @@ export const createThread = (
   input: CreateThreadInput,
   context: CommentContext,
 ) => new CommentsSidecarDocument(sidecar).createThread(plan, input, context);
+
+/** Attach a deterministic PNG filename to one existing message. */
+export const attachMessageAttachment = (
+  sidecar: CommentSidecar,
+  threadId: string,
+  messageId: string,
+  attachment: string,
+): CommentsResult<CommentSidecar> =>
+  new CommentsSidecarDocument(sidecar).attachMessageAttachment(
+    threadId,
+    messageId,
+    attachment,
+  );
 
 export const appendReply = (
   plan: HousePlan,

@@ -17,6 +17,7 @@ export type RenderConfigRejection = Readonly<{ message: string; hint: string }>;
 
 export const defaultPngWidth = 2400;
 export const minPngWidth = 1;
+export const minPngHeight = 1;
 export const maxPngWidth = 8192;
 
 /**
@@ -165,6 +166,11 @@ export const fitRasterToWidth = (
   const height = Math.round(
     (requestedWidth * svgAspectRatioHeight) / svgAspectRatioWidth,
   );
+  if (height < minPngHeight)
+    return {
+      ok: false,
+      reason: `Derived raster height ${height} px is below the supported minimum ${minPngHeight} px for width ${requestedWidth}.`,
+    };
   if (height > maxPngHeight)
     return {
       ok: false,
@@ -176,4 +182,38 @@ export const fitRasterToWidth = (
       reason: `Derived raster ${requestedWidth}x${height} px exceeds the supported pixel budget ${maxPngPixels}.`,
     };
   return { ok: true, width: requestedWidth, height };
+};
+
+/**
+ * Validates explicit raster pixel dimensions against the same raster guards as
+ * derived heights, so an exact crop whose aspect cannot derive a height inside
+ * the guard still rasterizes at bounded whole-pixel dimensions.
+ */
+export const fitRasterViewport = (
+  width: number,
+  height: number,
+): Readonly<
+  { ok: true; width: number; height: number } | { ok: false; reason: string }
+> => {
+  if (!Number.isInteger(width) || !Number.isInteger(height))
+    return {
+      ok: false,
+      reason: `Raster dimensions ${width}x${height} px must be whole pixels.`,
+    };
+  if (width < minPngWidth || height < minPngHeight)
+    return {
+      ok: false,
+      reason: `Raster ${width}x${height} px is below the supported minimum ${minPngWidth}x${minPngHeight} px.`,
+    };
+  if (width > maxPngWidth || height > maxPngHeight)
+    return {
+      ok: false,
+      reason: `Raster ${width}x${height} px exceeds the supported maximum ${maxPngWidth}x${maxPngHeight} px.`,
+    };
+  if (width * height > maxPngPixels)
+    return {
+      ok: false,
+      reason: `Raster ${width}x${height} px exceeds the supported pixel budget ${maxPngPixels}.`,
+    };
+  return { ok: true, width, height };
 };

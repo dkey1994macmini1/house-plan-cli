@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import * as Either from "effect/Either";
+import * as Option from "effect/Option";
 import { decodeHousePlan, type HousePlan } from "../plan/index.js";
 import {
   ArtifactSafetyError,
@@ -9,6 +10,7 @@ import {
   guardedWriteFile,
 } from "../render/artifact-fs.js";
 import {
+  assetFilenameSegment,
   type CommentSidecar,
   type CommentsResult,
   commentFailure,
@@ -16,7 +18,7 @@ import {
   emptySidecar,
   type WebhookConfig,
 } from "./model.js";
-import { decodeCommentSidecar } from "./schema.js";
+import { attachmentFilenamePattern, decodeCommentSidecar } from "./schema.js";
 import { validateWebhookUrl } from "./webhook.js";
 
 export type CommentsPaths = Readonly<{
@@ -160,12 +162,11 @@ export const savePlanFile = async (
 };
 
 export const assetFilenameFor = (prefix: string, key: string): string => {
-  const safe = key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "item";
   const digest = createHash("sha256").update(key).digest("hex").slice(0, 8);
-  return `${prefix}-${safe}-${digest}.png`;
+  return `${prefix}-${assetFilenameSegment(key)}-${digest}.png`;
 };
 
-export const assetPathAllowlist = /^[a-zA-Z0-9._-]+\.png$/u;
+export const assetPathAllowlist = attachmentFilenamePattern;
 
 export const commentAssetPath = (
   paths: CommentsPaths,
@@ -198,17 +199,65 @@ export const commentAssetPath = (
   }
 };
 
+export type CommentAssetWriteOptions = Readonly<{
+  /** Allow replacing a generated asset; false refuses an existing file. */
+  overwrite?: boolean;
+}>;
+
+export const existingAssetBytes = async (
+  paths: CommentsPaths,
+  filename: string,
+): Promise<CommentsResult<Option.Option<Buffer>>> => {
+  const resolved = commentAssetPath(paths, filename);
+  if (Either.isLeft(resolved)) return Either.left(resolved.left);
+  try {
+    return commentSuccess(Option.some(await readFile(resolved.right)));
+  } catch (cause) {
+    if (isMissing(cause)) return commentSuccess(Option.none());
+    return commentFailure(
+      "internal",
+      `Cannot read comment asset '${filename}': ${String(cause)}`,
+      "Check filesystem permissions for the comments assets directory, then retry.",
+      undefined,
+      cause,
+    );
+  }
+};
+
+export const removeCommentAsset = async (
+  paths: CommentsPaths,
+  filename: string,
+): Promise<CommentsResult<void>> => {
+  const resolved = commentAssetPath(paths, filename);
+  if (Either.isLeft(resolved)) return Either.left(resolved.left);
+  try {
+    await unlink(resolved.right);
+    return commentSuccess(undefined);
+  } catch (cause) {
+    if (isMissing(cause)) return commentSuccess(undefined);
+    return commentFailure(
+      "internal",
+      `Cannot remove comment asset '${filename}': ${String(cause)}`,
+      "Check filesystem permissions for the comments assets directory, then retry.",
+      undefined,
+      cause,
+    );
+  }
+};
+
 export const writeCommentAsset = async (
   paths: CommentsPaths,
   filename: string,
   contents: Uint8Array,
+  options: CommentAssetWriteOptions = {},
 ): Promise<string> => {
   const resolved = commentAssetPath(paths, filename);
   if (Either.isLeft(resolved)) throw resolved.left;
   await mkdir(paths.assetsDir, { recursive: true });
+  const overwrite = options.overwrite ?? true;
   await guardedWriteFile(resolved.right, contents, {
     protect: [paths.planPath, paths.sidecarPath],
-    overwrite: true,
+    overwrite,
   });
   return resolved.right;
 };

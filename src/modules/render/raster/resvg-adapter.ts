@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fitRasterToWidth } from "../render-options.js";
+import { fitRasterToWidth, fitRasterViewport } from "../render-options.js";
 
 export type RasterizationConfigError = Error & { readonly kind: "config" };
 export type RasterizationInfraError = Error & {
@@ -59,22 +59,19 @@ const viewBoxSize = (
   return { width, height };
 };
 
-/**
- * Rasterizes the exact generated SVG to PNG at a fixed pixel width, fully
- * offline: only the bundled font files are loaded, and the resvg import lives
- * at this rasterization edge alone.
- */
-export const renderPng = async (
+type RasterFit = Readonly<
+  { mode: "width"; value: number } | { mode: "original" }
+>;
+
+const rasterize = async (
   svg: string,
-  requestedWidth: number,
+  fitTo: RasterFit,
+  expected: Readonly<{ width: number; height: number }>,
 ): Promise<RasterizedImage> => {
-  const size = viewBoxSize(svg);
-  const fitted = fitRasterToWidth(size.width, size.height, requestedWidth);
-  if (!fitted.ok) throw configError(fitted.reason);
   try {
     const { Resvg } = await import("@resvg/resvg-js");
     const resvg = new Resvg(svg, {
-      fitTo: { mode: "width", value: requestedWidth },
+      fitTo,
       font: {
         fontFiles: [...bundledFontFiles()],
         loadSystemFonts: false,
@@ -88,9 +85,9 @@ export const renderPng = async (
       width: rendered.width,
       height: rendered.height,
     };
-    if (image.width !== fitted.width || image.height !== fitted.height)
+    if (image.width !== expected.width || image.height !== expected.height)
       throw infraError(
-        `Rasterized image is ${image.width}x${image.height} px although the bounded derivation promised ${fitted.width}x${fitted.height} px.`,
+        `Rasterized image is ${image.width}x${image.height} px although the bounded derivation promised ${expected.width}x${expected.height} px.`,
         undefined,
       );
     return image;
@@ -101,4 +98,34 @@ export const renderPng = async (
       cause,
     );
   }
+};
+
+/**
+ * Rasterizes the exact generated SVG to PNG at a fixed pixel width, fully
+ * offline: only the bundled font files are loaded, and the resvg import lives
+ * at this rasterization edge alone.
+ */
+export const renderPng = async (
+  svg: string,
+  requestedWidth: number,
+): Promise<RasterizedImage> => {
+  const size = viewBoxSize(svg);
+  const fitted = fitRasterToWidth(size.width, size.height, requestedWidth);
+  if (!fitted.ok) throw configError(fitted.reason);
+  return rasterize(svg, { mode: "width", value: requestedWidth }, fitted);
+};
+
+/**
+ * Rasterizes an exact-crop SVG at explicit bounded pixel dimensions declared by
+ * its root `width`/`height` attributes, for aspects whose derived height cannot
+ * stay inside the raster guards.
+ */
+export const renderPngViewport = async (
+  svg: string,
+  width: number,
+  height: number,
+): Promise<RasterizedImage> => {
+  const fitted = fitRasterViewport(width, height);
+  if (!fitted.ok) throw configError(fitted.reason);
+  return rasterize(svg, { mode: "original" }, fitted);
 };

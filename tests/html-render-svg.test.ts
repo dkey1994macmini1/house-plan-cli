@@ -1,15 +1,51 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Either from "effect/Either";
-import { afterEach, describe, expect, it } from "vitest";
+import * as Option from "effect/Option";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const rasterizedSvgs = vi.hoisted(() => [] as string[]);
+vi.mock(
+  "../src/modules/render/raster/resvg-adapter.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../src/modules/render/raster/resvg-adapter.js")
+      >();
+    return {
+      ...actual,
+      renderPng: async (svg: string, width: number) => {
+        rasterizedSvgs.push(svg);
+        return actual.renderPng(svg, width);
+      },
+      renderPngViewport: async (svg: string, width: number, height: number) => {
+        rasterizedSvgs.push(svg);
+        return actual.renderPngViewport(svg, width, height);
+      },
+    };
+  },
+);
+
+import { AreaDrawing } from "../src/modules/comments/area-drawing.js";
+import {
+  areaStrokeAttributes,
+  renderAnnotatedAreaPng,
+  renderAnnotatedAreaSvg,
+} from "../src/modules/comments/area-note-renderer.js";
 import { commentsPathsFor } from "../src/modules/comments/index.js";
 import {
   commentAssetPath,
+  existingAssetBytes,
   writeCommentAsset,
 } from "../src/modules/comments/store.js";
-import type { HousePlan, Storey } from "../src/modules/plan/index.js";
+import {
+  apply,
+  emptyPlan,
+  type HousePlan,
+  type Storey,
+} from "../src/modules/plan/index.js";
 import { ArtifactSafetyError } from "../src/modules/render/artifact-fs.js";
 import {
   cropBoundsFor,
@@ -503,12 +539,21 @@ describe("deterministic cropped PNG renderer", () => {
       true,
     );
     expect(Either.isLeft(commentAssetPath(paths, "shot.svg"))).toBe(true);
+    expect(Either.isLeft(await existingAssetBytes(paths, "../plan.png"))).toBe(
+      true,
+    );
     const written = await writeCommentAsset(
       paths,
       "context-thread.png",
       Buffer.from("89504e470d0a1a0a", "hex"),
     );
     expect(written).toBe(join(paths.assetsDir, "context-thread.png"));
+    const existing = await existingAssetBytes(paths, "context-thread.png");
+    expect(Either.isRight(existing) && Option.isSome(existing.right)).toBe(
+      true,
+    );
+    const missing = await existingAssetBytes(paths, "absent.png");
+    expect(Either.isRight(missing) && Option.isNone(missing.right)).toBe(true);
     const colliding = {
       planPath: join(paths.assetsDir, "shot.png"),
       sidecarPath: join(directory, "plan.houseplan.json.comments.json"),
@@ -517,5 +562,238 @@ describe("deterministic cropped PNG renderer", () => {
     await expect(
       writeCommentAsset(colliding, "shot.png", Buffer.from("x")),
     ).rejects.toBeInstanceOf(ArtifactSafetyError);
+    const preserved = await writeCommentAsset(
+      paths,
+      "note-preserved-abc.png",
+      Buffer.from("one"),
+      { overwrite: false },
+    );
+    await expect(
+      writeCommentAsset(paths, "note-preserved-abc.png", Buffer.from("one"), {
+        overwrite: false,
+      }),
+    ).rejects.toMatchObject({ kind: "output-exists" });
+    await expect(
+      writeCommentAsset(paths, "note-preserved-abc.png", Buffer.from("two"), {
+        overwrite: false,
+      }),
+    ).rejects.toMatchObject({ kind: "output-exists" });
+    expect((await readFile(preserved)).toString()).toBe("one");
+    await writeCommentAsset(
+      paths,
+      "note-preserved-abc.png",
+      Buffer.from("two"),
+    );
+    expect((await readFile(preserved)).toString()).toBe("two");
   });
+});
+
+describe("annotated area note PNG renderer", () => {
+  const plan = groundPlan();
+  const storey = plan.storeys[0];
+  if (!storey) throw new Error("fixture storey missing");
+  const boundsCm = { x: 100, y: 100, width: 200, height: 150 };
+  const areaDrawing = (payload: unknown): AreaDrawing => {
+    const parsed = AreaDrawing.fromUnknown(payload);
+    if (Either.isLeft(parsed)) throw new Error("fixture area drawing invalid");
+    return parsed.right;
+  };
+  const drawing = areaDrawing({
+    strokes: [
+      {
+        points: [
+          { x: 120, y: 130 },
+          { x: 170, y: 160 },
+          { x: 220, y: 190 },
+        ],
+      },
+    ],
+  });
+  const renderNotePng = async (
+    ...args: Parameters<typeof renderAnnotatedAreaPng>
+  ) => {
+    const rendered = await renderAnnotatedAreaPng(...args);
+    if (Either.isLeft(rendered)) throw new Error(rendered.left.message);
+    return rendered.right;
+  };
+
+  it("renders an exact boundsCm cropped SVG with perfect-freehand stroke paths and no highlight box", () => {
+    const annotated = renderAnnotatedAreaSvg(plan, storey, boundsCm, drawing);
+    expect(annotated.svg).toContain('viewBox="100 -250 200 150"');
+    expect(annotated.svg).not.toContain("selection-highlight");
+    expect(annotated.svg).toContain('class="area-stroke"');
+    expect(annotated.svg).toMatch(/<path class="area-stroke" d="M[^"]+"/);
+    expect(annotated.svg).toContain('fill="#E67E22"');
+    expect(annotated.svg).toContain(
+      `fill-rule="${areaStrokeAttributes.fillRule}"`,
+    );
+    expect(annotated.svg).toContain('<g id="floors">');
+    expect(annotated.svg).toContain('class="face-floor"');
+    expect(annotated.svg).toContain('<g id="walls">');
+    expect(annotated.svg).toContain('<g id="room-labels">');
+    expect(annotated.svg).toContain(">living<");
+    const empty = renderAnnotatedAreaSvg(
+      plan,
+      storey,
+      boundsCm,
+      areaDrawing({ strokes: [] }),
+    );
+    expect(empty.svg).toContain('viewBox="100 -250 200 150"');
+    expect(empty.svg).not.toContain("area-stroke");
+    expect(empty.svg).not.toContain("area-drawing");
+    expect(empty.svg).toContain('<g id="floors">');
+    expect(empty.svg).toContain(">living<");
+  });
+
+  it("keeps cropped plan geometry visible in annotated PNG content", async () => {
+    const emptyApplied = apply(emptyPlan(), 0, [
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+    ]);
+    if ("ok" in emptyApplied) throw new Error("fixture empty plan failed");
+    const emptyStorey = emptyApplied.storeys[0];
+    if (!emptyStorey) throw new Error("fixture empty storey missing");
+    const withGeometry = await renderNotePng(
+      plan,
+      storey.levelId,
+      boundsCm,
+      areaDrawing({ strokes: [] }),
+    );
+    const withoutGeometry = await renderNotePng(
+      emptyApplied,
+      emptyStorey.levelId,
+      boundsCm,
+      areaDrawing({ strokes: [] }),
+    );
+    expect(withGeometry.bytes.equals(withoutGeometry.bytes)).toBe(false);
+  });
+
+  it("rasterizes deterministic annotated PNGs for exact bounds and clean previews when there are no strokes", async () => {
+    const first = await renderNotePng(plan, storey.levelId, boundsCm, drawing);
+    const second = await renderNotePng(plan, storey.levelId, boundsCm, drawing);
+    expect(first.bytes.equals(second.bytes)).toBe(true);
+    expect(first.bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(first.width).toBe(1200);
+    expect(first.height).toBe(900);
+    expect(first.bytes.readUInt32BE(16)).toBe(first.width);
+    expect(first.bytes.readUInt32BE(20)).toBe(first.height);
+
+    const clean = await renderNotePng(
+      plan,
+      storey.levelId,
+      boundsCm,
+      areaDrawing({ strokes: [] }),
+    );
+    expect(clean.bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(clean.bytes.equals(first.bytes)).toBe(false);
+    const other = await renderNotePng(
+      plan,
+      storey.levelId,
+      boundsCm,
+      areaDrawing({
+        strokes: [
+          {
+            points: [
+              { x: 260, y: 220 },
+              { x: 280, y: 230 },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(other.bytes.equals(first.bytes)).toBe(false);
+  });
+
+  it("rejects an unknown level id instead of silently rendering another storey", async () => {
+    const missing = await renderAnnotatedAreaPng(
+      plan,
+      "missing-level",
+      boundsCm,
+      drawing,
+    );
+    expect(Either.isLeft(missing)).toBe(true);
+    if (Either.isLeft(missing)) {
+      expect(missing.left.type).toBe("not_found");
+      expect(missing.left.message).toContain(
+        "Level id 'missing-level' no longer exists in the plan",
+      );
+    }
+  });
+
+  it("fits the raster width so narrow area bounds stay within the height guard", async () => {
+    const narrowBounds = { x: 100, y: 0, width: 20, height: 400 };
+    const image = await renderNotePng(
+      plan,
+      storey.levelId,
+      narrowBounds,
+      areaDrawing({ strokes: [] }),
+    );
+    expect(image.width).toBeLessThan(defaultCropWidth);
+    expect(image.width).toBeGreaterThan(0);
+    expect(image.height).toBeLessThanOrEqual(16384);
+    expect(image.bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(image.bytes.readUInt32BE(16)).toBe(image.width);
+    expect(image.bytes.readUInt32BE(20)).toBe(image.height);
+  });
+
+  it.each([
+    { x: 0, y: 0, width: 600, height: 0.1 },
+    { x: 0, y: 0, width: 1000, height: 0.1 },
+    { x: 0, y: 0, width: 2000, height: 0.1 },
+    { x: 100, y: 0, width: 0.1, height: 2000 },
+  ])(
+    "rasterizes extreme thin area bounds $width x $height cm without a degenerate target",
+    async ({ x, y, width, height }) => {
+      const thinBounds = { x, y, width, height };
+      const image = await renderNotePng(
+        plan,
+        storey.levelId,
+        thinBounds,
+        areaDrawing({ strokes: [] }),
+      );
+      expect(image.bytes.subarray(0, 8).toString("hex")).toBe(
+        "89504e470d0a1a0a",
+      );
+      expect(image.width).toBeGreaterThan(0);
+      expect(image.width).toBeLessThanOrEqual(8192);
+      expect(image.height).toBeGreaterThanOrEqual(1);
+      expect(image.height).toBeLessThanOrEqual(16384);
+      expect(image.bytes.readUInt32BE(16)).toBe(image.width);
+      expect(image.bytes.readUInt32BE(20)).toBe(image.height);
+    },
+    20000,
+  );
+
+  it.each([
+    {
+      bounds: { x: 100, y: 0, width: 0.1, height: 2000 },
+      viewBox: "100 -2000 0.1 2000",
+      size: { width: 1, height: 16384 },
+    },
+    {
+      bounds: { x: 0, y: 0, width: 100000, height: 0.1 },
+      viewBox: "0 -0.1 100000 0.1",
+      size: { width: 8192, height: 1 },
+    },
+  ])(
+    "keeps the exact boundsCm crop viewBox for extreme aspect area notes $bounds.width x $bounds.height cm",
+    async ({ bounds, viewBox, size }) => {
+      rasterizedSvgs.length = 0;
+      const image = await renderNotePng(
+        plan,
+        storey.levelId,
+        bounds,
+        areaDrawing({ strokes: [] }),
+      );
+      expect(rasterizedSvgs).toHaveLength(1);
+      expect(rasterizedSvgs[0]).toContain(`viewBox="${viewBox}"`);
+      expect(image.width).toBe(size.width);
+      expect(image.height).toBe(size.height);
+      expect(image.bytes.subarray(0, 8).toString("hex")).toBe(
+        "89504e470d0a1a0a",
+      );
+      expect(image.bytes.readUInt32BE(16)).toBe(size.width);
+      expect(image.bytes.readUInt32BE(20)).toBe(size.height);
+    },
+    20000,
+  );
 });

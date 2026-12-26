@@ -25,6 +25,8 @@ import {
   type WebhookConfig,
 } from "./model.js";
 import {
+  type AreaDrawingPayload,
+  AreaDrawingSchema,
   CommentAuthorSchema,
   CommentEntityKindSchema,
   PlanCommentTargetSchema,
@@ -151,6 +153,7 @@ const CreateRequestSchema = Schema.Struct({
   target: TargetInputSchema,
   text: Schema.optionalWith(Schema.String, { default: () => "" }),
   author: Schema.optionalWith(CommentAuthorSchema, { exact: true }),
+  drawing: Schema.optionalWith(AreaDrawingSchema, { exact: true }),
 });
 
 const ReplyRequestSchema = Schema.Struct({
@@ -484,6 +487,11 @@ const authorProperty = (
 ): Readonly<{ author?: CommentAuthor }> =>
   author === undefined ? {} : { author };
 
+const drawingProperty = (
+  drawing: AreaDrawingPayload | undefined,
+): Readonly<{ drawing?: AreaDrawingPayload }> =>
+  drawing === undefined ? {} : { drawing };
+
 const actorProperty = (
   actor: CommentAuthor | undefined,
 ): Readonly<{ actor?: CommentAuthor }> =>
@@ -531,6 +539,7 @@ const createCommentResponse = async (
         target: body.target,
         text: body.text,
         ...authorProperty(body.author),
+        ...drawingProperty(body.drawing),
       },
       undefined,
       runtime.requireWatcher,
@@ -981,7 +990,7 @@ const postCommentsResponse = async (
       errorEnvelope(
         "invalid_input",
         `Request body does not match the comments API schema: ${String(decoded.left)}`,
-        "Send { action: 'create' | 'reply' | 'approve' | 'reject' | 'resolve' | 'reopen', ... } with valid target, ids and author.",
+        "Send { action: 'create' | 'reply' | 'approve' | 'reject' | 'resolve' | 'reopen', ... } with valid target, ids, author and bounded area drawing strokes.",
       ),
     );
     return;

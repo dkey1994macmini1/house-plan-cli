@@ -1,4 +1,5 @@
 import * as Either from "effect/Either";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { OperationSchema } from "../plan/index.js";
 
@@ -10,9 +11,74 @@ const GridCentimetre = Schema.Number.pipe(
   ),
 );
 
+export const attachmentFilenamePattern = /^[A-Za-z0-9._-]+\.png$/u;
+
+export const isAttachmentFilename = (value: string): boolean =>
+  attachmentFilenamePattern.test(value);
+
 const PreviewFilenameSchema = Schema.String.pipe(
-  Schema.pattern(/^[A-Za-z0-9._-]+\.png$/u),
+  Schema.pattern(attachmentFilenamePattern),
 );
+
+const FiniteDrawingCoordinate = Schema.Number.pipe(
+  Schema.filter((value) =>
+    Number.isFinite(value) ? undefined : "must be a finite number",
+  ),
+);
+
+export const maxAreaDrawingStrokes = 100;
+export const maxAreaDrawingPoints = 2000;
+
+export const DrawingPointSchema = Schema.Struct({
+  x: FiniteDrawingCoordinate,
+  y: FiniteDrawingCoordinate,
+});
+export interface DrawingPoint
+  extends Schema.Schema.Type<typeof DrawingPointSchema> {}
+
+export const DrawingStrokeSchema = Schema.Struct({
+  points: Schema.Array(DrawingPointSchema).pipe(Schema.minItems(1)),
+});
+export interface DrawingStroke
+  extends Schema.Schema.Type<typeof DrawingStrokeSchema> {}
+
+const areaDrawingLimitProblem = (
+  drawing: Readonly<{
+    strokes: readonly Readonly<{ points: readonly unknown[] }>[];
+  }>,
+): Option.Option<string> => {
+  if (drawing.strokes.length > maxAreaDrawingStrokes)
+    return Option.some(`must contain at most ${maxAreaDrawingStrokes} strokes`);
+  const points = drawing.strokes.reduce(
+    (total, stroke) => total + stroke.points.length,
+    0,
+  );
+  if (points > maxAreaDrawingPoints)
+    return Option.some(`must contain at most ${maxAreaDrawingPoints} points`);
+  return Option.none();
+};
+
+export const AreaDrawingSchema = Schema.Struct({
+  strokes: Schema.Array(DrawingStrokeSchema),
+}).pipe(
+  Schema.filter((drawing) =>
+    Option.getOrUndefined(areaDrawingLimitProblem(drawing)),
+  ),
+);
+export interface AreaDrawingPayload
+  extends Schema.Schema.Type<typeof AreaDrawingSchema> {}
+
+const errorText = (error: unknown): string => String(error);
+
+const decodeAreaDrawingEither = Schema.decodeUnknownEither(AreaDrawingSchema);
+export const decodeAreaDrawing = (
+  input: unknown,
+): Either.Either<AreaDrawingPayload, string> => {
+  const decoded = decodeAreaDrawingEither(input);
+  return Either.isLeft(decoded)
+    ? Either.left(errorText(decoded.left))
+    : Either.right(decoded.right);
+};
 
 const BoundsSchema = Schema.Struct({
   x: GridCentimetre,
@@ -122,6 +188,8 @@ export const CommentMessageSchema = Schema.Struct({
   createdAt: Schema.String,
   text: Schema.String,
   proposalId: Schema.optionalWith(ProposalIdSchema, { exact: true }),
+  attachment: Schema.optionalWith(PreviewFilenameSchema, { exact: true }),
+  drawing: Schema.optionalWith(AreaDrawingSchema, { exact: true }),
 });
 export interface CommentMessage
   extends Schema.Schema.Type<typeof CommentMessageSchema> {}
@@ -188,8 +256,6 @@ const decodeSidecar = Schema.decodeUnknownEither(CommentSidecarSchema);
 const decodeThreadArray = Schema.decodeUnknownEither(
   Schema.Array(CommentThreadSchema),
 );
-
-const errorText = (error: unknown): string => String(error);
 
 export const decodeCommentSidecar = (
   input: unknown,

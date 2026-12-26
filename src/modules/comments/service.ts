@@ -9,10 +9,18 @@ import {
   resolvePlan,
   validate,
 } from "../plan/index.js";
+import { ArtifactSafetyError } from "../render/artifact-fs.js";
 import { defaultCropWidth, renderCropPng } from "../render/crop-renderer.js";
 import { renderPng } from "../render/raster/resvg-adapter.js";
 import type { AreaMode, RenderStyle } from "../render/render-options.js";
 import { renderSvg } from "../render/svg-renderer.js";
+import { AreaDrawing } from "./area-drawing.js";
+import {
+  type AreaNoteAssetPorts,
+  type AreaNoteAssetRequest,
+  AreaNoteAssets,
+} from "./area-note-assets.js";
+import { renderAnnotatedAreaPng } from "./area-note-renderer.js";
 import {
   appendReply,
   applyProposalChange,
@@ -50,9 +58,12 @@ import {
 import {
   assetFilenameFor,
   type CommentsPaths,
+  commentAssetPath,
   commentsPathsFor,
+  existingAssetBytes,
   loadPlanFile,
   loadSidecarFile,
+  removeCommentAsset,
   savePlanFile,
   saveSidecarFile,
   writeCommentAsset,
@@ -199,8 +210,80 @@ export type ListCommentsOptions = Readonly<{
   fields?: readonly CommentThreadField[];
 }>;
 
+type ListedCommentMessage = CommentMessage &
+  Readonly<{ attachmentPath?: string }>;
+
+type ListedResolvedThread = Omit<ResolvedThread, "messages"> &
+  Readonly<{ messages: readonly ListedCommentMessage[] }>;
+
+const messageWithAttachmentPath = (
+  paths: CommentsPaths,
+  message: CommentMessage,
+): ListedCommentMessage =>
+  message.attachment === undefined
+    ? message
+    : {
+        ...message,
+        attachmentPath: unwrap(commentAssetPath(paths, message.attachment)),
+      };
+
+const threadWithAttachmentPaths = (
+  paths: CommentsPaths,
+  thread: ResolvedThread,
+): ListedResolvedThread => ({
+  ...thread,
+  messages: thread.messages.map((message) =>
+    messageWithAttachmentPath(paths, message),
+  ),
+});
+
+const areaNoteRenderFailure = (cause: unknown): CommentsResult<never> =>
+  commentFailure(
+    "internal",
+    `Cannot render area note PNG: ${String(cause)}`,
+    "Check that the plan validates and that the comments assets directory is writable.",
+    undefined,
+    cause,
+  );
+
+const areaNoteAssetPorts = (
+  paths: CommentsPaths,
+  plan: HousePlan,
+): AreaNoteAssetPorts => ({
+  renderPng: async (request) => {
+    try {
+      const rendered = await renderAnnotatedAreaPng(
+        plan,
+        request.target.levelId,
+        request.target.boundsCm,
+        request.drawing,
+      );
+      return Either.map(rendered, (image) => image.bytes);
+    } catch (cause) {
+      return areaNoteRenderFailure(cause);
+    }
+  },
+  existingBytes: (filename) => existingAssetBytes(paths, filename),
+  writePng: async (asset) => {
+    try {
+      await writeCommentAsset(paths, asset.filename, asset.bytes, {
+        overwrite: false,
+      });
+      return commentSuccess(undefined);
+    } catch (cause) {
+      if (
+        cause instanceof ArtifactSafetyError &&
+        cause.kind === "output-exists"
+      )
+        return Either.left(asset.immutabilityConflictFailure());
+      return areaNoteRenderFailure(cause);
+    }
+  },
+  removePng: (filename) => removeCommentAsset(paths, filename),
+});
+
 export type ListedThreadView =
-  | ResolvedThread
+  | ListedResolvedThread
   | Readonly<Record<string, unknown>>;
 
 export type CommentsListView = Readonly<{
@@ -210,7 +293,7 @@ export type CommentsListView = Readonly<{
 }>;
 
 const projectThread = (
-  thread: ResolvedThread,
+  thread: ListedResolvedThread,
   fields: readonly CommentThreadField[] | undefined,
 ): ListedThreadView => {
   if (!fields) return thread;
@@ -240,9 +323,9 @@ export const listCommentsView = async (
   return {
     plan,
     sidecar,
-    threads: resolveThreads(plan, selectedThreads).map((thread) =>
-      projectThread(thread, options.fields),
-    ),
+    threads: resolveThreads(plan, selectedThreads)
+      .map((thread) => threadWithAttachmentPaths(paths, thread))
+      .map((thread) => projectThread(thread, options.fields)),
   };
 };
 
@@ -260,14 +343,36 @@ export const createCommentOnDisk = async (
 ): Promise<CreateCommentResult> => {
   const { plan, sidecar } = await loadBoth(paths);
   const created = unwrap(createThread(plan, sidecar, input, context));
-  await saveSidecarOrThrow(paths, created.sidecar, beforeCommit);
+  const areaNoteRequests: AreaNoteAssetRequest[] = [];
+  if (created.thread.target.kind === "area") {
+    areaNoteRequests.push({
+      threadId: created.thread.id,
+      messageId: created.message.id,
+      target: created.thread.target,
+      drawing: Option.getOrElse(created.drawing, () => AreaDrawing.empty()),
+    });
+  }
+  const attachments = unwrap(
+    await AreaNoteAssets.attach(
+      created.sidecar,
+      areaNoteRequests,
+      areaNoteAssetPorts(paths, plan),
+    ),
+  );
+  const finalThread =
+    attachments.sidecar.threads.find(
+      (candidate) => candidate.id === created.thread.id,
+    ) ?? created.thread;
+  await attachments.commitSidecar(() =>
+    saveSidecarOrThrow(paths, attachments.sidecar, beforeCommit),
+  );
   const webhookDelivery = await deliverEvent(
     paths,
-    created.sidecar,
+    attachments.sidecar,
     created.event,
   );
   return {
-    thread: resolveThread(plan, created.thread),
+    thread: resolveThread(plan, finalThread),
     event: created.event,
     webhookDelivery,
   };
@@ -622,14 +727,24 @@ export const importCommentsOnDisk = async (
   }
   const { plan, sidecar } = await loadBoth(paths);
   const imported = unwrap(importComments(plan, sidecar, raw, context));
-  await saveSidecarOrThrow(paths, imported.sidecar);
+  const attachments = unwrap(
+    await AreaNoteAssets.attach(
+      imported.sidecar,
+      imported.areaDrawings,
+      areaNoteAssetPorts(paths, plan),
+    ),
+  );
+  await attachments.commitSidecar(() =>
+    saveSidecarOrThrow(paths, attachments.sidecar),
+  );
+  const finalSidecar = attachments.sidecar;
   const webhookDeliveries: WebhookDelivery[] = [];
   for (const event of imported.events)
-    webhookDeliveries.push(await deliverEvent(paths, imported.sidecar, event));
+    webhookDeliveries.push(await deliverEvent(paths, finalSidecar, event));
   return {
     summary: imported.summary,
-    threads: resolveThreads(plan, imported.sidecar.threads),
-    eventSeq: imported.sidecar.eventSeq,
+    threads: resolveThreads(plan, finalSidecar.threads),
+    eventSeq: finalSidecar.eventSeq,
     webhookDeliveries,
   };
 };
@@ -647,6 +762,8 @@ export type ContextCommentResult = Readonly<{
   currentElements: readonly EntityHit[];
   messages: readonly CommentMessage[];
   thread: ResolvedThread;
+  annotatedPngPath?: string;
+  annotatedPngFile?: string;
 }>;
 
 const selectedBoundsForContext = (
@@ -720,6 +837,19 @@ export const contextCommentOnDisk = async (
   }
   const filename = assetFilenameFor("context", input.threadId);
   const pngPath = await writeCommentAsset(paths, filename, crop.bytes);
+  const annotatedAttachment = Option.flatMap(
+    Option.fromNullable(
+      resolved.messages.find((message) => message.attachment !== undefined),
+    ),
+    (message) => Option.fromNullable(message.attachment),
+  );
+  const annotated = Option.match(annotatedAttachment, {
+    onNone: () => ({}),
+    onSome: (attachment) => ({
+      annotatedPngFile: attachment,
+      annotatedPngPath: unwrap(commentAssetPath(paths, attachment)),
+    }),
+  });
   return {
     threadId: resolved.id,
     levelId: target.levelId,
@@ -733,6 +863,7 @@ export const contextCommentOnDisk = async (
     currentElements: target.kind === "area" ? target.currentElements : [],
     messages: resolved.messages,
     thread: resolved,
+    ...annotated,
   };
 };
 

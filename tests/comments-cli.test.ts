@@ -1,6 +1,13 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -473,6 +480,10 @@ describe("comments CLI end-to-end", () => {
       "plan-wide proposal",
     );
     expect(new Set(proposal.previewPaths).size).toBe(2);
+    for (const previewPath of proposal.previewPaths)
+      expect(previewPath).toMatch(
+        /^proposal-level-[A-Za-z0-9_-]+-[a-f0-9]{8}\.png$/u,
+      );
     expect(proposal.previewFiles).toHaveLength(2);
     for (const file of proposal.previewFiles)
       expect(pngDimensions(await readFile(file)).magic).toBe(
@@ -643,6 +654,10 @@ describe("comments CLI end-to-end", () => {
     });
     expect(proposed.thread.status).toBe("waiting_approval");
     expect(proposed.previewPaths).toHaveLength(2);
+    for (const previewPath of proposed.previewPaths)
+      expect(previewPath).toMatch(
+        /^proposal-(level|area)-[A-Za-z0-9_-]+-[a-f0-9]{8}\.png$/u,
+      );
     for (const file of proposed.previewFiles) {
       expect(existsSync(file)).toBe(true);
       expect(pngDimensions(await readFile(file)).magic).toBe(
@@ -1820,4 +1835,698 @@ describe("comments CLI watch and serve", () => {
       expect(commands).toContain(expected);
     expect(envelope.data.exitCodes["5"]).toContain("revision conflict");
   });
+});
+
+describe("comments area drawing CLI", () => {
+  const drawing = {
+    strokes: [
+      {
+        points: [
+          { x: 150, y: 140 },
+          { x: 220, y: 180 },
+          { x: 280, y: 210 },
+        ],
+      },
+    ],
+  };
+
+  const areaExportWithDrawing = async (
+    directory: string,
+    planPath: string,
+    levelId: string,
+    roomId: string,
+  ): Promise<string> => {
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelId,
+      roomId,
+    );
+    const exported = JSON.parse(await readFile(exportPath, "utf8")) as {
+      threads: Array<{ messages: Array<Record<string, unknown>> }>;
+    };
+    const message = exported.threads[0]?.messages[0];
+    if (message) message.drawing = drawing;
+    await writeFile(exportPath, JSON.stringify(exported), "utf8");
+    return exportPath;
+  };
+
+  it("rasterizes imported area drawings deterministically and exposes attachment paths in list and context", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-area-draw-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await areaExportWithDrawing(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const firstImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(firstImport.status, firstImport.stderr).toBe(0);
+    const paths = commentsPathsFor(planPath);
+    const sidecarPath = paths.sidecarPath;
+    const firstSidecar = JSON.parse(await readFile(sidecarPath, "utf8")) as {
+      threads: Array<{
+        id: string;
+        messages: Array<{
+          id: string;
+          attachment?: string;
+          drawing?: unknown;
+        }>;
+      }>;
+    };
+    const message = firstSidecar.threads[0]?.messages[0];
+    expect(message?.drawing).toEqual(drawing);
+    expect(message?.attachment).toMatch(
+      /^note-thread-1-msg-1-[a-f0-9]{16}\.png$/u,
+    );
+    const attachment = message?.attachment ?? "";
+    const attachmentPath = join(paths.assetsDir, attachment);
+    expect(existsSync(attachmentPath)).toBe(true);
+    const bytes = await readFile(attachmentPath);
+    expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(bytes.readUInt32BE(16)).toBe(1200);
+
+    const secondImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(secondImport.status, secondImport.stderr).toBe(0);
+    const reimportedSidecar = JSON.parse(
+      await readFile(sidecarPath, "utf8"),
+    ) as { threads: Array<{ messages: Array<{ attachment?: string }> }> };
+    expect(reimportedSidecar.threads[0]?.messages[0]?.attachment).toBe(
+      attachment,
+    );
+    expect((await readFile(attachmentPath)).equals(bytes)).toBe(true);
+
+    const listed = parseOk<{
+      threads: Array<{
+        messages: Array<{
+          attachment?: string;
+          attachmentPath?: string;
+          drawing?: unknown;
+        }>;
+      }>;
+    }>(await runCli("comments", "list", "--plan", planPath), "list");
+    expect(listed.threads[0]?.messages[0]).toMatchObject({
+      attachment,
+      attachmentPath,
+      drawing,
+    });
+    const projected = parseOk<{
+      threads: Array<{ messages: Array<{ attachmentPath?: string }> }>;
+    }>(
+      await runCli(
+        "comments",
+        "list",
+        "--plan",
+        planPath,
+        "--fields",
+        "id,messages",
+      ),
+      "list projected",
+    );
+    expect(projected.threads[0]?.messages[0]?.attachmentPath).toBe(
+      attachmentPath,
+    );
+
+    const context = parseOk<{
+      pngPath: string;
+      pngFile: string;
+      annotatedPngPath?: string;
+      annotatedPngFile?: string;
+    }>(
+      await runCli(
+        "comments",
+        "context",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "context",
+    );
+    expect(context.pngFile).toMatch(/^context-thread-1-[a-f0-9]{8}\.png$/);
+    expect(context.annotatedPngFile).toBe(attachment);
+    expect(context.annotatedPngPath).toBe(attachmentPath);
+    expect(existsSync(context.annotatedPngPath ?? "")).toBe(true);
+    expect(existsSync(context.pngPath)).toBe(true);
+  }, 20000);
+
+  it("does not rewrite saved area PNGs on empty or idempotent re-import after the plan changes", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-area-reimport-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await areaExportWithDrawing(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const firstImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(firstImport.status, firstImport.stderr).toBe(0);
+    const paths = commentsPathsFor(planPath);
+    const sidecar = JSON.parse(await readFile(paths.sidecarPath, "utf8")) as {
+      threads: Array<{ messages: Array<{ attachment?: string }> }>;
+    };
+    const attachment = sidecar.threads[0]?.messages[0]?.attachment ?? "";
+    const attachmentPath = join(paths.assetsDir, attachment);
+    const savedBytes = await readFile(attachmentPath);
+
+    const plan = JSON.parse(await readFile(planPath, "utf8")) as {
+      revision: number;
+    };
+    const opsPath = join(directory, "move-sofa.json");
+    await writeFile(
+      opsPath,
+      JSON.stringify([
+        {
+          kind: "object.upsert",
+          level: "ground",
+          entity: {
+            name: "sofa",
+            label: "Sofa",
+            center: { x: 200, y: 200 },
+            width: 220,
+            depth: 90,
+            rotation: 0,
+          },
+        },
+      ]),
+      "utf8",
+    );
+    const moved = await runCli(
+      "apply",
+      "--plan",
+      planPath,
+      "--input",
+      opsPath,
+      "--expected-revision",
+      String(plan.revision),
+    );
+    expect(moved.status, moved.stderr).toBe(0);
+
+    const emptyExportPath = join(directory, "empty-export.json");
+    await writeFile(
+      emptyExportPath,
+      JSON.stringify({ schemaVersion: 1, threads: [] }),
+      "utf8",
+    );
+    const emptyImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      emptyExportPath,
+    );
+    expect(emptyImport.status, emptyImport.stderr).toBe(0);
+    expect((await readFile(attachmentPath)).equals(savedBytes)).toBe(true);
+
+    const idempotentImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(idempotentImport.status, idempotentImport.stderr).toBe(0);
+    expect((await readFile(attachmentPath)).equals(savedBytes)).toBe(true);
+  }, 20000);
+
+  it("gives each imported area message its own saved PNG without rewriting an earlier message image after the plan changes", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-area-message-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await areaExportWithDrawing(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const firstImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(firstImport.status, firstImport.stderr).toBe(0);
+    const paths = commentsPathsFor(planPath);
+    const firstSidecar = JSON.parse(
+      await readFile(paths.sidecarPath, "utf8"),
+    ) as {
+      threads: Array<{ messages: Array<{ id: string; attachment?: string }> }>;
+    };
+    const firstMessage = firstSidecar.threads[0]?.messages[0];
+    const firstAttachment = firstMessage?.attachment ?? "";
+    const firstAssetPath = join(paths.assetsDir, firstAttachment);
+    const firstBytes = await readFile(firstAssetPath);
+
+    const plan = JSON.parse(await readFile(planPath, "utf8")) as {
+      revision: number;
+    };
+    const opsPath = join(directory, "move-sofa.json");
+    await writeFile(
+      opsPath,
+      JSON.stringify([
+        {
+          kind: "object.upsert",
+          level: "ground",
+          entity: {
+            name: "sofa",
+            label: "Sofa",
+            center: { x: 200, y: 200 },
+            width: 220,
+            depth: 90,
+            rotation: 0,
+          },
+        },
+      ]),
+      "utf8",
+    );
+    const moved = await runCli(
+      "apply",
+      "--plan",
+      planPath,
+      "--input",
+      opsPath,
+      "--expected-revision",
+      String(plan.revision),
+    );
+    expect(moved.status, moved.stderr).toBe(0);
+
+    const exported = JSON.parse(await readFile(exportPath, "utf8")) as {
+      threads: Array<{
+        updatedAt: string;
+        messages: Array<Record<string, unknown>>;
+      }>;
+    };
+    const exportedThread = exported.threads[0];
+    exportedThread?.messages.push({
+      id: "msg-2",
+      author: "agent",
+      createdAt: "2026-01-02T00:00:00.000Z",
+      text: "Same drawing on the changed plan",
+      drawing,
+    });
+    if (exportedThread) exportedThread.updatedAt = "2026-01-02T00:00:00.000Z";
+    const secondExportPath = join(directory, "second-message.json");
+    await writeFile(secondExportPath, JSON.stringify(exported), "utf8");
+    const secondImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      secondExportPath,
+    );
+    expect(secondImport.status, secondImport.stderr).toBe(0);
+
+    const secondSidecar = JSON.parse(
+      await readFile(paths.sidecarPath, "utf8"),
+    ) as {
+      threads: Array<{ messages: Array<{ id: string; attachment?: string }> }>;
+    };
+    const messages = secondSidecar.threads[0]?.messages ?? [];
+    expect(messages.map((message) => message.id)).toEqual(["msg-1", "msg-2"]);
+    const secondAttachment = messages[1]?.attachment ?? "";
+    expect(messages[0]?.attachment).toBe(firstAttachment);
+    expect(secondAttachment).not.toBe("");
+    expect(secondAttachment).not.toBe(firstAttachment);
+    expect((await readFile(firstAssetPath)).equals(firstBytes)).toBe(true);
+    const secondBytes = await readFile(join(paths.assetsDir, secondAttachment));
+    expect(secondBytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect(secondBytes.equals(firstBytes)).toBe(false);
+  }, 20000);
+
+  it("ignores client-supplied imported attachments and leaves existing saved assets untouched", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-area-attached-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await areaExportWithDrawing(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const firstImport = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(firstImport.status, firstImport.stderr).toBe(0);
+    const paths = commentsPathsFor(planPath);
+    const victimSidecar = JSON.parse(
+      await readFile(paths.sidecarPath, "utf8"),
+    ) as { threads: Array<{ messages: Array<{ attachment?: string }> }> };
+    const victimAttachment =
+      victimSidecar.threads[0]?.messages[0]?.attachment ?? "";
+    expect(victimAttachment).toMatch(/^note-/u);
+    const victimPath = join(paths.assetsDir, victimAttachment);
+    const victimBytes = await readFile(victimPath);
+    const assetsBefore = await readdir(paths.assetsDir);
+
+    const plan = JSON.parse(await readFile(planPath, "utf8")) as {
+      revision: number;
+    };
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const spoofPath = join(directory, "spoof.json");
+    await writeFile(
+      spoofPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        threads: [
+          {
+            id: "spoof-thread",
+            status: "open",
+            target: {
+              kind: "area",
+              levelId: levelIds.ground ?? "",
+              boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+              elements: [
+                { kind: "room", id: roomId, lastSeenName: "Old living" },
+              ],
+            },
+            messages: [
+              {
+                id: "spoof-message",
+                author: "owner",
+                createdAt: timestamp,
+                text: "Reference another thread's image",
+                attachment: victimAttachment,
+              },
+            ],
+            proposals: [],
+            planRevision: plan.revision,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const imported = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      spoofPath,
+    );
+    expect(imported.status, imported.stderr).toBe(0);
+    const sidecar = JSON.parse(await readFile(paths.sidecarPath, "utf8")) as {
+      threads: Array<{
+        id: string;
+        messages: Array<{ id: string; attachment?: string }>;
+      }>;
+    };
+    const spoofThread = sidecar.threads.find(
+      (thread) => thread.id === "spoof-thread",
+    );
+    expect(spoofThread?.messages[0]?.attachment).toBeUndefined();
+    expect(await readdir(paths.assetsDir)).toEqual(assetsBefore);
+    expect((await readFile(victimPath)).equals(victimBytes)).toBe(true);
+  }, 20000);
+
+  it("rejects imports that exceed the per-import area note raster limit without writing the sidecar", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-area-cap-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const plan = JSON.parse(await readFile(planPath, "utf8")) as {
+      revision: number;
+    };
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const threads = Array.from({ length: 101 }, (_, index) => ({
+      id: `cap-thread-${index}`,
+      status: "open",
+      target: {
+        kind: "area",
+        levelId: levelIds.ground ?? "",
+        boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        elements: [{ kind: "room", id: roomId, lastSeenName: "Old living" }],
+      },
+      messages: [
+        {
+          id: `cap-message-${index}`,
+          author: "owner",
+          createdAt: timestamp,
+          text: "Drawn note",
+          drawing: { strokes: [{ points: [{ x: 150, y: 150 }] }] },
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
+    const exportPath = join(directory, "many-areas.json");
+    await writeFile(
+      exportPath,
+      JSON.stringify({ schemaVersion: 1, threads }),
+      "utf8",
+    );
+    const refused = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(refused.status).toBe(2);
+    expect(parseError(refused, "over import cap").error.type).toBe(
+      "invalid_input",
+    );
+    const paths = commentsPathsFor(planPath);
+    expect(existsSync(paths.sidecarPath)).toBe(false);
+    expect(existsSync(paths.assetsDir)).toBe(false);
+  }, 20000);
+
+  it("rejects imported drawings outside area bounds or over the stroke and point caps", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-area-bad-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const exported = JSON.parse(await readFile(exportPath, "utf8")) as {
+      threads: Array<{ messages: Array<Record<string, unknown>> }>;
+    };
+    const message = exported.threads[0]?.messages[0];
+    if (message) {
+      message.drawing = {
+        strokes: [{ points: [{ x: 700, y: 140 }] }],
+      };
+    }
+    await writeFile(exportPath, JSON.stringify(exported), "utf8");
+    const outOfBounds = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(outOfBounds.status).toBe(2);
+    expect(parseError(outOfBounds, "out of bounds").error.type).toBe(
+      "invalid_input",
+    );
+    if (message) {
+      message.drawing = {
+        strokes: Array.from({ length: 101 }, () => ({
+          points: [{ x: 150, y: 150 }],
+        })),
+      };
+    }
+    await writeFile(exportPath, JSON.stringify(exported), "utf8");
+    const tooManyStrokes = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(tooManyStrokes.status).toBe(2);
+    expect(parseError(tooManyStrokes, "too many strokes").error.type).toBe(
+      "invalid_input",
+    );
+    if (message) {
+      message.drawing = {
+        strokes: [
+          {
+            points: Array.from({ length: 2001 }, () => ({ x: 150, y: 150 })),
+          },
+        ],
+      };
+    }
+    await writeFile(exportPath, JSON.stringify(exported), "utf8");
+    const tooManyPoints = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(tooManyPoints.status).toBe(2);
+    expect(parseError(tooManyPoints, "too many points").error.type).toBe(
+      "invalid_input",
+    );
+  }, 20000);
+
+  it("keeps legacy imported area notes without drawing or attachment unchanged", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-area-legacy-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    const imported = await runCli(
+      "comments",
+      "import",
+      "--plan",
+      planPath,
+      "--input",
+      exportPath,
+    );
+    expect(imported.status, imported.stderr).toBe(0);
+    const sidecar = JSON.parse(
+      await readFile(`${planPath}.comments.json`, "utf8"),
+    ) as { threads: Array<{ messages: Array<Record<string, unknown>> }> };
+    const message = sidecar.threads[0]?.messages[0] ?? {};
+    expect(message.attachment).toBeUndefined();
+    expect(message.drawing).toBeUndefined();
+    const context = parseOk<{ annotatedPngPath?: string }>(
+      await runCli(
+        "comments",
+        "context",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "legacy context",
+    );
+    expect(context.annotatedPngPath).toBeUndefined();
+  }, 20000);
+
+  it.each([
+    { x: 0, y: 0, width: 600, height: 0.1 },
+    { x: 0, y: 0, width: 2000, height: 0.1 },
+    { x: 0, y: 0, width: 100000, height: 0.1 },
+    { x: 100, y: 0, width: 0.1, height: 2000 },
+  ])(
+    "rasterizes imported thin $width x $height cm area notes into saved PNGs",
+    async ({ x, y, width, height }) => {
+      const directory = await makeTempDirectory("house-plan-cli-area-thin-");
+      const { planPath, levelIds } = await makePlan(
+        groundOperations(),
+        directory,
+      );
+      const plan = JSON.parse(await readFile(planPath, "utf8")) as {
+        revision: number;
+      };
+      const timestamp = "2026-01-01T00:00:00.000Z";
+      const exportPath = join(directory, "thin-area.json");
+      await writeFile(
+        exportPath,
+        JSON.stringify({
+          schemaVersion: 1,
+          threads: [
+            {
+              id: `thin-area-${width}x${height}`,
+              status: "open",
+              target: {
+                kind: "area",
+                levelId: levelIds.ground ?? "",
+                boundsCm: { x, y, width, height },
+                elements: [],
+              },
+              messages: [
+                {
+                  id: "thin-message",
+                  author: "owner",
+                  createdAt: timestamp,
+                  text: "Thin area",
+                  drawing: { strokes: [] },
+                },
+              ],
+              proposals: [],
+              planRevision: plan.revision,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            },
+          ],
+        }),
+        "utf8",
+      );
+      const imported = await runCli(
+        "comments",
+        "import",
+        "--plan",
+        planPath,
+        "--input",
+        exportPath,
+      );
+      expect(imported.status, imported.stderr).toBe(0);
+      const paths = commentsPathsFor(planPath);
+      const sidecar = JSON.parse(await readFile(paths.sidecarPath, "utf8")) as {
+        threads: Array<{ messages: Array<{ attachment?: string }> }>;
+      };
+      const attachment = sidecar.threads[0]?.messages[0]?.attachment ?? "";
+      expect(attachment).toMatch(/^note-.*-[a-f0-9]{16}\.png$/u);
+      const bytes = await readFile(join(paths.assetsDir, attachment));
+      expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect(bytes.readUInt32BE(16)).toBeGreaterThan(0);
+      expect(bytes.readUInt32BE(20)).toBeGreaterThanOrEqual(1);
+      expect(bytes.readUInt32BE(20)).toBeLessThanOrEqual(16384);
+    },
+    20000,
+  );
 });

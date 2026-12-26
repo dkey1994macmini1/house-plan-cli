@@ -24,6 +24,7 @@ export type {
   CommentSidecar,
   CommentTarget,
   CommentThread,
+  MessageId,
   ProposalId,
   TargetElement,
   ThreadId,
@@ -32,6 +33,12 @@ export type {
 } from "./schema.js";
 
 export const eventRingCapacity = 500;
+
+/** Safe filename segment shared by generated comment asset names. */
+export const assetFilenameSegment = (value: string): string => {
+  const safe = value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);
+  return safe.length > 0 ? safe : "item";
+};
 
 export const emptySidecar = (planRevision = 0): CommentSidecar => ({
   schemaVersion: 1,
