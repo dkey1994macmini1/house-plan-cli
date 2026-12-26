@@ -419,8 +419,11 @@ const viewerCoreScript = `
     threads: Array.isArray(state.threads) ? state.threads.slice() : [],
     eventSeq: state.eventSeq || 0,
     planRevision: state.planRevision || 0,
+    renderedPlanRevision: state.planRevision || 0,
     dirty: false
   };
+  var planRefreshPending = false;
+  var planRefreshTriggered = false;
   var svgStates = {};
   var pendingTarget = null;
   var MOBILE_MEDIA_QUERY = "(max-width: 767px), (max-height: 500px)";
@@ -1391,6 +1394,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     noteOpen = false;
     pendingTarget = null;
     resetAreaComposer();
+    maybeRefreshPlan();
     if (typeof popover.hidePopover === "function") {
       try { popover.hidePopover(); } catch (error) { warnIgnored("popover hide", error); popover.removeAttribute("open"); }
     } else {
@@ -1508,12 +1512,29 @@ const viewerThreadScript = `  var decisionInFlight = false;
     clearErrorBanner();
     return data;
   }
+  function planRefreshBlocked(){
+    if (noteOpen || noteInFlight || replyInFlight || decisionInFlight || versionSaving || versionReverting) return true;
+    if (popoverText && popoverText.value && popoverText.value.trim().length > 0) return true;
+    var reply = document.getElementById("reply-input");
+    if (reply && reply.value && reply.value.trim().length > 0) return true;
+    return false;
+  }
+  function maybeRefreshPlan(){
+    if (!planRefreshPending || planRefreshTriggered) return;
+    if (planRefreshBlocked()) return;
+    planRefreshTriggered = true;
+    if (window.location && typeof window.location.reload === "function") window.location.reload();
+  }
   function applyThreadState(data, force){
     if (!data) return;
     if (typeof data.planRevision === "number") {
       app.planRevision = data.planRevision;
       state.planRevision = data.planRevision;
       updateLevelSummary();
+      if (data.planRevision > app.renderedPlanRevision) {
+        planRefreshPending = true;
+        maybeRefreshPlan();
+      }
     }
     if (typeof data.watcherConnected === "boolean") showWatcherPresence(data.watcherConnected);
     var deliveryBefore = deliveryText();

@@ -1,5 +1,5 @@
 import { basename, join } from "node:path";
-import type { Diagnostic, HousePlan } from "../plan/model.js";
+import type { HousePlan } from "../plan/model.js";
 import { validate } from "../plan/validation.js";
 import {
   guardedWriteFile,
@@ -8,9 +8,12 @@ import {
 } from "./artifact-fs.js";
 import type { RasterizationConfigError } from "./raster/resvg-adapter.js";
 import { renderPng } from "./raster/resvg-adapter.js";
+import { PlanValidationError, UnknownLevelError } from "./render-errors.js";
 import type { RenderSettings } from "./render-options.js";
 import { defaultPngWidth } from "./render-options.js";
 import { renderSvg, renderVisualizeFragment } from "./svg-renderer.js";
+
+export { PlanValidationError, UnknownLevelError } from "./render-errors.js";
 
 export type RenderedLevel = Readonly<{
   level: string;
@@ -34,20 +37,6 @@ const findStorey = (plan: HousePlan, levelName: string) => {
     ? plan.storeys.find((candidate) => candidate.levelId === level.id)
     : undefined;
 };
-
-export class PlanValidationError extends Error {
-  constructor(readonly diagnostics: readonly Diagnostic[]) {
-    super(JSON.stringify(diagnostics));
-    this.name = "PlanValidationError";
-  }
-}
-
-export class UnknownLevelError extends Error {
-  constructor(readonly level: string) {
-    super(`Unknown level '${level}'`);
-    this.name = "UnknownLevelError";
-  }
-}
 
 const assertNoDiagnostics = (plan: HousePlan, allowInvalid = false): void => {
   const diagnostics = validate(plan);

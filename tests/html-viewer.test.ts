@@ -3207,6 +3207,63 @@ describe("served approval delivery and watcher acknowledgement", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
   };
 
+  it("reloads the served viewer when polling reports a newer plan revision", async () => {
+    const plan = groundPlan();
+    let reloads = 0;
+    const tasks: Array<() => void> = [];
+    runViewerScript({
+      plan,
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      reloadPage: () => {
+        reloads += 1;
+      },
+      fetch: async () =>
+        Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision + 1,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        }),
+    });
+    await tick();
+    expect(reloads).toBe(1);
+  });
+
+  it("defers the plan refresh while a note draft is open and reloads after it closes", async () => {
+    const plan = groundPlan();
+    let reloads = 0;
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      reloadPage: () => {
+        reloads += 1;
+      },
+      fetch: async () =>
+        Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision + 1,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        }),
+    });
+    browser.getElement("new-note").click();
+    await tick();
+    expect(reloads).toBe(0);
+    browser.getElement("popover-cancel").click();
+    expect(reloads).toBe(1);
+  });
+
   it("refreshes the live plan revision from polling and mutation responses before approving", async () => {
     const plan = groundPlan();
     const rev2 = plan.revision + 1;
