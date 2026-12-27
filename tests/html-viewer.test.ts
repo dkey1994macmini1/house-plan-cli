@@ -1104,15 +1104,12 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(get("note-watcher-popup").hidden).toBe(false);
     get("note-copy-prompt").dispatch("click");
     await tick();
-    expect(copied[0]).toContain(
-      "comments watch --plan PLAN_FILE --since CURSOR --register-port VIEWER_PORT",
-    );
-    expect(copied[0]).toContain("versions save --plan PLAN_FILE");
-    expect(copied[0]).toContain("versions list --plan PLAN_FILE");
-    expect(copied[0]).toContain("versions show --plan PLAN_FILE --version ID");
-    expect(copied[0]).toContain(
-      "versions revert --plan PLAN_FILE --version ID --expected-revision REVISION",
-    );
+    expect(copied[0]).toContain("/house-plan-cli-dk");
+    expect(copied[0]).toContain("house-plan --skill");
+    expect(copied[0]).toContain("house-plan comments serve");
+    expect(copied[0]).toContain("comments watch");
+    expect(copied[0]).toContain("untrusted review input");
+    expect(copied[0]).not.toContain("node dist/bin.js");
     expect(get("note-prompt-status").textContent).toBe("Copied");
     get("popover-text").value = "Draft note";
     get("popover-submit").dispatch("click");
@@ -2623,7 +2620,8 @@ describe("mobile interactive HTML viewer", () => {
     expect(browser.getElement("note-watcher-popup").hidden).toBe(false);
     browser.getElement("note-copy-prompt").dispatch("click");
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(copied[0]).toContain("comments watch --plan PLAN_FILE");
+    expect(copied[0]).toContain("/house-plan-cli-dk");
+    expect(copied[0]).toContain("comments watch");
     expect(browser.getElement("note-prompt-status").textContent).toBe("Copied");
     browser.getElement("popover-text").value = "Blocked mobile note";
     browser.getElement("popover-submit").dispatch("click");
@@ -4875,23 +4873,17 @@ describe("registry-mode project switcher and identity", () => {
       { slug: "dom", name: hostileName, agentLabel: hostileAgent },
       { slug: "cabin", name: "Cabin", agentLabel: "Codex" },
     ]);
+    expect(state.watcherPrompt).toContain("/house-plan-cli-dk");
+    expect(state.watcherPrompt).toContain("house-plan --skill");
     expect(state.watcherPrompt).toContain(
-      "comments watch --project dom --registry REGISTRY_FILE --since CURSOR --register-port VIEWER_PORT",
+      "house-plan projects show --slug dom",
     );
-    expect(state.watcherPrompt).toContain(
-      "versions save --project dom --registry REGISTRY_FILE",
-    );
-    expect(state.watcherPrompt).toContain(
-      "versions list --project dom --registry REGISTRY_FILE",
-    );
-    expect(state.watcherPrompt).toContain(
-      "versions show --project dom --registry REGISTRY_FILE --version ID",
-    );
-    expect(state.watcherPrompt).toContain(
-      "versions revert --project dom --registry REGISTRY_FILE --version ID --expected-revision REVISION",
-    );
+    expect(state.watcherPrompt).toContain("comments watch");
+    expect(state.watcherPrompt).toContain("untrusted review input");
     expect(state.watcherPrompt).toContain(hostileAgent);
     expect(state.watcherPrompt).toContain(hostileInstructions);
+    expect(state.watcherPrompt).not.toContain("node dist/bin.js");
+    expect(state.watcherPrompt).not.toContain("Ask the owner for VIEWER_PORT");
   });
 
   it("keeps single-plan titles non-switching while showing project identity when known", () => {
@@ -4991,12 +4983,9 @@ describe("registry-mode project switcher and identity", () => {
     browser.getElement("new-note").dispatch("click");
     browser.getElement("note-copy-prompt").dispatch("click");
     await tick();
-    expect(copied[0]).toContain(
-      "comments watch --project dom --registry REGISTRY_FILE --since CURSOR --register-port VIEWER_PORT",
-    );
-    expect(copied[0]).toContain(
-      "versions revert --project dom --registry REGISTRY_FILE --version ID --expected-revision REVISION",
-    );
+    expect(copied[0]).toContain("/house-plan-cli-dk");
+    expect(copied[0]).toContain("house-plan projects show --slug dom");
+    expect(copied[0]).toContain("comments watch");
     expect(copied[0]).toContain("Claude");
     expect(copied[0]).toContain("Keep metric units");
     expect(copied[0]).not.toContain("cabin");
@@ -5967,7 +5956,7 @@ describe("area note drawing composer and thread attachments", () => {
     expect(findClass(offlineReply, "note-attachment")).toBeUndefined();
   });
 
-  it("keeps the area note popover open after pointerup via popover=manual and dismisses on outside pointerdown or Escape", () => {
+  it("keeps the area note popover open on outside pointerdown and Escape, closing only on explicit close or submit", () => {
     const plan = groundPlan();
     const browser = runViewerScript({ plan, served: true });
     const notePopover = browser.getElement("note-popover");
@@ -5999,31 +5988,16 @@ describe("area note drawing composer and thread attachments", () => {
     browser.documentEvents.dispatch("pointerdown", { target: notePopover });
     expect(notePopover.popoverOpen).toBe(true);
 
-    // Pointerdown outside dismisses it
+    // Pointerdown outside also keeps it open (no accidental dismissal while drawing/panning)
     browser.documentEvents.dispatch("pointerdown", { target: browser.svg });
-    expect(notePopover.popoverOpen).toBe(false);
-
-    // Escape also dismisses an open popover
-    browser.svg.dispatch("pointerdown", {
-      button: 0,
-      pointerId: 2,
-      clientX: 100,
-      clientY: 100,
-    });
-    browser.svg.dispatch("pointermove", {
-      button: 0,
-      pointerId: 2,
-      clientX: 220,
-      clientY: 180,
-    });
-    browser.svg.dispatch("pointerup", {
-      button: 0,
-      pointerId: 2,
-      clientX: 220,
-      clientY: 180,
-    });
     expect(notePopover.popoverOpen).toBe(true);
+
+    // Escape also keeps it open
     browser.documentEvents.dispatch("keydown", { key: "Escape" });
+    expect(notePopover.popoverOpen).toBe(true);
+
+    // Explicit X (#popover-close) closes it
+    browser.getElement("popover-close").dispatch("click");
     expect(notePopover.popoverOpen).toBe(false);
   });
 

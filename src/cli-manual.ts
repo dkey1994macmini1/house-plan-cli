@@ -61,9 +61,10 @@ house-plan render --plan plan.houseplan.json --format html --out viewer.html --o
 - Visually inspect rendered PNGs for label, header or margin collisions; green tests do not catch visual overlap.
 
 ### 5. Interactive comments, projects and versions
-Use \`--project SLUG [--registry FILE]\` (default registry: \`~/.local/share/house-plan/registry.json\`) or \`--plan FILE\`:
+Use \`--project SLUG [--registry FILE]\` (default registry: \`~/.local/share/house-plan/registry.json\`) or \`--plan FILE\` for \`comments *\` and \`versions *\`. Geometry commands (\`survey\`, \`report\`, \`apply\`, \`validate\`, \`render\`, \`transform\`) always require \`--plan FILE\` — discover \`paths.planPath\`, \`registryPath\`, and \`watcher.registerPort\` via \`projects show\`:
 \`\`\`sh
 house-plan projects list --fields slug,name,paths
+house-plan projects show --slug andrespol
 house-plan comments list --project andrespol --limit 20 --fields id,status,target
 house-plan comments context --project andrespol --thread THREAD_ID
 house-plan comments propose --project andrespol --thread THREAD_ID --input ops.json --expected-revision 5 --message "Summary"
@@ -76,7 +77,8 @@ house-plan comments resolve --project andrespol --thread THREAD_ID
   house-plan comments serve --registry ~/.local/share/house-plan/registry.json --port 4177
   house-plan comments watch --project andrespol --since 0 --register-port 4177
   \`\`\`
-  \`comments serve --registry\` auto-reloads \`registry.json\` on change without disconnecting active watchers.
+  \`comments serve --registry\` auto-reloads \`registry.json\` on change without disconnecting active watchers. Before starting \`comments watch\`, check \`comments list\` for open threads and initialize \`--since\` to \`data.eventSeq\` (or \`0\` for a new review); reconcile \`truncated: true\` batches with \`comments list\`. For turn-based agents, redirect \`comments watch\` stdout to a JSONL log in the background and block on a foreground waiter until a non-agent event arrives.
+- Review & proposal hygiene: inspect any \`attachmentPath\` sketch from \`comments context\`, verify \`validate.data.valid === true\` (zero warnings) and a rendered PNG preview before \`comments propose\`, and never approve proposals yourself or mutate the live plan without explicit owner approval.
 - Immutable snapshots & forward-revision reverts:
   \`\`\`sh
   house-plan versions save --project andrespol --label "Before kitchen changes"
