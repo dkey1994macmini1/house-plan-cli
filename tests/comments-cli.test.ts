@@ -603,7 +603,8 @@ describe("comments CLI end-to-end", () => {
     });
 
     const replied = parseOk<{
-      thread: { messages: Array<{ text: string; author: string }> };
+      thread: { id: string; status: string; messageCount: number };
+      message: { text: string; author: string };
       event: { type: string };
     }>(
       await runCli(
@@ -619,7 +620,12 @@ describe("comments CLI end-to-end", () => {
       "reply",
     );
     expect(replied.event.type).toBe("thread.replied");
-    expect(replied.thread.messages.at(-1)).toMatchObject({
+    expect(replied.thread).toMatchObject({
+      id: "thread-1",
+      status: "open",
+      messageCount: 2,
+    });
+    expect(replied.message).toMatchObject({
       author: "agent",
       text: "Sure, here is a proposal",
     });
@@ -1814,16 +1820,16 @@ describe("comments CLI watch and serve", () => {
       "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
     );
     for (const expected of [
-      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST]",
-      "comments context --plan FILE --thread ID [--comments FILE]",
-      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE]",
-      "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE]",
-      "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE]",
-      "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE]",
-      "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE]",
-      "comments resolve --plan FILE --thread ID [--comments FILE]",
-      "comments reopen --plan FILE --thread ID [--comments FILE]",
-      "comments import --plan FILE --input FILE [--comments FILE]",
+      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST] [--include-strokes]",
+      "comments context --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
+      "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE] [--include-strokes] [--full]",
+      "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
+      "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
+      "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE] [--include-strokes] [--full]",
+      "comments resolve --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments reopen --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments import --plan FILE --input FILE [--comments FILE] [--include-strokes]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
@@ -1945,6 +1951,23 @@ describe("comments area drawing CLI", () => {
     expect(listed.threads[0]?.messages[0]).toMatchObject({
       attachment,
       attachmentPath,
+      drawing: { strokeCount: 1, pointCount: 3 },
+    });
+    const listedWithStrokes = parseOk<{
+      threads: Array<{
+        messages: Array<{
+          attachment?: string;
+          attachmentPath?: string;
+          drawing?: unknown;
+        }>;
+      }>;
+    }>(
+      await runCli("comments", "list", "--plan", planPath, "--include-strokes"),
+      "list include strokes",
+    );
+    expect(listedWithStrokes.threads[0]?.messages[0]).toMatchObject({
+      attachment,
+      attachmentPath,
       drawing,
     });
     const projected = parseOk<{
@@ -1969,6 +1992,8 @@ describe("comments area drawing CLI", () => {
       pngFile: string;
       annotatedPngPath?: string;
       annotatedPngFile?: string;
+      messages: Array<{ drawing?: unknown }>;
+      thread: Record<string, unknown>;
     }>(
       await runCli(
         "comments",
@@ -1985,6 +2010,71 @@ describe("comments area drawing CLI", () => {
     expect(context.annotatedPngPath).toBe(attachmentPath);
     expect(existsSync(context.annotatedPngPath ?? "")).toBe(true);
     expect(existsSync(context.pngPath)).toBe(true);
+    expect(context.messages[0]?.drawing).toEqual({
+      strokeCount: 1,
+      pointCount: 3,
+    });
+    expect("messages" in context.thread).toBe(false);
+
+    const fullContext = parseOk<{
+      messages: Array<{ drawing?: unknown }>;
+      thread: { messages: Array<{ drawing?: unknown }> };
+    }>(
+      await runCli(
+        "comments",
+        "context",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+        "--full",
+        "--include-strokes",
+      ),
+      "context full include strokes",
+    );
+    expect(fullContext.messages[0]?.drawing).toEqual(drawing);
+    expect(fullContext.thread.messages[0]?.drawing).toEqual(drawing);
+
+    const compactReply = parseOk<{
+      thread: Record<string, unknown>;
+      message: { text: string };
+    }>(
+      await runCli(
+        "comments",
+        "reply",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+        "--message",
+        "Compact reply",
+      ),
+      "compact reply",
+    );
+    expect("messages" in compactReply.thread).toBe(false);
+    expect(compactReply.message.text).toBe("Compact reply");
+
+    const fullReply = parseOk<{
+      thread: { messages: Array<{ text: string; drawing?: unknown }> };
+    }>(
+      await runCli(
+        "comments",
+        "reply",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+        "--message",
+        "Full reply",
+        "--full",
+      ),
+      "full reply",
+    );
+    expect(fullReply.thread.messages.at(-1)?.text).toBe("Full reply");
+    expect(fullReply.thread.messages[0]?.drawing).toEqual({
+      strokeCount: 1,
+      pointCount: 3,
+    });
   }, 20000);
 
   it("does not rewrite saved area PNGs on empty or idempotent re-import after the plan changes", async () => {

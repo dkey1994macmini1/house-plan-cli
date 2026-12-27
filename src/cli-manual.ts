@@ -26,12 +26,12 @@ The plan JSON is authoritative; SVG, PNG and HTML are derived. Public coordinate
 \`\`\`sh
 house-plan init --out plan.houseplan.json
 house-plan survey --plan plan.houseplan.json
-house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0 --dry-run
+house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0 --dry-run --summary
 house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0
 house-plan validate --plan plan.houseplan.json
 \`\`\`
 - \`ops.json\` must be a JSON **array** of operations (no stdin \`-\`). Batch related changes into one revision.
-- Both \`apply --dry-run\` and \`apply\` include \`data.survey\`. On \`--dry-run\`, \`meta.revision\` is the unchanged on-disk revision — never pass \`data.plan.revision\` from a dry-run as the next \`--expected-revision\`.
+- Both \`apply --dry-run\` and \`apply\` include \`data.survey\`. Pass \`--summary\` to omit the full \`data.plan\` and \`--rooms r1,r2\` (also supported on \`survey\`) to restrict \`survey\` to specific rooms. On \`--dry-run\`, \`meta.revision\` is the unchanged on-disk revision — never pass \`data.plan.revision\` from a dry-run as the next \`--expected-revision\`.
 - Use \`survey\` to read rooms, areas, openings and connections. Use \`report\` only when an edit needs authored wall coordinates. Rectangular rooms also report \`netBoundsCm\` (clear interior between wall faces) and per-object \`footprintCm\` + \`gapsToRoomCm\` (0 = flush to that wall face) — read these instead of computing furniture centres by hand.
 
 ### 2. Mirror, rotate or translate a whole plan
@@ -61,7 +61,7 @@ house-plan render --plan plan.houseplan.json --format html --out viewer.html --o
 - Visually inspect rendered PNGs for label, header or margin collisions; green tests do not catch visual overlap.
 
 ### 5. Interactive comments, projects and versions
-Use \`--project SLUG [--registry FILE]\` (default registry: \`~/.local/share/house-plan/registry.json\`) or \`--plan FILE\` for \`comments *\` and \`versions *\`. Geometry commands (\`survey\`, \`report\`, \`apply\`, \`validate\`, \`render\`, \`transform\`) always require \`--plan FILE\` — discover \`paths.planPath\`, \`registryPath\`, and \`watcher.registerPort\` via \`projects show\`:
+Use \`--project SLUG [--registry FILE]\` (default registry: \`~/.local/share/house-plan/registry.json\`) or \`--plan FILE\` for \`comments *\`, \`versions *\`, \`survey\`, \`report\`, \`validate\`, and \`apply\`. \`render\` and \`transform\` require \`--plan FILE\` — discover \`paths.planPath\`, \`registryPath\`, and \`watcher.registerPort\` via \`projects show\`:
 \`\`\`sh
 house-plan projects list --fields slug,name,paths
 house-plan projects show --slug andrespol
@@ -77,9 +77,10 @@ house-plan comments resolve --project andrespol --thread THREAD_ID
   house-plan comments serve --registry ~/.local/share/house-plan/registry.json --port 4177
   house-plan comments watch --project andrespol --since 0 --register-port 4177
   \`\`\`
-  \`comments serve --registry\` auto-reloads \`registry.json\` on change without disconnecting active watchers. Before starting \`comments watch\`, check \`comments list\` for open threads and initialize \`--since\` to \`data.eventSeq\` (or \`0\` for a new review); reconcile \`truncated: true\` batches with \`comments list\`. For turn-based agents, redirect \`comments watch\` stdout to a JSONL log in the background and block on a foreground waiter until a non-agent event arrives.
-- Review & proposal hygiene: inspect any \`attachmentPath\` sketch from \`comments context\`, verify \`validate.data.valid === true\` (zero warnings) and a rendered PNG preview before \`comments propose\`, and never approve proposals yourself or mutate the live plan without explicit owner approval.
-- Immutable snapshots & forward-revision reverts:
+  \`comments serve --registry\` auto-reloads \`registry.json\` on change without disconnecting active watchers. Before starting \`comments watch\`, check \`comments list --fields id,status,target\` for open threads and initialize \`--since\` to \`data.eventSeq\` (or \`0\` for a new review); reconcile \`truncated: true\` batches with \`comments list\`. For turn-based agents, redirect \`comments watch\` stdout to a JSONL log in the background and block on a foreground waiter until a non-agent event arrives.
+- Compact output defaults: \`comments *\` replaces raw \`drawing.strokes\` with \`{ strokeCount, pointCount }\` (pass \`--include-strokes\` for raw coordinates), and mutation commands + \`comments context\` omit duplicated thread/operation payloads by default (pass \`--full\` if needed). Avoid unfiltered \`comments list\` for a known thread — use \`comments context --thread ID\` (or \`comments list --fields id,status,messages\` for plan-wide threads).
+- Review & proposal hygiene: inspect any \`annotatedPngPath\` sketch from \`comments context\`; when a request has trade-offs or structural constraints, \`comments reply\` with options before proposing; pre-check warnings and room clearances with \`apply --dry-run --summary --rooms ...\` when needed; \`comments propose\` validates and renders \`previewFiles\` automatically — inspect those PNGs rather than double-rendering before \`propose\`. Never approve proposals yourself or mutate the live plan without explicit owner approval; on \`proposal.approved\`, run \`comments apply-proposal\`, confirm \`validate\`, reply, resolve, and refresh other threads' pending proposals invalidated by the revision bump.
+- Immutable snapshots & forward-revision reverts (ask the owner before reverting; refused while pending or approved proposals exist):
   \`\`\`sh
   house-plan versions save --project andrespol --label "Before kitchen changes"
   house-plan versions list --project andrespol --limit 10 --fields id,label,planRevision

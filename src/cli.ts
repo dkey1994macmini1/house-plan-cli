@@ -23,6 +23,7 @@ import { agentSkillManual } from "./cli-manual.js";
 import type {
   CommentsPaths,
   CommentThreadField,
+  ListedThreadView,
   ServedProject,
   VersionsServicePort,
   WatchResult,
@@ -30,8 +31,11 @@ import type {
 import {
   type CommentAuthor,
   type CommentEventType,
+  type CommentMessage,
+  type CommentProposal,
   CommentsError,
   type CommentsErrorType,
+  type ResolvedThread,
 } from "./modules/comments/model.js";
 import { commentEventTypes } from "./modules/comments/schema.js";
 import { loadPlan, savePlan } from "./modules/filesystem/plan-file.js";
@@ -194,8 +198,114 @@ const revisionFlag = Options.integer("expected-revision").pipe(
   Options.optional,
 );
 const dryRunFlag = Options.boolean("dry-run").pipe(Options.withDefault(false));
+const summaryFlag = Options.boolean("summary").pipe(Options.withDefault(false));
+const roomsFlag = Options.text("rooms").pipe(Options.optional);
+const includeStrokesFlag = Options.boolean("include-strokes").pipe(
+  Options.withDefault(false),
+);
+const fullFlag = Options.boolean("full").pipe(Options.withDefault(false));
 
 const catalogFlag = Options.text("catalog").pipe(Options.optional);
+
+const parseRoomFilter = (
+  rooms: Option.Option<string>,
+): ReadonlySet<string> | undefined => {
+  if (Option.isNone(rooms)) return undefined;
+  const names = rooms.value
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+  return names.length > 0 ? new Set(names) : undefined;
+};
+
+const filterSurveyByRooms = (
+  survey: ReturnType<typeof surveyPlan>,
+  roomNames: ReadonlySet<string> | undefined,
+) => {
+  if (!roomNames) return survey;
+  return {
+    revision: survey.revision,
+    levels: survey.levels
+      .map((level) => ({
+        name: level.name,
+        elevationCm: level.elevationCm,
+        order: level.order,
+        rooms: level.rooms.filter((room) => roomNames.has(room.name)),
+      }))
+      .filter((level) => level.rooms.length > 0),
+  };
+};
+
+const summarizeDrawing = (drawing: NonNullable<CommentMessage["drawing"]>) => ({
+  strokeCount: drawing.strokes.length,
+  pointCount: drawing.strokes.reduce(
+    (total, stroke) => total + stroke.points.length,
+    0,
+  ),
+});
+
+const formatCommentMessage = <T extends CommentMessage>(
+  message: T,
+  includeStrokes: boolean,
+) => {
+  if (includeStrokes || message.drawing === undefined) return message;
+  return {
+    ...message,
+    drawing: summarizeDrawing(message.drawing),
+  };
+};
+
+const formatCommentThread = <
+  T extends Readonly<{ messages: readonly CommentMessage[] }>,
+>(
+  thread: T,
+  includeStrokes: boolean,
+) => ({
+  ...thread,
+  messages: thread.messages.map((message) =>
+    formatCommentMessage(message, includeStrokes),
+  ),
+});
+
+const formatListedThread = (
+  thread: ListedThreadView,
+  includeStrokes: boolean,
+): unknown => {
+  if (includeStrokes) return thread;
+  const candidate = thread as Readonly<{
+    messages?: readonly CommentMessage[];
+  }>;
+  if (!Array.isArray(candidate.messages)) return thread;
+  return {
+    ...thread,
+    messages: candidate.messages.map((message) =>
+      formatCommentMessage(message, false),
+    ),
+  };
+};
+
+const summarizeThread = (thread: ResolvedThread) => ({
+  id: thread.id,
+  status: thread.status,
+  planRevision: thread.planRevision,
+  messageCount: thread.messages.length,
+  proposalCount: thread.proposals.length,
+  updatedAt: thread.updatedAt,
+});
+
+const summarizeProposal = (proposal: CommentProposal) => ({
+  id: proposal.id,
+  status: proposal.status,
+  baseRevision: proposal.baseRevision,
+  ...(proposal.appliedRevision !== undefined
+    ? { appliedRevision: proposal.appliedRevision }
+    : {}),
+  message: proposal.message,
+  operationCount: proposal.operations.length,
+  previewPaths: proposal.previewPaths,
+  createdAt: proposal.createdAt,
+  updatedAt: proposal.updatedAt,
+});
 
 const furnitureCommandError = (error: FurnitureError) =>
   new CommandError({
@@ -252,19 +362,32 @@ const materializeFurniture = Effect.fn("Furniture.materializeBatch")(function* (
 });
 
 const applyHandler = ({
-  plan: planPath,
+  plan: planOpt,
+  project,
+  registry,
   input,
   expectedRevision,
   dryRun,
+  summary,
+  rooms,
   catalog,
 }: {
-  readonly plan: string;
+  readonly plan: Option.Option<string>;
+  readonly project: Option.Option<string>;
+  readonly registry: Option.Option<string>;
   readonly input: string;
   readonly expectedRevision: Option.Option<number>;
   readonly dryRun: boolean;
+  readonly summary: boolean;
+  readonly rooms: Option.Option<string>;
   readonly catalog: Option.Option<string>;
 }) =>
   Effect.gen(function* () {
+    const planPath = yield* resolvePlanPath({
+      plan: planOpt,
+      project,
+      registry,
+    });
     const rawOperations = yield* readOperations(input);
     const decoded = decodeApplyOperations(rawOperations);
     if (decoded._tag === "Left") {
@@ -339,22 +462,19 @@ const applyHandler = ({
       );
       return;
     }
+    const survey = filterSurveyByRooms(
+      surveyPlan(result),
+      parseRoomFilter(rooms),
+    );
+    const payload = summary
+      ? { revision: result.revision, valid: true, survey }
+      : { plan: result, survey };
     if (dryRun) {
-      yield* writeSuccess(
-        "plan.dry_run",
-        { plan: result, survey: surveyPlan(result) },
-        plan.revision,
-        diagnostics,
-      );
+      yield* writeSuccess("plan.dry_run", payload, plan.revision, diagnostics);
       return;
     }
     yield* savePlanToDisk(planPath, result);
-    yield* writeSuccess(
-      "plan.applied",
-      { plan: result, survey: surveyPlan(result) },
-      result.revision,
-      diagnostics,
-    );
+    yield* writeSuccess("plan.applied", payload, result.revision, diagnostics);
   });
 
 const transformHandler = ({
@@ -467,8 +587,17 @@ const transformHandler = ({
     );
   });
 
-const validateHandler = ({ plan: planPath }: { readonly plan: string }) =>
+const validateHandler = ({
+  plan: planOpt,
+  project,
+  registry,
+}: PlanSourceOptions) =>
   Effect.gen(function* () {
+    const planPath = yield* resolvePlanPath({
+      plan: planOpt,
+      project,
+      registry,
+    });
     const plan = yield* loadPlanFromDisk(planPath);
     const diagnostics = validate(plan);
     yield* writeSuccess(
@@ -479,8 +608,17 @@ const validateHandler = ({ plan: planPath }: { readonly plan: string }) =>
     );
   });
 
-const reportHandler = ({ plan: planPath }: { readonly plan: string }) =>
+const reportHandler = ({
+  plan: planOpt,
+  project,
+  registry,
+}: PlanSourceOptions) =>
   Effect.gen(function* () {
+    const planPath = yield* resolvePlanPath({
+      plan: planOpt,
+      project,
+      registry,
+    });
     const plan = yield* loadPlanFromDisk(planPath);
     const diagnostics = validate(plan);
     yield* writeSuccess(
@@ -494,11 +632,24 @@ const reportHandler = ({ plan: planPath }: { readonly plan: string }) =>
     );
   });
 
-const surveyHandler = ({ plan: planPath }: { readonly plan: string }) =>
+const surveyHandler = ({
+  plan: planOpt,
+  project,
+  registry,
+  rooms,
+}: PlanSourceOptions & { readonly rooms: Option.Option<string> }) =>
   Effect.gen(function* () {
+    const planPath = yield* resolvePlanPath({
+      plan: planOpt,
+      project,
+      registry,
+    });
     const plan = yield* loadPlanFromDisk(planPath);
     const diagnostics = validate(plan);
-    const survey = surveyPlan(plan);
+    const survey = filterSurveyByRooms(
+      surveyPlan(plan),
+      parseRoomFilter(rooms),
+    );
     yield* writeSuccess(
       "plan.survey",
       {
@@ -902,9 +1053,21 @@ const projectSourceOptions = {
   registry: registryFlag,
 } as const;
 
+const planSourceOptions = {
+  plan: planFlag,
+  project: projectFlag,
+  registry: registryFlag,
+} as const;
+
 type ProjectSourceOptions = Readonly<{
   plan: Option.Option<string>;
   comments: Option.Option<string>;
+  project: Option.Option<string>;
+  registry: Option.Option<string>;
+}>;
+
+type PlanSourceOptions = Readonly<{
+  plan: Option.Option<string>;
   project: Option.Option<string>;
   registry: Option.Option<string>;
 }>;
@@ -993,6 +1156,12 @@ const resolveProjectSource = Effect.fn("Projects.resolveSource")(function* (
   } satisfies ResolvedCommandProject;
 });
 
+const resolvePlanPath = (input: PlanSourceOptions) =>
+  resolveProjectSource({
+    ...input,
+    comments: Option.none(),
+  }).pipe(Effect.map((resolved) => resolved.paths.planPath));
+
 const versionsServiceForServer: VersionsServicePort = {
   list: async (paths) =>
     (await import("./modules/versions/index.js")).listVersionsOnDisk(paths),
@@ -1015,6 +1184,7 @@ const commentsListHandler = Effect.fn("Comments.list")(function* ({
   registry,
   limit,
   fields,
+  includeStrokes,
 }: {
   readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
@@ -1022,6 +1192,7 @@ const commentsListHandler = Effect.fn("Comments.list")(function* ({
   readonly registry: Option.Option<string>;
   readonly limit: Option.Option<number>;
   readonly fields: Option.Option<string>;
+  readonly includeStrokes: boolean;
 }) {
   const { commentsPaths: paths } = yield* resolveProjectSource({
     plan,
@@ -1050,7 +1221,9 @@ const commentsListHandler = Effect.fn("Comments.list")(function* ({
       eventSeq: listed.sidecar.eventSeq,
       sidecar: paths.sidecarPath,
       webhook: listed.sidecar.webhook ?? null,
-      threads: listed.threads,
+      threads: listed.threads.map((thread) =>
+        formatListedThread(thread, includeStrokes),
+      ),
     },
     listed.plan.revision,
   );
@@ -1062,12 +1235,16 @@ const commentsContextHandler = Effect.fn("Comments.context")(function* ({
   project,
   registry,
   thread,
+  includeStrokes,
+  full,
 }: {
   readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
   readonly project: Option.Option<string>;
   readonly registry: Option.Option<string>;
   readonly thread: string;
+  readonly includeStrokes: boolean;
+  readonly full: boolean;
 }) {
   const { commentsPaths: paths } = yield* resolveProjectSource({
     plan,
@@ -1079,7 +1256,37 @@ const commentsContextHandler = Effect.fn("Comments.context")(function* ({
   const result = yield* commentsEffect(() =>
     commentsApi.contextCommentOnDisk(paths, { threadId: thread }),
   );
-  yield* writeSuccess("comments.context", result);
+  const formattedMessages = result.messages.map((message) =>
+    formatCommentMessage(message, includeStrokes),
+  );
+  const payload = full
+    ? {
+        ...result,
+        messages: formattedMessages,
+        thread: formatCommentThread(result.thread, includeStrokes),
+      }
+    : {
+        threadId: result.threadId,
+        levelId: result.levelId,
+        pngPath: result.pngPath,
+        pngFile: result.pngFile,
+        pngWidth: result.pngWidth,
+        pngHeight: result.pngHeight,
+        boundsCm: result.boundsCm,
+        cropBoundsCm: result.cropBoundsCm,
+        elements: result.elements,
+        currentElements: result.currentElements,
+        messages: formattedMessages,
+        proposals: result.thread.proposals.map(summarizeProposal),
+        thread: summarizeThread(result.thread),
+        ...(result.annotatedPngPath !== undefined
+          ? { annotatedPngPath: result.annotatedPngPath }
+          : {}),
+        ...(result.annotatedPngFile !== undefined
+          ? { annotatedPngFile: result.annotatedPngFile }
+          : {}),
+      };
+  yield* writeSuccess("comments.context", payload);
 });
 
 const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
@@ -1090,6 +1297,8 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
   thread,
   message,
   author,
+  includeStrokes,
+  full,
 }: {
   readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
@@ -1098,6 +1307,8 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
   readonly thread: string;
   readonly message: string;
   readonly author: string;
+  readonly includeStrokes: boolean;
+  readonly full: boolean;
 }) {
   if (!isCommentAuthor(author)) {
     return yield* fail(
@@ -1123,7 +1334,21 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
       author,
     }),
   );
-  yield* writeSuccess("comments.replied", result);
+  const latestMessage = result.thread.messages.at(-1);
+  const payload = full
+    ? {
+        ...result,
+        thread: formatCommentThread(result.thread, includeStrokes),
+      }
+    : {
+        thread: summarizeThread(result.thread),
+        ...(latestMessage !== undefined
+          ? { message: formatCommentMessage(latestMessage, includeStrokes) }
+          : {}),
+        event: result.event,
+        webhookDelivery: result.webhookDelivery,
+      };
+  yield* writeSuccess("comments.replied", payload);
 });
 
 const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
@@ -1135,6 +1360,8 @@ const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
   input,
   expectedRevision,
   message,
+  includeStrokes,
+  full,
 }: {
   readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
@@ -1144,6 +1371,8 @@ const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
   readonly input: string;
   readonly expectedRevision: Option.Option<number>;
   readonly message: string;
+  readonly includeStrokes: boolean;
+  readonly full: boolean;
 }) {
   if (Option.isNone(expectedRevision)) {
     return yield* fail(
@@ -1171,7 +1400,21 @@ const commentsProposeHandler = Effect.fn("Comments.propose")(function* ({
       message,
     }),
   );
-  yield* writeSuccess("comments.proposed", result);
+  const payload = full
+    ? {
+        ...result,
+        thread: formatCommentThread(result.thread, includeStrokes),
+      }
+    : {
+        thread: summarizeThread(result.thread),
+        proposal: summarizeProposal(result.proposal),
+        previewPaths: result.previewPaths,
+        previewFiles: result.previewFiles,
+        afterPlanRevision: result.afterPlanRevision,
+        event: result.event,
+        webhookDelivery: result.webhookDelivery,
+      };
+  yield* writeSuccess("comments.proposed", payload);
 });
 
 const commentsApproveHandler = Effect.fn("Comments.approve")(function* ({
@@ -1181,6 +1424,8 @@ const commentsApproveHandler = Effect.fn("Comments.approve")(function* ({
   registry,
   thread,
   proposal,
+  includeStrokes,
+  full,
 }: {
   readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
@@ -1188,6 +1433,8 @@ const commentsApproveHandler = Effect.fn("Comments.approve")(function* ({
   readonly registry: Option.Option<string>;
   readonly thread: string;
   readonly proposal: Option.Option<string>;
+  readonly includeStrokes: boolean;
+  readonly full: boolean;
 }) {
   const { commentsPaths: paths } = yield* resolveProjectSource({
     plan,
@@ -1203,7 +1450,18 @@ const commentsApproveHandler = Effect.fn("Comments.approve")(function* ({
       actor: "owner",
     }),
   );
-  yield* writeSuccess("comments.approved", result);
+  const payload = full
+    ? {
+        ...result,
+        thread: formatCommentThread(result.thread, includeStrokes),
+      }
+    : {
+        thread: summarizeThread(result.thread),
+        proposal: summarizeProposal(result.proposal),
+        idempotent: result.idempotent,
+        webhookDelivery: result.webhookDelivery,
+      };
+  yield* writeSuccess("comments.approved", payload);
 });
 
 const commentsRejectHandler = Effect.fn("Comments.reject")(function* ({
@@ -1213,6 +1471,8 @@ const commentsRejectHandler = Effect.fn("Comments.reject")(function* ({
   registry,
   thread,
   proposal,
+  includeStrokes,
+  full,
 }: {
   readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
@@ -1220,6 +1480,8 @@ const commentsRejectHandler = Effect.fn("Comments.reject")(function* ({
   readonly registry: Option.Option<string>;
   readonly thread: string;
   readonly proposal: Option.Option<string>;
+  readonly includeStrokes: boolean;
+  readonly full: boolean;
 }) {
   const { commentsPaths: paths } = yield* resolveProjectSource({
     plan,
@@ -1235,7 +1497,18 @@ const commentsRejectHandler = Effect.fn("Comments.reject")(function* ({
       actor: "owner",
     }),
   );
-  yield* writeSuccess("comments.rejected", result);
+  const payload = full
+    ? {
+        ...result,
+        thread: formatCommentThread(result.thread, includeStrokes),
+      }
+    : {
+        thread: summarizeThread(result.thread),
+        proposal: summarizeProposal(result.proposal),
+        idempotent: result.idempotent,
+        webhookDelivery: result.webhookDelivery,
+      };
+  yield* writeSuccess("comments.rejected", payload);
 });
 
 const commentsApplyProposalHandler = Effect.fn("Comments.applyProposal")(
@@ -1247,6 +1520,8 @@ const commentsApplyProposalHandler = Effect.fn("Comments.applyProposal")(
     thread,
     proposal,
     expectedRevision,
+    includeStrokes,
+    full,
   }: {
     readonly plan: Option.Option<string>;
     readonly comments: Option.Option<string>;
@@ -1255,6 +1530,8 @@ const commentsApplyProposalHandler = Effect.fn("Comments.applyProposal")(
     readonly thread: string;
     readonly proposal: Option.Option<string>;
     readonly expectedRevision: Option.Option<number>;
+    readonly includeStrokes: boolean;
+    readonly full: boolean;
   }) {
     if (Option.isNone(expectedRevision)) {
       return yield* fail(
@@ -1280,15 +1557,24 @@ const commentsApplyProposalHandler = Effect.fn("Comments.applyProposal")(
         expectedRevision: expectedRevision.value,
       }),
     );
+    const payload = full
+      ? {
+          planRevision: result.planRevision,
+          thread: formatCommentThread(result.thread, includeStrokes),
+          proposal: result.proposal,
+          event: result.event,
+          webhookDelivery: result.webhookDelivery,
+        }
+      : {
+          planRevision: result.planRevision,
+          thread: summarizeThread(result.thread),
+          proposal: summarizeProposal(result.proposal),
+          event: result.event,
+          webhookDelivery: result.webhookDelivery,
+        };
     yield* writeSuccess(
       "comments.proposal_applied",
-      {
-        planRevision: result.planRevision,
-        thread: result.thread,
-        proposal: result.proposal,
-        event: result.event,
-        webhookDelivery: result.webhookDelivery,
-      },
+      payload,
       result.planRevision,
     );
   },
@@ -1301,12 +1587,16 @@ const commentsStatusHandler = (action: "resolve" | "reopen") =>
     project,
     registry,
     thread,
+    includeStrokes,
+    full,
   }: {
     readonly plan: Option.Option<string>;
     readonly comments: Option.Option<string>;
     readonly project: Option.Option<string>;
     readonly registry: Option.Option<string>;
     readonly thread: string;
+    readonly includeStrokes: boolean;
+    readonly full: boolean;
   }) {
     const { commentsPaths: paths } = yield* resolveProjectSource({
       plan,
@@ -1322,9 +1612,19 @@ const commentsStatusHandler = (action: "resolve" | "reopen") =>
         actor: "owner",
       }),
     );
+    const payload = full
+      ? {
+          ...result,
+          thread: formatCommentThread(result.thread, includeStrokes),
+        }
+      : {
+          thread: summarizeThread(result.thread),
+          idempotent: result.idempotent,
+          webhookDelivery: result.webhookDelivery,
+        };
     yield* writeSuccess(
       action === "resolve" ? "comments.resolved" : "comments.reopened",
-      result,
+      payload,
     );
   });
 
@@ -1334,12 +1634,14 @@ const commentsImportHandler = Effect.fn("Comments.import")(function* ({
   project,
   registry,
   input,
+  includeStrokes,
 }: {
   readonly plan: Option.Option<string>;
   readonly comments: Option.Option<string>;
   readonly project: Option.Option<string>;
   readonly registry: Option.Option<string>;
   readonly input: string;
+  readonly includeStrokes: boolean;
 }) {
   const { commentsPaths: paths } = yield* resolveProjectSource({
     plan,
@@ -1351,7 +1653,12 @@ const commentsImportHandler = Effect.fn("Comments.import")(function* ({
   const result = yield* commentsEffect(() =>
     commentsApi.importCommentsOnDisk(paths, input),
   );
-  yield* writeSuccess("comments.imported", result);
+  yield* writeSuccess("comments.imported", {
+    ...result,
+    threads: result.threads.map((thread) =>
+      formatCommentThread(thread, includeStrokes),
+    ),
+  });
 });
 
 const writeWatchEvent = (result: WatchResult) =>
@@ -1756,11 +2063,12 @@ const commentsListCommand = Command.make(
     ...projectSourceOptions,
     limit: Options.integer("limit").pipe(Options.optional),
     fields: Options.text("fields").pipe(Options.optional),
+    includeStrokes: includeStrokesFlag,
   },
   commentsListHandler,
 ).pipe(
   Command.withDescription(
-    "List comment threads with live-resolved Names and orphan flags. Use --limit N for bounded retrieval and --fields id,status,target for projection. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments list --plan plan.houseplan.json\n  house-plan comments list --plan plan.houseplan.json --limit 5 --fields id,status,target",
+    "List comment threads with live-resolved Names and orphan flags. Use --limit N for bounded retrieval, --fields id,status,target for projection, and --include-strokes to include raw drawing stroke coordinates. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments list --plan plan.houseplan.json\n  house-plan comments list --plan plan.houseplan.json --limit 5 --fields id,status,target",
   ),
 );
 
@@ -1769,11 +2077,13 @@ const commentsContextCommand = Command.make(
   {
     ...projectSourceOptions,
     thread: Options.text("thread"),
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsContextHandler,
 ).pipe(
   Command.withDescription(
-    "Render a cropped presentation PNG for an area or item thread and return its elements, messages and PNG path. Use comments list for plan-wide threads (context exits 2). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
+    "Render a cropped presentation PNG for an area or item thread and return its elements, messages and PNG path (pass --full for full thread payload, --include-strokes for raw drawing coordinates). Use comments list for plan-wide threads (context exits 2). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
@@ -1784,11 +2094,13 @@ const commentsReplyCommand = Command.make(
     thread: Options.text("thread"),
     message: Options.text("message"),
     author: Options.text("author").pipe(Options.withDefault("agent")),
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsReplyHandler,
 ).pipe(
   Command.withDescription(
-    'Append a reply to a comment thread (--author agent|owner, default agent). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reply --plan plan.houseplan.json --thread THREAD_ID --message "Please widen the door"',
+    'Append a reply to a comment thread (--author agent|owner, default agent). Returns a compact thread summary by default (pass --full for full thread). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reply --plan plan.houseplan.json --thread THREAD_ID --message "Please widen the door"',
   ),
 );
 
@@ -1800,11 +2112,13 @@ const commentsProposeCommand = Command.make(
     input: operationsFile,
     expectedRevision: revisionFlag,
     message: Options.text("message"),
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsProposeHandler,
 ).pipe(
   Command.withDescription(
-    'Dry-run an operations document on a thread without mutating the plan; renders after-change preview PNGs and stores a pending proposal. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments propose --plan plan.houseplan.json --thread THREAD_ID --input ops.json --expected-revision 3 --message "Widen the door"',
+    'Dry-run an operations document on a thread without mutating the plan; renders after-change preview PNGs and stores a pending proposal. Returns a compact summary by default (pass --full for full thread and operations). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments propose --plan plan.houseplan.json --thread THREAD_ID --input ops.json --expected-revision 3 --message "Widen the door"',
   ),
 );
 
@@ -1814,6 +2128,8 @@ const commentsApproveCommand = Command.make(
     ...projectSourceOptions,
     thread: Options.text("thread"),
     proposal: Options.text("proposal").pipe(Options.optional),
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsApproveHandler,
 ).pipe(
@@ -1828,6 +2144,8 @@ const commentsRejectCommand = Command.make(
     ...projectSourceOptions,
     thread: Options.text("thread"),
     proposal: Options.text("proposal").pipe(Options.optional),
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsRejectHandler,
 ).pipe(
@@ -1843,11 +2161,13 @@ const commentsApplyProposalCommand = Command.make(
     thread: Options.text("thread"),
     proposal: Options.text("proposal").pipe(Options.optional),
     expectedRevision: revisionFlag,
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsApplyProposalHandler,
 ).pipe(
   Command.withDescription(
-    "Apply an approved proposal to the plan atomically (requires --expected-revision matching the plan and proposal baseRevision). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments apply-proposal --plan plan.houseplan.json --thread THREAD_ID --expected-revision 3",
+    "Apply an approved proposal to the plan atomically (requires --expected-revision matching the plan and proposal baseRevision). Returns a compact summary by default (pass --full for full thread and operations). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments apply-proposal --plan plan.houseplan.json --thread THREAD_ID --expected-revision 3",
   ),
 );
 
@@ -1856,6 +2176,8 @@ const commentsResolveCommand = Command.make(
   {
     ...projectSourceOptions,
     thread: Options.text("thread"),
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsStatusHandler("resolve"),
 ).pipe(
@@ -1869,6 +2191,8 @@ const commentsReopenCommand = Command.make(
   {
     ...projectSourceOptions,
     thread: Options.text("thread"),
+    includeStrokes: includeStrokesFlag,
+    full: fullFlag,
   },
   commentsStatusHandler("reopen"),
 ).pipe(
@@ -1882,6 +2206,7 @@ const commentsImportCommand = Command.make(
   {
     ...projectSourceOptions,
     input: Options.file("input"),
+    includeStrokes: includeStrokesFlag,
   },
   commentsImportHandler,
 ).pipe(
@@ -2513,7 +2838,7 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.9.3";
+const cliVersion = "0.9.4";
 
 const furnitureListCommand = Command.make(
   "list",
@@ -2637,26 +2962,28 @@ const commandsHandler = () =>
     operations: operationKinds,
     commands: [
       "init --out FILE",
-      "apply --plan FILE --input FILE --expected-revision N [--dry-run] [--catalog FILE]",
+      "apply --plan FILE --input FILE --expected-revision N [--dry-run] [--summary] [--rooms LIST] [--catalog FILE]",
+      "apply --project SLUG [--registry FILE] --input FILE --expected-revision N [--dry-run] [--summary] [--rooms LIST] [--catalog FILE]",
       "furniture list [--catalog FILE] [--search TEXT] [--limit N] [--fields LIST]",
       "furniture show --id ID [--catalog FILE]",
       "furniture add --id ID [--extends PARENT_ID] [--kind KIND] [--label TEXT] [--width N] [--depth N] [--catalog FILE]",
       "furniture remove --id ID [--catalog FILE]",
       "transform --plan FILE --expected-revision N --mode reflect-x|reflect-y|reflect-diagonal|rotate-90|rotate-180|rotate-270|translate [--dx X] [--dy Y] [--out FILE] [--dry-run]",
       "validate --plan FILE",
+      "validate --project SLUG [--registry FILE]",
       "render --plan FILE --level LEVEL --out FILE [--style technical|presentation] [--format svg|png|html] [--area-mode axis|net] [--width N] [--visualize-out FILE] [--comments FILE] [--allow-invalid] [--overwrite]",
       "render --plan FILE --all-levels --out-dir DIR [--style technical|presentation] [--format svg|png] [--area-mode axis|net] [--width N] [--allow-invalid] [--overwrite]",
       "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
-      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST]",
-      "comments context --plan FILE --thread ID [--comments FILE]",
-      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE]",
-      "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE]",
-      "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE]",
-      "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE]",
-      "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE]",
-      "comments resolve --plan FILE --thread ID [--comments FILE]",
-      "comments reopen --plan FILE --thread ID [--comments FILE]",
-      "comments import --plan FILE --input FILE [--comments FILE]",
+      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST] [--include-strokes]",
+      "comments context --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
+      "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE] [--include-strokes] [--full]",
+      "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
+      "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
+      "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE] [--include-strokes] [--full]",
+      "comments resolve --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments reopen --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments import --plan FILE --input FILE [--comments FILE] [--include-strokes]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
@@ -2664,16 +2991,16 @@ const commandsHandler = () =>
       "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
       "comments webhook show --plan FILE [--comments FILE]",
       "comments webhook clear --plan FILE [--comments FILE]",
-      "comments list --project SLUG [--registry FILE] [--limit N] [--fields LIST]",
-      "comments context --project SLUG --thread ID [--registry FILE]",
-      "comments reply --project SLUG --thread ID --message TEXT [--author agent|owner] [--registry FILE]",
-      "comments propose --project SLUG --thread ID --input FILE --expected-revision N --message TEXT [--registry FILE]",
-      "comments approve --project SLUG --thread ID [--proposal ID] [--registry FILE]",
-      "comments reject --project SLUG --thread ID [--proposal ID] [--registry FILE]",
-      "comments apply-proposal --project SLUG --thread ID [--proposal ID] --expected-revision N [--registry FILE]",
-      "comments resolve --project SLUG --thread ID [--registry FILE]",
-      "comments reopen --project SLUG --thread ID [--registry FILE]",
-      "comments import --project SLUG --input FILE [--registry FILE]",
+      "comments list --project SLUG [--registry FILE] [--limit N] [--fields LIST] [--include-strokes]",
+      "comments context --project SLUG --thread ID [--registry FILE] [--include-strokes] [--full]",
+      "comments reply --project SLUG --thread ID --message TEXT [--author agent|owner] [--registry FILE] [--include-strokes] [--full]",
+      "comments propose --project SLUG --thread ID --input FILE --expected-revision N --message TEXT [--registry FILE] [--include-strokes] [--full]",
+      "comments approve --project SLUG --thread ID [--proposal ID] [--registry FILE] [--include-strokes] [--full]",
+      "comments reject --project SLUG --thread ID [--proposal ID] [--registry FILE] [--include-strokes] [--full]",
+      "comments apply-proposal --project SLUG --thread ID [--proposal ID] --expected-revision N [--registry FILE] [--include-strokes] [--full]",
+      "comments resolve --project SLUG --thread ID [--registry FILE] [--include-strokes] [--full]",
+      "comments reopen --project SLUG --thread ID [--registry FILE] [--include-strokes] [--full]",
+      "comments import --project SLUG --input FILE [--registry FILE] [--include-strokes]",
       "comments watch --project SLUG --since N [--timeout-ms N] [--once] [--types LIST] [--registry FILE]",
       "comments watch --project SLUG --since N --register-port PORT [--types LIST] [--registry FILE]",
       "comments serve --project SLUG [--port N] [--registry FILE]",
@@ -2695,7 +3022,10 @@ const commandsHandler = () =>
       "versions revert --project SLUG --version ID --expected-revision N [--registry FILE]",
       "versions revert --plan FILE --version ID --expected-revision N [--comments FILE]",
       "report --plan FILE",
+      "report --project SLUG [--registry FILE]",
       "survey --plan FILE",
+      "survey --plan FILE [--rooms LIST]",
+      "survey --project SLUG [--registry FILE] [--rooms LIST]",
       "commands",
       "schema",
       "--skill",
@@ -2729,16 +3059,18 @@ const initCommand = Command.make(
 const applyCommand = Command.make(
   "apply",
   {
-    plan: Options.file("plan"),
+    ...planSourceOptions,
     input: operationsFile,
     expectedRevision: revisionFlag,
     dryRun: dryRunFlag,
+    summary: summaryFlag,
+    rooms: roomsFlag,
     catalog: catalogFlag,
   },
   applyHandler,
 ).pipe(
   Command.withDescription(
-    "Apply a JSON operation array to a plan (transactional; requires --expected-revision). Use --dry-run to preview without writing and --catalog FILE for an alternate furniture catalog.\n\nExamples:\n  house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0 --dry-run\n  house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0",
+    "Apply a JSON operation array to a plan (transactional; requires --expected-revision). Accepts --plan FILE or --project SLUG [--registry FILE]. Use --dry-run to preview without writing, --summary to omit the full plan from stdout, --rooms LIST to filter the returned survey to specific room names, and --catalog FILE for an alternate furniture catalog.\n\nExamples:\n  house-plan apply --plan plan.houseplan.json --input ops.json --expected-revision 0 --dry-run --summary\n  house-plan apply --project dom --input ops.json --expected-revision 0",
   ),
 );
 
@@ -2762,11 +3094,11 @@ const transformCommand = Command.make(
 
 const validateCommand = Command.make(
   "validate",
-  { plan: Options.file("plan") },
+  { ...planSourceOptions },
   validateHandler,
 ).pipe(
   Command.withDescription(
-    "Validate a plan; print diagnostics and a valid flag.\n\nExamples:\n  house-plan validate --plan plan.houseplan.json",
+    "Validate a plan; print diagnostics and a valid flag. Accepts --plan FILE or --project SLUG [--registry FILE].\n\nExamples:\n  house-plan validate --plan plan.houseplan.json\n  house-plan validate --project dom",
   ),
 );
 
@@ -2798,21 +3130,24 @@ const renderCommand = Command.make(
 
 const reportCommand = Command.make(
   "report",
-  { plan: Options.file("plan") },
+  { ...planSourceOptions },
   reportHandler,
 ).pipe(
   Command.withDescription(
-    "Print the resolved plan plus diagnostics. Prefer survey for a compact spatial reading.\n\nExamples:\n  house-plan report --plan plan.houseplan.json",
+    "Print the resolved plan plus diagnostics. Accepts --plan FILE or --project SLUG [--registry FILE]. Prefer survey for a compact spatial reading.\n\nExamples:\n  house-plan report --plan plan.houseplan.json\n  house-plan report --project dom",
   ),
 );
 
 const surveyCommand = Command.make(
   "survey",
-  { plan: Options.file("plan") },
+  {
+    ...planSourceOptions,
+    rooms: roomsFlag,
+  },
   surveyHandler,
 ).pipe(
   Command.withDescription(
-    "Print a compact spatial reading: rooms, unique areas, openings, and connections.\n\nExamples:\n  house-plan survey --plan plan.houseplan.json",
+    "Print a compact spatial reading: rooms, unique areas, openings, and connections. Accepts --plan FILE or --project SLUG [--registry FILE], and optional --rooms r1,r2 to return only matching rooms.\n\nExamples:\n  house-plan survey --plan plan.houseplan.json\n  house-plan survey --project dom --rooms kitchen,living",
   ),
 );
 

@@ -685,7 +685,7 @@ describe("projects CLI", () => {
       "projects set --slug SLUG [--name NAME] [--plan FILE] [--comments FILE] [--versions-dir DIR] [--agent-label LABEL] [--agent-instructions TEXT] [--register-port PORT] [--cursor-path FILE] [--webhook-url URL] [--allow-remote] [--registry FILE]",
       "projects remove --slug SLUG [--registry FILE]",
       "projects use --slug SLUG [--registry FILE]",
-      "comments list --project SLUG [--registry FILE] [--limit N] [--fields LIST]",
+      "comments list --project SLUG [--registry FILE] [--limit N] [--fields LIST] [--include-strokes]",
       "comments watch --project SLUG --since N --register-port PORT [--types LIST] [--registry FILE]",
       "comments serve --project SLUG [--port N] [--registry FILE]",
       "comments webhook set --project SLUG --url URL [--allow-remote] [--registry FILE]",

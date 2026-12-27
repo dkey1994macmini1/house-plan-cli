@@ -857,7 +857,195 @@ describe("house-plan executable", () => {
       },
       meta: { revision: 0 },
     });
+
+    const drySummary = await runCli(
+      "apply",
+      "--plan",
+      planPath,
+      "--input",
+      operationsPath,
+      "--expected-revision",
+      "0",
+      "--dry-run",
+      "--summary",
+      "--rooms",
+      "living",
+    );
+    expect(drySummary).toMatchObject({ status: 0, stderr: "" });
+    const drySummaryEnvelope = JSON.parse(drySummary.stdout) as {
+      ok: boolean;
+      type: string;
+      data: Record<string, unknown>;
+    };
+    expect("plan" in drySummaryEnvelope.data).toBe(false);
+    expect(drySummaryEnvelope.data).toMatchObject({
+      revision: 1,
+      valid: true,
+      survey: {
+        revision: 1,
+        levels: [{ name: "ground", rooms: [{ name: "living" }] }],
+      },
+    });
     expect(await readFile(planPath, "utf8")).toBe(before);
+  });
+
+  it("supports --project/--registry on survey, report, validate, and apply, plus survey --rooms", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "house-plan-project-geo-"));
+    const planPath = join(directory, "plan.houseplan.json");
+    const registryPath = join(directory, "registry.json");
+    const operationsPath = join(directory, "ops.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+    expect(
+      (
+        await runCli(
+          "projects",
+          "add",
+          "--slug",
+          "demo",
+          "--name",
+          "Demo",
+          "--plan",
+          planPath,
+          "--registry",
+          registryPath,
+        )
+      ).status,
+    ).toBe(0);
+    await writeFile(
+      operationsPath,
+      JSON.stringify([
+        { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+        {
+          kind: "wall.upsert",
+          level: "ground",
+          entity: {
+            name: "south",
+            a: { x: 0, y: 0 },
+            b: { x: 400, y: 0 },
+            thickness: 20,
+            kind: "exterior",
+          },
+        },
+        {
+          kind: "wall.upsert",
+          level: "ground",
+          entity: {
+            name: "east",
+            a: { x: 400, y: 0 },
+            b: { x: 400, y: 300 },
+            thickness: 20,
+            kind: "exterior",
+          },
+        },
+        {
+          kind: "wall.upsert",
+          level: "ground",
+          entity: {
+            name: "north",
+            a: { x: 400, y: 300 },
+            b: { x: 0, y: 300 },
+            thickness: 20,
+            kind: "exterior",
+          },
+        },
+        {
+          kind: "wall.upsert",
+          level: "ground",
+          entity: {
+            name: "west",
+            a: { x: 0, y: 300 },
+            b: { x: 0, y: 0 },
+            thickness: 20,
+            kind: "exterior",
+          },
+        },
+        {
+          kind: "room.upsert",
+          level: "ground",
+          entity: { name: "living", type: "living", seed: { x: 200, y: 150 } },
+        },
+        {
+          kind: "opening.upsert",
+          level: "ground",
+          entity: {
+            name: "entry",
+            wall: "south",
+            type: "door",
+            variant: "sliding",
+            offset: 150,
+            width: 90,
+          },
+        },
+      ]),
+      "utf8",
+    );
+
+    const applied = await runCli(
+      "apply",
+      "--project",
+      "demo",
+      "--registry",
+      registryPath,
+      "--input",
+      operationsPath,
+      "--expected-revision",
+      "0",
+      "--summary",
+    );
+    expect(applied).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(applied.stdout)).toMatchObject({
+      ok: true,
+      type: "plan.applied",
+      data: { revision: 1, valid: true },
+    });
+
+    const validated = await runCli(
+      "validate",
+      "--project",
+      "demo",
+      "--registry",
+      registryPath,
+    );
+    expect(validated).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(validated.stdout)).toMatchObject({
+      ok: true,
+      type: "plan.validation",
+      data: { valid: true },
+    });
+
+    const surveyed = await runCli(
+      "survey",
+      "--project",
+      "demo",
+      "--registry",
+      registryPath,
+      "--rooms",
+      "living",
+    );
+    expect(surveyed).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(surveyed.stdout)).toMatchObject({
+      ok: true,
+      type: "plan.survey",
+      data: {
+        revision: 1,
+        valid: true,
+        levels: [{ name: "ground", rooms: [{ name: "living" }] }],
+      },
+    });
+
+    const reported = await runCli(
+      "report",
+      "--project",
+      "demo",
+      "--registry",
+      registryPath,
+    );
+    expect(reported).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(reported.stdout)).toMatchObject({
+      ok: true,
+      type: "plan.report",
+      data: { valid: true },
+    });
   });
 
   it("transforms a plan via CLI and exports a normalized 0,0 viewBox visualize fragment during render", async () => {
