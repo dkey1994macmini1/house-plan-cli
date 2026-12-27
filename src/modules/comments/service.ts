@@ -1,5 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
+import { buffer } from "node:stream/consumers";
 import * as Either from "effect/Either";
 import * as Option from "effect/Option";
 import {
@@ -24,6 +26,7 @@ import { renderAnnotatedAreaPng } from "./area-note-renderer.js";
 import {
   appendReply,
   applyProposalChange,
+  attachMessageAttachment,
   attachProposalPreviews,
   type CreateThreadInput,
   changeThreadStatus,
@@ -390,22 +393,90 @@ export type ReplyCommentResult = Readonly<{
   webhookDelivery: WebhookDelivery;
 }>;
 
+const maxReplyPngBytes = 16 * 1024 * 1024;
+const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
+const pngEnd = Buffer.from("0000000049454e44ae426082", "hex");
+
+const invalidReplyPng = (cause?: unknown) =>
+  new CommentsError(
+    "invalid_input",
+    "Cannot attach the supplied PNG",
+    "Pass a readable PNG file of at most 16 MiB and 8192 pixels per side.",
+    undefined,
+    cause,
+  );
+
+const readReplyPng = async (path: string): Promise<Buffer> => {
+  try {
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > maxReplyPngBytes)
+        throw invalidReplyPng();
+      const bytes = await buffer(
+        file.createReadStream({ end: maxReplyPngBytes, autoClose: false }),
+      );
+      if (
+        bytes.length < 45 ||
+        bytes.length > maxReplyPngBytes ||
+        !bytes.subarray(0, 8).equals(pngSignature) ||
+        bytes.readUInt32BE(8) !== 13 ||
+        bytes.toString("ascii", 12, 16) !== "IHDR" ||
+        !bytes.subarray(-12).equals(pngEnd)
+      )
+        throw invalidReplyPng();
+      const width = bytes.readUInt32BE(16);
+      const height = bytes.readUInt32BE(20);
+      if (width === 0 || height === 0 || width > 8192 || height > 8192)
+        throw invalidReplyPng();
+      return bytes;
+    } finally {
+      await file.close();
+    }
+  } catch (cause) {
+    if (cause instanceof CommentsError) throw cause;
+    throw invalidReplyPng(cause);
+  }
+};
+
 export const replyToCommentOnDisk = async (
   paths: CommentsPaths,
-  input: ReplyInput,
+  input: ReplyInput & { attachmentPath?: string },
   context: CommentContext = randomCommentContext(),
   beforeCommit?: () => void,
 ): Promise<ReplyCommentResult> => {
+  const attachment =
+    input.attachmentPath !== undefined
+      ? await readReplyPng(input.attachmentPath)
+      : undefined;
   const { plan, sidecar } = await loadBoth(paths);
   const replied = unwrap(appendReply(plan, sidecar, input, context));
-  await saveSidecarOrThrow(paths, replied.sidecar, beforeCommit);
-  const webhookDelivery = await deliverEvent(
-    paths,
-    replied.sidecar,
-    replied.event,
-  );
+  let nextSidecar = replied.sidecar;
+  let filename: string | undefined;
+  if (attachment !== undefined) {
+    filename = assetFilenameFor("reply", replied.message.id);
+    nextSidecar = unwrap(
+      attachMessageAttachment(
+        nextSidecar,
+        input.threadId,
+        replied.message.id,
+        filename,
+      ),
+    );
+    await writeCommentAsset(paths, filename, attachment, { overwrite: false });
+  }
+  try {
+    await saveSidecarOrThrow(paths, nextSidecar, beforeCommit);
+  } catch (cause) {
+    if (filename !== undefined) await removeCommentAsset(paths, filename);
+    throw cause;
+  }
+  const webhookDelivery = await deliverEvent(paths, nextSidecar, replied.event);
+  const thread =
+    nextSidecar.threads.find((entry) => entry.id === input.threadId) ??
+    replied.thread;
   return {
-    thread: resolveThread(plan, replied.thread),
+    thread: resolveThread(plan, thread),
     event: replied.event,
     webhookDelivery,
   };
@@ -757,13 +828,13 @@ export const importCommentsOnDisk = async (
 
 export type ContextCommentResult = Readonly<{
   threadId: string;
-  levelId: string;
-  pngPath: string;
-  pngFile: string;
-  pngWidth: number;
-  pngHeight: number;
-  boundsCm: Bounds;
-  cropBoundsCm: Bounds;
+  levelId?: string;
+  pngPath?: string;
+  pngFile?: string;
+  pngWidth?: number;
+  pngHeight?: number;
+  boundsCm?: Bounds;
+  cropBoundsCm?: Bounds;
   elements: readonly ResolvedElement[];
   currentElements: readonly EntityHit[];
   messages: readonly CommentMessage[];
@@ -799,7 +870,7 @@ const selectedBoundsForContext = (
 
 export const contextCommentOnDisk = async (
   paths: CommentsPaths,
-  input: { threadId: string; width?: number },
+  input: { threadId: string; width?: number; noRender?: boolean },
 ): Promise<ContextCommentResult> => {
   const { plan, sidecar } = await loadBoth(paths);
   const thread = sidecar.threads.find(
@@ -813,6 +884,49 @@ export const contextCommentOnDisk = async (
     );
   const resolved = resolveThread(plan, thread);
   const target = resolved.target;
+  const annotatedAttachment = Option.flatMap(
+    Option.fromNullable(
+      resolved.messages.find((message) => message.attachment !== undefined),
+    ),
+    (message) => Option.fromNullable(message.attachment),
+  );
+  const annotated = Option.match(annotatedAttachment, {
+    onNone: () => ({}),
+    onSome: (attachment) => ({
+      annotatedPngFile: attachment,
+      annotatedPngPath: unwrap(commentAssetPath(paths, attachment)),
+    }),
+  });
+  const context = {
+    threadId: resolved.id,
+    elements:
+      target.kind === "plan"
+        ? []
+        : target.kind === "area"
+          ? target.elements
+          : [target.element],
+    currentElements: target.kind === "area" ? target.currentElements : [],
+    messages: resolved.messages,
+    thread: resolved,
+    ...annotated,
+  };
+  if (input.noRender) {
+    if (target.kind === "plan") return context;
+    const bounds =
+      target.kind === "area"
+        ? Option.some(target.boundsCm)
+        : entityBounds(
+            plan,
+            target.levelId,
+            target.element.kind,
+            target.element.id,
+          );
+    return {
+      ...context,
+      levelId: target.levelId,
+      ...(Option.isSome(bounds) ? { boundsCm: bounds.value } : {}),
+    };
+  }
   if (target.kind === "plan")
     throw new CommentsError(
       "invalid_input",
@@ -843,21 +957,8 @@ export const contextCommentOnDisk = async (
   }
   const filename = assetFilenameFor("context", input.threadId);
   const pngPath = await writeCommentAsset(paths, filename, crop.bytes);
-  const annotatedAttachment = Option.flatMap(
-    Option.fromNullable(
-      resolved.messages.find((message) => message.attachment !== undefined),
-    ),
-    (message) => Option.fromNullable(message.attachment),
-  );
-  const annotated = Option.match(annotatedAttachment, {
-    onNone: () => ({}),
-    onSome: (attachment) => ({
-      annotatedPngFile: attachment,
-      annotatedPngPath: unwrap(commentAssetPath(paths, attachment)),
-    }),
-  });
   return {
-    threadId: resolved.id,
+    ...context,
     levelId: target.levelId,
     pngPath,
     pngFile: filename,
@@ -865,11 +966,6 @@ export const contextCommentOnDisk = async (
     pngHeight: crop.height,
     boundsCm: selected,
     cropBoundsCm: crop.cropBoundsCm,
-    elements: target.kind === "area" ? target.elements : [target.element],
-    currentElements: target.kind === "area" ? target.currentElements : [],
-    messages: resolved.messages,
-    thread: resolved,
-    ...annotated,
   };
 };
 

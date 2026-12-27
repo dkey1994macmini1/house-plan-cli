@@ -141,6 +141,8 @@ house-plan comments wait-log --log watch.jsonl --cursor-file cursor --author age
 
 The waiter advances the file past agent-only batches. For returned batches, handle the events and reconcile truncated history with `comments list --fields id,status`. Write `data.maxCursor` to the cursor file after handling the batches, then wait again. Filter by exact status with `comments list --status open`, `--status waiting_approval`, or `--status resolved`. The filter runs before `--limit`.
 
+Registered watchers retry transient loopback failures and resume from their in-memory cursor. If the watcher exits after retries, restart it from the saved cursor.
+
 Click or tap an image attachment or proposal preview in Comments to open it in a lightbox. Use the close button, press Esc, or click outside the image to return to the thread.
 
 From the agent side, inspect threads, propose a previewed change, and apply it after approval:
@@ -148,12 +150,14 @@ From the agent side, inspect threads, propose a previewed change, and apply it a
 ```bash
 house-plan comments list --plan my-house.json --limit 10
 house-plan comments context --plan my-house.json --thread <THREAD_ID>
-house-plan comments reply --plan my-house.json --thread <THREAD_ID> --message "Proposal follows"
+house-plan comments reply --plan my-house.json --thread <THREAD_ID> --message "Preview follows" --attach preview.png
 house-plan comments propose --plan my-house.json --thread <THREAD_ID> --input ops.json --expected-revision 1 --message "Move the sofa"
 house-plan comments approve --plan my-house.json --thread <THREAD_ID>
 house-plan comments apply-proposal --plan my-house.json --thread <THREAD_ID> --expected-revision 1
-house-plan comments resolve --plan my-house.json --thread <THREAD_ID>
+house-plan comments resolve --plan my-house.json --thread <THREAD_ID> --author agent
 ```
+
+Use `comments context --no-render` to inspect any thread without writing a crop. `comments reply --attach` accepts one PNG per reply to an area thread, up to 16 MiB and 8192 pixels per side. The viewer shows it in the thread. Pass `--author agent` for agent-issued `resolve` and `reopen` so the waiter can skip those events.
 
 Without a running server, `render --format html` works offline over `file://` and exports notes as JSON that you can merge back with `house-plan comments import`.
 

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Agent, request } from "node:http";
 import type { Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { CommentsError } from "./model.js";
 import type { CommentsPaths } from "./store.js";
 
@@ -124,28 +125,18 @@ export class WatcherRegistration {
     headers: Record<string, string>,
     signal: AbortSignal,
   ): Promise<number | undefined> {
+    for (const waitMs of [250, 500]) {
+      try {
+        return await this.requestWatcher(headers, signal);
+      } catch {
+        signal.throwIfAborted();
+        await delay(waitMs, undefined, { signal });
+      }
+    }
     try {
-      return await new Promise<number | undefined>((resolve, reject) => {
-        const heartbeat = request(
-          {
-            host: "127.0.0.1",
-            port: this.port,
-            path: this.route,
-            method: "POST",
-            headers,
-            agent: this.agent,
-            signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
-          },
-          (response) => {
-            response.once("error", reject);
-            response.once("end", () => resolve(response.statusCode));
-            response.resume();
-          },
-        );
-        heartbeat.once("error", reject);
-        heartbeat.end();
-      });
+      return await this.requestWatcher(headers, signal);
     } catch (cause) {
+      signal.throwIfAborted();
       throw new CommentsError(
         "internal",
         "Cannot reach the loopback comments viewer",
@@ -154,6 +145,32 @@ export class WatcherRegistration {
         cause,
       );
     }
+  }
+
+  private requestWatcher(
+    headers: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<number | undefined> {
+    return new Promise((resolve, reject) => {
+      const heartbeat = request(
+        {
+          host: "127.0.0.1",
+          port: this.port,
+          path: this.route,
+          method: "POST",
+          headers,
+          agent: this.agent,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+        },
+        (response) => {
+          response.once("error", reject);
+          response.once("end", () => resolve(response.statusCode));
+          response.resume();
+        },
+      );
+      heartbeat.once("error", reject);
+      heartbeat.end();
+    });
   }
 
   close(): void {

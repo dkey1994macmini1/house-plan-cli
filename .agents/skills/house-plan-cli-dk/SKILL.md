@@ -23,7 +23,7 @@ Only fall back to `node dist/bin.js` when `house-plan` is not on `PATH` (buildin
 Harness-specific orchestration for attaching as a live comment handler (follow `house-plan --skill` for CLI flags, proposal hygiene, and safety rules):
 
 1. **Discover the target before asking**:
-   - Project mode: run `house-plan projects show --slug <slug>`. Use `data.paths.planPath`, `data.registryPath`, and `data.watcher.registerPort` from the result. Pass `--registry FILE` for a known custom registry. Inspect the running `comments serve` process if you need to discover a custom registry or a missing port.
+   - Project mode: run `house-plan projects show --slug <slug>`. Use `data.project.paths.planPath`, `data.registryPath`, and `data.project.watcher.registerPort` from the result. Pass `--registry FILE` for a known custom registry. Inspect the running `comments serve` process if you need to discover a custom registry or a missing port.
    - Single-plan mode: inspect the running `house-plan comments serve` process for `--plan`, `--comments`, and `--port`. Ask the owner only if discovery fails.
    - If the sandbox denies access to project files (often under `~/.local/share/house-plan/`) or the watcher's loopback connection, request the harness's permission for the affected command. Keep the log and cursor file in writable session scratch space.
 
@@ -32,9 +32,10 @@ Harness-specific orchestration for attaching as a live comment handler (follow `
    - Run `house-plan comments watch --project <slug> --since <CURSOR> --register-port <PORT>` as a background daemon with stdout redirected to a fresh JSONL `WATCH_LOG` per launch. Use the saved cursor if restarting a watcher.
    - Run `house-plan comments wait-log --log "$WATCH_LOG" --cursor-file "$CURSOR_FILE" --author <AGENT_LABEL>` as a **foreground / non-daemon** task. Its exit wakes the next turn. Run one waiter per cursor file and use its JSON result as the event feed.
    - Handle `data.batches` and reconcile any `truncated: true` batch using `comments list --fields id,status`. Then write `data.maxCursor` to `CURSOR_FILE` and start the next wait. The waiter advances the saved cursor automatically for batches that only contain the agent's events.
-   - If the daemon exits, inspect its stderr and restart it from the saved cursor.
+   - The watcher retries transient loopback failures. If it exits, inspect stderr and restart it from the saved cursor.
 
 3. **Coordinator + per-thread worker (context hygiene)**:
    - When your runtime supports subagents and multiple threads are active, keep the main session as a thin **coordinator**: it owns the watcher loop, delegates each `threadId` to a fresh worker subagent, and **serializes `comments apply-proposal`** so revision bumps do not race and invalidated pending proposals get refreshed.
-   - Each **thread worker** handles one `threadId` in a clean context (`comments context` → inspect `annotatedPngPath` → prepare `ops.json` → `comments propose` / `comments reply` → return a brief status summary). Use a lighter/faster model for coordination or simple replies, and a stronger model for multi-wall geometry edits.
+   - Use `comments reply --attach FILE.png` to show a PNG in an area thread. Pass `--author <AGENT_LABEL>` on `comments resolve` and `comments reopen` so the waiter can skip its own status changes.
+   - Each **thread worker** handles one `threadId` in a clean context (`comments context --no-render` → inspect any existing `annotatedPngPath` → render context if needed → prepare `ops.json` → `comments propose` / `comments reply` → return a brief status summary). Use a lighter/faster model for coordination or simple replies, and a stronger model for multi-wall geometry edits.
 </live_comment_handler>

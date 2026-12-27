@@ -9,6 +9,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -1853,14 +1854,14 @@ describe("comments CLI watch and serve", () => {
     );
     for (const expected of [
       "comments list --plan FILE [--comments FILE] [--status open|waiting_approval|resolved] [--limit N] [--fields LIST] [--include-strokes]",
-      "comments context --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
-      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
+      "comments context --plan FILE --thread ID [--no-render] [--comments FILE] [--include-strokes] [--full]",
+      "comments reply --plan FILE --thread ID --message TEXT [--attach FILE.png] [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
       "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE] [--include-strokes] [--full]",
       "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
       "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
       "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE] [--include-strokes] [--full]",
-      "comments resolve --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
-      "comments reopen --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments resolve --plan FILE --thread ID [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
+      "comments reopen --plan FILE --thread ID [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
       "comments import --plan FILE --input FILE [--comments FILE] [--include-strokes]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
@@ -2753,4 +2754,239 @@ describe("comments area drawing CLI", () => {
     },
     20000,
   );
+});
+
+describe("live comment review", () => {
+  it("reads a thread without rendering and posts a PNG reply", async () => {
+    const directory = await makeTempDirectory("house-plan-comment-reply-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    parseOk(
+      await runCli(
+        "comments",
+        "import",
+        "--plan",
+        planPath,
+        "--input",
+        exportPath,
+      ),
+      "import",
+    );
+    const paths = commentsPathsFor(planPath);
+    const threadArgs = ["--plan", planPath, "--thread", "thread-1"];
+    const context = parseOk<{ messages: unknown[] }>(
+      await runCli("comments", "context", ...threadArgs, "--no-render"),
+      "read-only context",
+    );
+    expect(context.messages).toHaveLength(1);
+    expect(context).not.toHaveProperty("pngPath");
+    expect(existsSync(paths.assetsDir)).toBe(false);
+
+    const png = parseOk<{ pngPath: string }>(
+      await runCli("comments", "context", ...threadArgs),
+      "render context",
+    );
+    const rejected = await runCli(
+      "comments",
+      "reply",
+      ...threadArgs,
+      "--message",
+      "Invalid preview",
+      "--attach",
+      exportPath,
+    );
+    expect(parseError(rejected, "invalid attachment").status).toBe(2);
+
+    const reply = parseOk<{ message: { attachment: string; author: string } }>(
+      await runCli(
+        "comments",
+        "reply",
+        ...threadArgs,
+        "--message",
+        "Preview",
+        "--attach",
+        png.pngPath,
+      ),
+      "reply with attachment",
+    );
+    expect(reply.message.author).toBe("agent");
+    expect(
+      await readFile(join(paths.assetsDir, reply.message.attachment)),
+    ).toEqual(await readFile(png.pngPath));
+    const updated = parseOk<{ messages: Array<{ attachment?: string }> }>(
+      await runCli("comments", "context", ...threadArgs, "--no-render"),
+      "read reply",
+    );
+    expect(updated.messages).toHaveLength(2);
+    expect(updated.messages[1]?.attachment).toBe(reply.message.attachment);
+  });
+
+  it("attributes status changes to the given author", async () => {
+    const directory = await makeTempDirectory("house-plan-comment-status-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    parseOk(
+      await runCli(
+        "comments",
+        "import",
+        "--plan",
+        planPath,
+        "--input",
+        exportPath,
+      ),
+      "import",
+    );
+    const threadArgs = [
+      "--plan",
+      planPath,
+      "--thread",
+      "thread-1",
+      "--author",
+      "agent",
+    ];
+    parseOk(await runCli("comments", "resolve", ...threadArgs), "resolve");
+    parseOk(await runCli("comments", "reopen", ...threadArgs), "reopen");
+    const { events } = parseOk<{ events: unknown[] }>(
+      await runCli(
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--since",
+        "1",
+        "--once",
+      ),
+      "status events",
+    );
+    expect(events).toMatchObject([
+      { type: "thread.resolved", actor: "agent" },
+      { type: "thread.reopened", actor: "agent" },
+    ]);
+  });
+
+  it("retries disconnected heartbeats and delivery reports without replaying batches", async () => {
+    const directory = await makeTempDirectory("house-plan-watch-reconnect-");
+    const { planPath, levelIds, roomId } = await makePlan(
+      groundOperations(),
+      directory,
+    );
+    const exportPath = await exportAreaThread(
+      directory,
+      planPath,
+      levelIds.ground ?? "",
+      roomId,
+    );
+    parseOk(
+      await runCli(
+        "comments",
+        "import",
+        "--plan",
+        planPath,
+        "--input",
+        exportPath,
+      ),
+      "import",
+    );
+    let heartbeats = 0;
+    const reports: string[] = [];
+    const server = createServer((request, response) => {
+      const cursor = request.headers["x-house-plan-watch-delivered"];
+      if (typeof cursor === "string") {
+        reports.push(cursor);
+        if (reports.length === 1) {
+          request.socket.destroy();
+          return;
+        }
+      } else {
+        heartbeats += 1;
+        if (heartbeats === 1) {
+          request.socket.destroy();
+          return;
+        }
+      }
+      response.writeHead(204).end();
+    });
+    try {
+      await new Promise<void>((ready, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", ready);
+      });
+      const address = server.address();
+      if (address === null || typeof address === "string")
+        throw new Error("Missing test server port");
+      const watching = spawn(process.execPath, [
+        bin,
+        "comments",
+        "watch",
+        "--plan",
+        planPath,
+        "--since",
+        "0",
+        "--register-port",
+        String(address.port),
+      ]);
+      let output = "";
+      let stderr = "";
+      watching.stdout.on("data", (chunk) => {
+        output += String(chunk);
+      });
+      watching.stderr.on("data", (chunk) => {
+        stderr += String(chunk);
+      });
+      try {
+        await waitForCondition(
+          () => reports.length >= 2 || watching.exitCode !== null,
+        );
+        expect(watching.exitCode, stderr).toBeNull();
+        expect(reports).toEqual(["1", "1"]);
+        parseOk(
+          await runCli(
+            "comments",
+            "reply",
+            "--plan",
+            planPath,
+            "--thread",
+            "thread-1",
+            "--message",
+            "Next",
+          ),
+          "new reply",
+        );
+        await waitForCondition(() => reports.includes("2"));
+        expect(
+          output
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line).data.cursor),
+        ).toEqual([1, 2]);
+        expect(stderr).toBe("");
+      } finally {
+        watching.kill();
+        await new Promise<void>((resolveExit) => {
+          if (watching.exitCode !== null || watching.signalCode !== null)
+            resolveExit();
+          else watching.once("exit", () => resolveExit());
+        });
+      }
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((close) => server.close(() => close()));
+    }
+  }, 12000);
 });

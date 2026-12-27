@@ -1241,6 +1241,7 @@ const commentsContextHandler = Effect.fn("Comments.context")(function* ({
   project,
   registry,
   thread,
+  noRender,
   includeStrokes,
   full,
 }: {
@@ -1249,6 +1250,7 @@ const commentsContextHandler = Effect.fn("Comments.context")(function* ({
   readonly project: Option.Option<string>;
   readonly registry: Option.Option<string>;
   readonly thread: string;
+  readonly noRender: boolean;
   readonly includeStrokes: boolean;
   readonly full: boolean;
 }) {
@@ -1260,7 +1262,7 @@ const commentsContextHandler = Effect.fn("Comments.context")(function* ({
   });
   const commentsApi = yield* loadComments();
   const result = yield* commentsEffect(() =>
-    commentsApi.contextCommentOnDisk(paths, { threadId: thread }),
+    commentsApi.contextCommentOnDisk(paths, { threadId: thread, noRender }),
   );
   const formattedMessages = result.messages.map((message) =>
     formatCommentMessage(message, includeStrokes),
@@ -1295,6 +1297,14 @@ const commentsContextHandler = Effect.fn("Comments.context")(function* ({
   yield* writeSuccess("comments.context", payload);
 });
 
+const invalidCommentAuthor = (author: string) =>
+  new CommandError({
+    type: "invalid_input",
+    message: `Unknown comment author '${author}'`,
+    hint: "Pass --author owner or --author agent.",
+    exit: 2,
+  });
+
 const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
   plan,
   comments,
@@ -1303,6 +1313,7 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
   thread,
   message,
   author,
+  attach,
   includeStrokes,
   full,
 }: {
@@ -1313,18 +1324,12 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
   readonly thread: string;
   readonly message: string;
   readonly author: string;
+  readonly attach: Option.Option<string>;
   readonly includeStrokes: boolean;
   readonly full: boolean;
 }) {
   if (!isCommentAuthor(author)) {
-    return yield* fail(
-      new CommandError({
-        type: "invalid_input",
-        message: `Unknown comment author '${author}'`,
-        hint: "Pass --author owner or --author agent.",
-        exit: 2,
-      }),
-    );
+    return yield* fail(invalidCommentAuthor(author));
   }
   const { commentsPaths: paths } = yield* resolveProjectSource({
     plan,
@@ -1338,6 +1343,7 @@ const commentsReplyHandler = Effect.fn("Comments.reply")(function* ({
       threadId: thread,
       text: message,
       author,
+      ...(Option.isSome(attach) ? { attachmentPath: attach.value } : {}),
     }),
   );
   const latestMessage = result.thread.messages.at(-1);
@@ -1593,6 +1599,7 @@ const commentsStatusHandler = (action: "resolve" | "reopen") =>
     project,
     registry,
     thread,
+    author,
     includeStrokes,
     full,
   }: {
@@ -1601,9 +1608,13 @@ const commentsStatusHandler = (action: "resolve" | "reopen") =>
     readonly project: Option.Option<string>;
     readonly registry: Option.Option<string>;
     readonly thread: string;
+    readonly author: string;
     readonly includeStrokes: boolean;
     readonly full: boolean;
   }) {
+    if (!isCommentAuthor(author)) {
+      return yield* fail(invalidCommentAuthor(author));
+    }
     const { commentsPaths: paths } = yield* resolveProjectSource({
       plan,
       comments,
@@ -1615,7 +1626,7 @@ const commentsStatusHandler = (action: "resolve" | "reopen") =>
       commentsApi.changeThreadStatusOnDisk(paths, {
         threadId: thread,
         action,
-        actor: "owner",
+        actor: author,
       }),
     );
     const payload = full
@@ -2105,13 +2116,14 @@ const commentsContextCommand = Command.make(
   {
     ...projectSourceOptions,
     thread: Options.text("thread"),
+    noRender: Options.boolean("no-render").pipe(Options.withDefault(false)),
     includeStrokes: includeStrokesFlag,
     full: fullFlag,
   },
   commentsContextHandler,
 ).pipe(
   Command.withDescription(
-    "Render a cropped presentation PNG for an area or item thread and return its elements, messages and PNG path (pass --full for full thread payload, --include-strokes for raw drawing coordinates). Use comments list for plan-wide threads (context exits 2). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
+    "Render a cropped presentation PNG for an area or item thread and return its elements, messages and PNG path (pass --full for full thread payload, --include-strokes for raw drawing coordinates). Pass --no-render to read a thread without writing PNGs, including plan-wide threads. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments context --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
@@ -2120,6 +2132,7 @@ const commentsReplyCommand = Command.make(
   {
     ...projectSourceOptions,
     thread: Options.text("thread"),
+    attach: Options.file("attach").pipe(Options.optional),
     message: Options.text("message"),
     author: Options.text("author").pipe(Options.withDefault("agent")),
     includeStrokes: includeStrokesFlag,
@@ -2128,7 +2141,7 @@ const commentsReplyCommand = Command.make(
   commentsReplyHandler,
 ).pipe(
   Command.withDescription(
-    'Append a reply to a comment thread (--author agent|owner, default agent). Returns a compact thread summary by default (pass --full for full thread). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reply --plan plan.houseplan.json --thread THREAD_ID --message "Please widen the door"',
+    'Append a reply to a comment thread (--author agent|owner, default agent). Use --attach FILE.png to add one PNG to an area thread. Returns a compact thread summary by default (pass --full for full thread). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reply --plan plan.houseplan.json --thread THREAD_ID --message "Please widen the door"',
   ),
 );
 
@@ -2204,13 +2217,14 @@ const commentsResolveCommand = Command.make(
   {
     ...projectSourceOptions,
     thread: Options.text("thread"),
+    author: Options.text("author").pipe(Options.withDefault("owner")),
     includeStrokes: includeStrokesFlag,
     full: fullFlag,
   },
   commentsStatusHandler("resolve"),
 ).pipe(
   Command.withDescription(
-    "Mark a comment thread resolved. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments resolve --plan plan.houseplan.json --thread THREAD_ID",
+    "Mark a comment thread resolved (--author agent|owner, default owner). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments resolve --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
@@ -2219,13 +2233,14 @@ const commentsReopenCommand = Command.make(
   {
     ...projectSourceOptions,
     thread: Options.text("thread"),
+    author: Options.text("author").pipe(Options.withDefault("owner")),
     includeStrokes: includeStrokesFlag,
     full: fullFlag,
   },
   commentsStatusHandler("reopen"),
 ).pipe(
   Command.withDescription(
-    "Reopen a resolved comment thread. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reopen --plan plan.houseplan.json --thread THREAD_ID",
+    "Reopen a resolved comment thread (--author agent|owner, default owner). Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments reopen --plan plan.houseplan.json --thread THREAD_ID",
   ),
 );
 
@@ -2256,7 +2271,7 @@ const commentsWatchCommand = Command.make(
   commentsWatchHandler,
 ).pipe(
   Command.withDescription(
-    "Wait for comment/reply/proposal/approval events with seq > --since; exits immediately when events exist, on --timeout-ms, or with --once. Use --register-port PORT for a continuous loopback watcher that emits event batches as JSON Lines. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments watch --plan plan.houseplan.json --since 0 --once\n  house-plan comments watch --plan plan.houseplan.json --since 0 --register-port 7331",
+    "Wait for comment/reply/proposal/approval events with seq > --since; exits immediately when events exist, on --timeout-ms, or with --once. Use --register-port PORT for a continuous loopback watcher that emits event batches as JSON Lines and retries transient loopback request failures. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments watch --plan plan.houseplan.json --since 0 --once\n  house-plan comments watch --plan plan.houseplan.json --since 0 --register-port 7331",
   ),
 );
 
@@ -2881,7 +2896,7 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.9.6";
+const cliVersion = "0.9.7";
 
 const furnitureListCommand = Command.make(
   "list",
@@ -3018,14 +3033,14 @@ const commandsHandler = () =>
       "render --plan FILE --all-levels --out-dir DIR [--style technical|presentation] [--format svg|png] [--area-mode axis|net] [--width N] [--allow-invalid] [--overwrite]",
       "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
       "comments list --plan FILE [--comments FILE] [--status open|waiting_approval|resolved] [--limit N] [--fields LIST] [--include-strokes]",
-      "comments context --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
-      "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
+      "comments context --plan FILE --thread ID [--no-render] [--comments FILE] [--include-strokes] [--full]",
+      "comments reply --plan FILE --thread ID --message TEXT [--attach FILE.png] [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
       "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE] [--include-strokes] [--full]",
       "comments approve --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
       "comments reject --plan FILE --thread ID [--proposal ID] [--comments FILE] [--include-strokes] [--full]",
       "comments apply-proposal --plan FILE --thread ID [--proposal ID] --expected-revision N [--comments FILE] [--include-strokes] [--full]",
-      "comments resolve --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
-      "comments reopen --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
+      "comments resolve --plan FILE --thread ID [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
+      "comments reopen --plan FILE --thread ID [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
       "comments import --plan FILE --input FILE [--comments FILE] [--include-strokes]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
@@ -3036,14 +3051,14 @@ const commandsHandler = () =>
       "comments webhook show --plan FILE [--comments FILE]",
       "comments webhook clear --plan FILE [--comments FILE]",
       "comments list --project SLUG [--registry FILE] [--status open|waiting_approval|resolved] [--limit N] [--fields LIST] [--include-strokes]",
-      "comments context --project SLUG --thread ID [--registry FILE] [--include-strokes] [--full]",
-      "comments reply --project SLUG --thread ID --message TEXT [--author agent|owner] [--registry FILE] [--include-strokes] [--full]",
+      "comments context --project SLUG --thread ID [--no-render] [--registry FILE] [--include-strokes] [--full]",
+      "comments reply --project SLUG --thread ID --message TEXT [--attach FILE.png] [--author agent|owner] [--registry FILE] [--include-strokes] [--full]",
       "comments propose --project SLUG --thread ID --input FILE --expected-revision N --message TEXT [--registry FILE] [--include-strokes] [--full]",
       "comments approve --project SLUG --thread ID [--proposal ID] [--registry FILE] [--include-strokes] [--full]",
       "comments reject --project SLUG --thread ID [--proposal ID] [--registry FILE] [--include-strokes] [--full]",
       "comments apply-proposal --project SLUG --thread ID [--proposal ID] --expected-revision N [--registry FILE] [--include-strokes] [--full]",
-      "comments resolve --project SLUG --thread ID [--registry FILE] [--include-strokes] [--full]",
-      "comments reopen --project SLUG --thread ID [--registry FILE] [--include-strokes] [--full]",
+      "comments resolve --project SLUG --thread ID [--author agent|owner] [--registry FILE] [--include-strokes] [--full]",
+      "comments reopen --project SLUG --thread ID [--author agent|owner] [--registry FILE] [--include-strokes] [--full]",
       "comments import --project SLUG --input FILE [--registry FILE] [--include-strokes]",
       "comments watch --project SLUG --since N [--timeout-ms N] [--once] [--types LIST] [--registry FILE]",
       "comments watch --project SLUG --since N --register-port PORT [--types LIST] [--registry FILE]",
