@@ -95,4 +95,36 @@ describe("renderObjectSymbol", () => {
       expect(svg).not.toContain('class="object-fill"');
     },
   );
+
+  it("renders kitchen_island with side-by-side non-overlapping sink and cooktop", () => {
+    const svg = renderObjectSymbol({
+      id: "obj_island",
+      name: "k3_island",
+      label: "",
+      kind: "kitchen_island",
+      center: { x: 200, y: 200 },
+      width: 180,
+      depth: 90,
+      rotation: 0,
+    });
+    expect(svg).toBeDefined();
+    expect(svg).toContain('class="symbol-kitchen-island"');
+    const rects = [
+      ...(svg ?? "").matchAll(
+        /<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/g,
+      ),
+    ].map((m) => ({
+      x: Number(m[1]),
+      y: Number(m[2]),
+      w: Number(m[3]),
+      h: Number(m[4]),
+    }));
+    const [island, sink, stove] = rects;
+    if (!island || !sink || !stove) {
+      throw new Error("Expected 3 rects in kitchen_island SVG");
+    }
+    expect(sink.y).toBeGreaterThan(island.y);
+    expect(sink.y + sink.h).toBeLessThan(island.y + island.h);
+    expect(sink.x + sink.w).toBeLessThan(stove.x);
+  });
 });

@@ -177,9 +177,19 @@ export const renderObjectSymbol = (
       return `<g class="symbol-double-sink"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><rect x="${x0 + w * 0.08}" y="${y0 + h * 0.18}" width="${bw}" height="${h * 0.66}" rx="5" fill="none" stroke="${stroke}" stroke-width="1.4"/><rect x="${x0 + w * 0.56}" y="${y0 + h * 0.18}" width="${bw}" height="${h * 0.66}" rx="5" fill="none" stroke="${stroke}" stroke-width="1.4"/></g>`;
     }
     case "kitchen_island": {
-      const stoveY = y0 + h * 0.68;
-      const sinkY = y0 + h * 0.24;
-      return `<g class="symbol-kitchen-island"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${x0 + w * 0.15}" y="${sinkY - 22}" width="${w * 0.48}" height="44" rx="3" fill="none" stroke="${stroke}" stroke-width="1.5"/><rect x="${x0 + w * 0.15}" y="${stoveY - 26}" width="${w * 0.52}" height="52" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${x0 + w * 0.29}" cy="${stoveY - 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${x0 + w * 0.53}" cy="${stoveY - 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${x0 + w * 0.29}" cy="${stoveY + 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${x0 + w * 0.53}" cy="${stoveY + 12}" r="7" fill="none" stroke="${stroke}" stroke-width="1.4"/></g>`;
+      const padX = w * 0.08;
+      const itemH = Math.min(h * 0.62, Math.max(24, h - 20));
+      const itemY = cy - itemH / 2;
+      const sinkW = w * 0.34;
+      const stoveW = w * 0.34;
+      const sinkX = x0 + padX;
+      const stoveX = x0 + w - padX - stoveW;
+      const burnerR = Math.min(stoveW, itemH) * 0.14;
+      const bx1 = stoveX + stoveW * 0.3;
+      const bx2 = stoveX + stoveW * 0.7;
+      const by1 = itemY + itemH * 0.3;
+      const by2 = itemY + itemH * 0.7;
+      return `<g class="symbol-kitchen-island"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${sinkX}" y="${itemY}" width="${sinkW}" height="${itemH}" rx="4" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${sinkX + sinkW / 2}" cy="${cy}" r="3" fill="${stroke}"/><rect x="${stoveX}" y="${itemY}" width="${stoveW}" height="${itemH}" rx="2" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${bx1}" cy="${by1}" r="${burnerR}" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${bx2}" cy="${by1}" r="${burnerR}" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${bx1}" cy="${by2}" r="${burnerR}" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${bx2}" cy="${by2}" r="${burnerR}" fill="none" stroke="${stroke}" stroke-width="1.4"/></g>`;
     }
     case "fireplace": {
       const pad = Math.min(w, h) * 0.14;
