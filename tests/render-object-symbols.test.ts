@@ -69,4 +69,30 @@ describe("renderObjectSymbol", () => {
     expect(svg).toContain('width="90"');
     expect(svg).toContain('height="97"');
   });
+
+  it.each([
+    ["bidet", 40, 60, "symbol-bidet"],
+    ["wardrobe", 150, 58, "symbol-wardrobe"],
+    ["cooktop", 60, 60, "symbol-cooktop"],
+    ["fridge", 60, 65, "symbol-fridge"],
+    ["dishwasher", 60, 60, "symbol-dishwasher"],
+    ["washer", 60, 60, "symbol-washer"],
+  ])(
+    "renders %s with a dedicated architectural symbol",
+    (kind, width, depth, className) => {
+      const svg = renderObjectSymbol({
+        id: `obj_${kind}`,
+        name: kind,
+        label: "",
+        kind,
+        center: { x: 100, y: 100 },
+        width,
+        depth,
+        rotation: 0,
+      });
+      expect(svg).toBeDefined();
+      expect(svg).toContain(`class="${className}"`);
+      expect(svg).not.toContain('class="object-fill"');
+    },
+  );
 });

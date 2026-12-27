@@ -130,6 +130,45 @@ export const renderObjectSymbol = (
       const bowlH = h * 0.68;
       return `<g class="symbol-toilet"><rect x="${x0}" y="${y0}" width="${w}" height="${tankH}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><ellipse cx="${cx}" cy="${y0 + tankH + bowlH * 0.48}" rx="${bowlW / 2}" ry="${bowlH / 2}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/></g>`;
     }
+    case "bidet": {
+      const backH = h * 0.22;
+      const bowlW = w * 0.74;
+      const bowlH = h * 0.72;
+      const rimY = y0 + backH + bowlH * 0.46;
+      return `<g class="symbol-bidet"><rect x="${x0 + w * 0.1}" y="${y0}" width="${w * 0.8}" height="${backH}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/><ellipse cx="${cx}" cy="${rimY}" rx="${bowlW / 2}" ry="${bowlH / 2}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><ellipse cx="${cx}" cy="${rimY}" rx="${bowlW * 0.3}" ry="${bowlH * 0.32}" fill="none" stroke="${stroke}" stroke-width="1.2"/><circle cx="${cx}" cy="${y0 + backH + 5}" r="2.5" fill="${stroke}"/></g>`;
+    }
+    case "wardrobe": {
+      const rodY = y0 + h * 0.48;
+      const frontY = y0 + h - 5;
+      return `<g class="symbol-wardrobe"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${frontY}" x2="${x0 + w}" y2="${frontY}" stroke="${stroke}" stroke-width="1.2"/><line x1="${x0 + 4}" y1="${rodY}" x2="${x0 + w - 4}" y2="${rodY}" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="6 4"/><line x1="${x0 + w * 0.22}" y1="${y0 + h * 0.22}" x2="${x0 + w * 0.22}" y2="${y0 + h * 0.74}" stroke="${stroke}" stroke-width="1.1" stroke-opacity="0.65"/><line x1="${x0 + w * 0.5}" y1="${y0 + h * 0.22}" x2="${x0 + w * 0.5}" y2="${y0 + h * 0.74}" stroke="${stroke}" stroke-width="1.1" stroke-opacity="0.65"/><line x1="${x0 + w * 0.78}" y1="${y0 + h * 0.22}" x2="${x0 + w * 0.78}" y2="${y0 + h * 0.74}" stroke="${stroke}" stroke-width="1.1" stroke-opacity="0.65"/></g>`;
+    }
+    case "cooktop": {
+      const pad = Math.min(w, h) * 0.08;
+      const rBig = Math.min(w, h) * 0.16;
+      const rSmall = Math.min(w, h) * 0.12;
+      const lx = x0 + w * 0.3;
+      const rxPos = x0 + w * 0.7;
+      const ty = y0 + h * 0.32;
+      const by = y0 + h * 0.68;
+      return `<g class="symbol-cooktop"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><rect x="${x0 + pad}" y="${y0 + pad}" width="${w - 2 * pad}" height="${h - 2 * pad}" rx="2" fill="none" stroke="${stroke}" stroke-width="1.2"/><circle cx="${lx}" cy="${ty}" r="${rBig}" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${rxPos}" cy="${ty}" r="${rSmall}" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${lx}" cy="${by}" r="${rSmall}" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${rxPos}" cy="${by}" r="${rBig}" fill="none" stroke="${stroke}" stroke-width="1.5"/></g>`;
+    }
+    case "fridge": {
+      const doorY = y0 + h - 7;
+      const pad = Math.min(w, h) * 0.1;
+      return `<g class="symbol-fridge"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${doorY}" x2="${x0 + w}" y2="${doorY}" stroke="${stroke}" stroke-width="1.4"/><line x1="${x0 + pad}" y1="${y0 + pad}" x2="${x0 + w - pad}" y2="${doorY - pad}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.45"/><line x1="${x0 + w - pad}" y1="${y0 + pad}" x2="${x0 + pad}" y2="${doorY - pad}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.45"/><line x1="${x0 + w * 0.72}" y1="${doorY + 3.5}" x2="${x0 + w * 0.9}" y2="${doorY + 3.5}" stroke="${stroke}" stroke-width="1.8"/></g>`;
+    }
+    case "dishwasher": {
+      const pad = Math.min(w, h) * 0.12;
+      const panelY = y0 + h - 9;
+      return `<g class="symbol-dishwasher"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${panelY}" x2="${x0 + w}" y2="${panelY}" stroke="${stroke}" stroke-width="1.3"/><path d="M${x0 + pad} ${panelY - pad} L${cx} ${y0 + pad} L${x0 + w - pad} ${panelY - pad}" fill="none" stroke="${stroke}" stroke-width="1.3"/><line x1="${x0 + w * 0.3}" y1="${panelY + 4.5}" x2="${x0 + w * 0.7}" y2="${panelY + 4.5}" stroke="${stroke}" stroke-width="1.4"/></g>`;
+    }
+    case "washer": {
+      const rOuter = Math.min(w, h) * 0.32;
+      const rInner = rOuter * 0.62;
+      const panelY = y0 + h - 10;
+      const drumCy = y0 + (panelY - y0) / 2;
+      return `<g class="symbol-washer"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${panelY}" x2="${x0 + w}" y2="${panelY}" stroke="${stroke}" stroke-width="1.3"/><circle cx="${cx}" cy="${drumCy}" r="${rOuter}" fill="none" stroke="${stroke}" stroke-width="1.5"/><circle cx="${cx}" cy="${drumCy}" r="${rInner}" fill="none" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="4 3"/><rect x="${x0 + 6}" y="${panelY + 2.5}" width="${w * 0.24}" height="5" rx="1" fill="none" stroke="${stroke}" stroke-width="1.1"/></g>`;
+    }
     case "sink": {
       return `<g class="symbol-sink"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><rect x="${x0 + w * 0.14}" y="${y0 + h * 0.18}" width="${w * 0.72}" height="${h * 0.66}" rx="6" fill="none" stroke="${stroke}" stroke-width="1.4"/><circle cx="${cx}" cy="${y0 + h * 0.48}" r="3" fill="${stroke}"/></g>`;
     }

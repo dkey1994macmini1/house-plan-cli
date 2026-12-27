@@ -69,8 +69,17 @@ describe("furniture preset inheritance", () => {
     expect(Either.getOrThrow(catalog.show("fridge"))).toMatchObject({
       width: 60,
       depth: 65,
-      kind: "appliance",
+      kind: "fridge",
       source: "built-in",
+    });
+    expect(Either.getOrThrow(catalog.show("cooktop"))).toMatchObject({
+      kind: "cooktop",
+    });
+    expect(Either.getOrThrow(catalog.show("dishwasher"))).toMatchObject({
+      kind: "dishwasher",
+    });
+    expect(Either.getOrThrow(catalog.show("washer"))).toMatchObject({
+      kind: "washer",
     });
     expect(Either.getOrThrow(catalog.show("compact-wc")).ergonomics).toEqual([
       "Tight guest WC: >= 55 cm clear in front.",

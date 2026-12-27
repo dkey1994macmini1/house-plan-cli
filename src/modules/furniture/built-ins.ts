@@ -445,11 +445,11 @@ export const builtInPresets: readonly ResolvedPreset[] = [
     "Leave 90-105 cm work aisle for one cook or 120 cm for two cooks / opposite appliances (dishwasher, oven).",
     "For island seating, allow 60 cm width per seat and 90-110 cm behind seated diners for passage.",
   ]),
-  builtIn("fridge", "Refrigerator", 60, 65, "appliance", [
+  builtIn("fridge", "Refrigerator", 60, 65, "fridge", [
     "Leave >= 90-100 cm in front for door swing and >= 38-40 cm landing counter beside the handle side.",
     "Keep work-triangle legs between fridge, sink and cooktop at 120-270 cm each (total 400-790 cm).",
   ]),
-  builtIn("cooktop", "Cooktop", 60, 60, "appliance", [
+  builtIn("cooktop", "Cooktop", 60, 60, "cooktop", [
     "Leave >= 30-40 cm landing counter on both sides and >= 90-120 cm clear work aisle in front.",
     "Keep away from door swings and main through-traffic.",
   ]),
@@ -465,7 +465,7 @@ export const builtInPresets: readonly ResolvedPreset[] = [
     "Leave 45-60 cm landing counter on each side and place the dishwasher within 90 cm.",
     "Keep work-triangle legs between fridge, sink and cooktop at 120-270 cm each.",
   ]),
-  builtIn("dishwasher", "Dishwasher", 60, 60, "appliance", [
+  builtIn("dishwasher", "Dishwasher", 60, 60, "dishwasher", [
     "Place within 90 cm of the kitchen sink.",
     "Leave >= 100-120 cm in front so the open door (~60 cm) still leaves standing and passing space.",
   ]),
@@ -529,7 +529,7 @@ export const builtInPresets: readonly ResolvedPreset[] = [
     "cabinet",
     storageUnitErgonomics,
   ),
-  builtIn("washer", "Washing machine", 60, 60, "appliance", [
+  builtIn("washer", "Washing machine", 60, 60, "washer", [
     "Leave >= 100-120 cm clear floor space in front of front-loading laundry machines for crouching and baskets.",
   ]),
   builtIn("entry_bench", "Entry bench", 100, 40, "bench", [
