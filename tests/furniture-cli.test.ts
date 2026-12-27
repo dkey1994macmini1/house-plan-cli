@@ -50,7 +50,7 @@ describe("furniture CLI", () => {
       "--catalog",
       catalog,
       "--search",
-      "METOD",
+      "kitchen.base",
       "--limit",
       "2",
       "--fields",
@@ -63,8 +63,8 @@ describe("furniture CLI", () => {
       schemaVersion: 1,
       data: {
         presets: [
-          { id: "ikea.metod.base.37", width: 60, depth: 37 },
-          { id: "ikea.metod.base.60", width: 60, depth: 60 },
+          { id: "kitchen.base.20", width: 20, depth: 60 },
+          { id: "kitchen.base.30", width: 30, depth: 60 },
         ],
       },
     });
@@ -107,6 +107,7 @@ describe("furniture CLI", () => {
       kind: "sofa",
       label: "Guest sofa",
       width: 190.5,
+      ergonomics: expect.arrayContaining([expect.stringContaining("45-60 cm")]),
     });
 
     const bytes = await readFile(catalog, "utf8");
@@ -143,7 +144,7 @@ describe("furniture CLI", () => {
         presets: [
           {
             id: "guest",
-            extends: "ikea.malm.140x200",
+            extends: "bed.140x200",
             clearance: { front: 25, back: 0, left: 0, right: 0 },
           },
         ],
@@ -193,12 +194,23 @@ describe("furniture CLI", () => {
       catalog,
     ];
     const original = await readFile(plan, "utf8");
-    expect(await run(...args, "--dry-run")).toMatchObject({
+    const dryRun = await run(...args, "--dry-run");
+    expect(dryRun).toMatchObject({
       status: 0,
       stderr: "",
     });
+    expect(JSON.parse(dryRun.stdout).data.ergonomics).toEqual([
+      {
+        preset: "guest",
+        guidelines: expect.arrayContaining([
+          expect.stringContaining("60-75 cm"),
+        ]),
+      },
+    ]);
     expect(await readFile(plan, "utf8")).toBe(original);
-    expect(await run(...args)).toMatchObject({ status: 0, stderr: "" });
+    const applied = await run(...args);
+    expect(applied).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(applied.stdout).data.ergonomics).toHaveLength(1);
     const persisted = await readFile(plan, "utf8");
     const { objects } = JSON.parse(persisted).storeys[0];
     expect(objects).toMatchObject([
@@ -215,11 +227,15 @@ describe("furniture CLI", () => {
         name: "Spare bed",
         kind: "bed_single",
         width: 102,
-        depth: 210,
+        depth: 209,
         clearance: { front: 0 },
       },
     ]);
-    expect(objects.every((object: object) => !("preset" in object))).toBe(true);
+    expect(
+      objects.every(
+        (object: object) => !("preset" in object) && !("ergonomics" in object),
+      ),
+    ).toBe(true);
     await writeFile(
       input,
       JSON.stringify([

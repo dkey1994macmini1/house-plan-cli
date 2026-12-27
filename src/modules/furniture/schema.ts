@@ -11,6 +11,12 @@ const Clearance = ObjectClearance.pipe(
       "clearance sides must be nonnegative",
   ),
 );
+const ErgonomicGuideline = Schema.String.pipe(
+  Schema.filter(
+    (line) =>
+      line.trim().length > 0 || "ergonomic guideline must be a nonblank string",
+  ),
+);
 
 const PresetDefinition = Schema.Struct({
   id: PresetId,
@@ -20,6 +26,9 @@ const PresetDefinition = Schema.Struct({
   width: Schema.optionalWith(ObjectDimension, { exact: true }),
   depth: Schema.optionalWith(ObjectDimension, { exact: true }),
   clearance: Schema.optionalWith(Clearance, { exact: true }),
+  ergonomics: Schema.optionalWith(Schema.Array(ErgonomicGuideline), {
+    exact: true,
+  }),
 });
 
 export type PresetDefinition = typeof PresetDefinition.Type;
@@ -35,6 +44,7 @@ export type PresetDefaults = Readonly<{
   label: string;
   kind?: string;
   clearance?: typeof Clearance.Type;
+  ergonomics?: readonly string[];
 }>;
 
 export type ResolvedPreset = PresetDefaults &

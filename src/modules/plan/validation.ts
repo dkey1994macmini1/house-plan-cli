@@ -412,13 +412,15 @@ const validateObjects = (storey: Storey): readonly Diagnostic[] =>
     return [...ownDiagnostics, ...wallDiagnostics, ...collisionDiagnostics];
   });
 
-const validateDoorSwingCollisions = (storey: Storey): readonly Diagnostic[] =>
-  storey.openings.flatMap((opening) => {
+const validateDoorSwingCollisions = (storey: Storey): readonly Diagnostic[] => {
+  const swings = storey.openings.flatMap((opening) => {
     const host = named(storey.walls, opening.wall);
     if (!host) return [];
     const swing = new WallSegment(host).doorSwingBounds(opening);
-    if (!swing) return [];
-    return storey.objects.flatMap((object) => {
+    return swing ? [{ opening, swing }] : [];
+  });
+  const doorToObjectDiagnostics = swings.flatMap(({ opening, swing }) =>
+    storey.objects.flatMap((object) => {
       const subject = new PlanObject(object);
       return [
         ...(boundsOverlap(swing, subject.bounds)
@@ -442,8 +444,26 @@ const validateDoorSwingCollisions = (storey: Storey): readonly Diagnostic[] =>
             ]
           : []),
       ];
-    });
-  });
+    }),
+  );
+  const doorToDoorDiagnostics = swings.flatMap(({ opening, swing }, index) =>
+    swings.slice(index + 1).flatMap(({ opening: other, swing: otherSwing }) =>
+      boundsOverlap(swing, otherSwing)
+        ? [
+            {
+              code: "DOOR_SWING_DOOR_COLLISION",
+              severity: "warning" as const,
+              message: `Door '${opening.name}' swing overlaps door '${other.name}' swing`,
+              location: { opening: opening.name, otherOpening: other.name },
+              suggestion:
+                "Adjust hinge side, swing direction, or opening offset so door leaves do not collide.",
+            },
+          ]
+        : [],
+    ),
+  );
+  return [...doorToObjectDiagnostics, ...doorToDoorDiagnostics];
+};
 
 const validateDoorStairApproaches = (storey: Storey): readonly Diagnostic[] =>
   storey.openings.flatMap((opening) => {

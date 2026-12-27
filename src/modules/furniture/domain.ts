@@ -36,6 +36,7 @@ const presetFields = [
   "width",
   "depth",
   "clearance",
+  "ergonomics",
   "source",
 ] as const;
 type PresetField = (typeof presetFields)[number];
@@ -105,6 +106,7 @@ class PresetInheritance {
 
     const kind = definition.kind ?? parent?.kind;
     const clearance = definition.clearance ?? parent?.clearance;
+    const ergonomics = definition.ergonomics ?? parent?.ergonomics;
     return Either.right({
       ...definition,
       width,
@@ -112,6 +114,7 @@ class PresetInheritance {
       label: definition.label ?? parent?.label ?? id,
       ...(kind === undefined ? {} : { kind }),
       ...(clearance === undefined ? {} : { clearance }),
+      ...(ergonomics === undefined ? {} : { ergonomics }),
       source: "custom",
     });
   }
@@ -232,9 +235,12 @@ export class FurnitureCatalog {
     );
   }
 
-  materialize(
+  materializeWithPreset(
     operation: PresetObjectOperation,
-  ): Either.Either<Operation, FurnitureError> {
+  ): Either.Either<
+    Readonly<{ operation: Operation; preset: ResolvedPreset }>,
+    FurnitureError
+  > {
     const { preset: id, ...overrides } = operation.entity;
     const found = this.show(id);
     if (Either.isLeft(found))
@@ -245,16 +251,28 @@ export class FurnitureCatalog {
       );
     const { width, depth, label, kind, clearance } = found.right;
     return Either.right({
-      ...operation,
-      entity: {
-        width,
-        depth,
-        label,
-        ...(kind === undefined ? {} : { kind }),
-        ...(clearance === undefined ? {} : { clearance }),
-        ...overrides,
+      operation: {
+        ...operation,
+        entity: {
+          width,
+          depth,
+          label,
+          ...(kind === undefined ? {} : { kind }),
+          ...(clearance === undefined ? {} : { clearance }),
+          ...overrides,
+        },
       },
+      preset: found.right,
     });
+  }
+
+  materialize(
+    operation: PresetObjectOperation,
+  ): Either.Either<Operation, FurnitureError> {
+    return Either.map(
+      this.materializeWithPreset(operation),
+      ({ operation: resolved }) => resolved,
+    );
   }
 }
 

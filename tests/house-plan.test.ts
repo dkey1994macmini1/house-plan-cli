@@ -1163,6 +1163,50 @@ describe("HousePlanEngine", () => {
     );
   });
 
+  it("warns when two hinged door swings overlap without blocking apply", () => {
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "south-door",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 20,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "west-door",
+          wall: "shell-west",
+          type: "door",
+          variant: "single",
+          offset: 290,
+          width: 90,
+          hinge: "right",
+          swing: "out",
+        },
+      },
+    ]);
+    expect(validate(plan)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "DOOR_SWING_DOOR_COLLISION",
+          severity: "warning",
+          location: { opening: "south-door", otherOpening: "west-door" },
+        }),
+      ]),
+    );
+  });
+
   it("rejects rooms with local doors but no path to an exterior entry", () => {
     const result = apply(emptyPlan(), 0, [
       { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },

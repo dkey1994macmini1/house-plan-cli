@@ -19,7 +19,7 @@ describe("furniture preset inheritance", () => {
           { id: "guest", extends: "deep", label: "" },
           {
             id: "deep",
-            extends: "ikea.metod.corner.128",
+            extends: "kitchen.corner.128",
             depth: 70,
             clearance,
           },
@@ -35,15 +35,46 @@ describe("furniture preset inheritance", () => {
       width: 127.5,
       depth: 70,
       clearance,
+      ergonomics: [
+        "Leave 90-105 cm work aisle in front of base cabinets (120 cm in galley kitchens or opposite an island).",
+        "Allow a ~5 cm filler strip where doors or drawers meet a perpendicular wall.",
+      ],
       source: "custom",
     });
-    expect(
-      Either.getOrThrow(catalog.show("ikea.metod.corner.128")),
-    ).toMatchObject({
-      width: 127.5,
-      depth: 67.5,
+    expect(Either.getOrThrow(catalog.show("kitchen.corner.128"))).toMatchObject(
+      {
+        width: 127.5,
+        depth: 67.5,
+        source: "built-in",
+      },
+    );
+  });
+
+  it("exposes ergonomic built-in presets and allows overriding ergonomics via extends", () => {
+    const catalog = Either.getOrThrow(
+      FurnitureCatalog.decode({
+        schemaVersion: 1,
+        presets: [
+          {
+            id: "compact-wc",
+            extends: "toilet",
+            ergonomics: ["Tight guest WC: >= 55 cm clear in front."],
+          },
+        ],
+      }),
+    );
+
+    const toilet = Either.getOrThrow(catalog.show("toilet"));
+    expect(toilet.ergonomics?.length).toBeGreaterThan(0);
+    expect(Either.getOrThrow(catalog.show("fridge"))).toMatchObject({
+      width: 60,
+      depth: 65,
+      kind: "appliance",
       source: "built-in",
     });
+    expect(Either.getOrThrow(catalog.show("compact-wc")).ergonomics).toEqual([
+      "Tight guest WC: >= 55 cm clear in front.",
+    ]);
   });
 
   it.each([
@@ -88,6 +119,10 @@ describe("furniture preset inheritance", () => {
         },
       ],
       message: "nonnegative",
+    },
+    {
+      presets: [{ id: "a", extends: "sink", ergonomics: ["   "] }],
+      message: "nonblank",
     },
   ])("rejects invalid definitions with '$message'", ({ presets, message }) => {
     const catalog = FurnitureCatalog.decode({ schemaVersion: 1, presets });

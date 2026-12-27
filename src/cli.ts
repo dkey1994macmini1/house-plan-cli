@@ -340,11 +340,17 @@ const hasFurniturePreset = (
 ): operation is PresetObjectOperation =>
   operation.kind === "object.upsert" && operation.entity.preset !== undefined;
 
+type PresetErgonomicsNote = Readonly<{
+  preset: string;
+  guidelines: readonly string[];
+}>;
+
 const materializeFurniture = Effect.fn("Furniture.materializeBatch")(function* (
   operations: ApplyOperationList,
   path: Option.Option<string>,
 ) {
   const concrete: Operation[] = [];
+  const ergonomicsByPreset = new Map<string, readonly string[]>();
   let catalog: Awaited<ReturnType<typeof loadFurnitureCatalog>> | undefined;
   for (const operation of operations) {
     if (!hasFurniturePreset(operation)) {
@@ -354,14 +360,23 @@ const materializeFurniture = Effect.fn("Furniture.materializeBatch")(function* (
     catalog ??= yield* furnitureEffect(() =>
       loadFurnitureCatalog(Option.getOrUndefined(path)),
     );
-    concrete.push(
-      yield* Effect.mapError(
-        catalog.materialize(operation),
-        furnitureCommandError,
-      ),
+    const resolved = yield* Effect.mapError(
+      catalog.materializeWithPreset(operation),
+      furnitureCommandError,
     );
+    concrete.push(resolved.operation);
+    if (
+      resolved.preset.ergonomics &&
+      resolved.preset.ergonomics.length > 0 &&
+      !ergonomicsByPreset.has(resolved.preset.id)
+    ) {
+      ergonomicsByPreset.set(resolved.preset.id, resolved.preset.ergonomics);
+    }
   }
-  return concrete;
+  const ergonomics: readonly PresetErgonomicsNote[] = [
+    ...ergonomicsByPreset.entries(),
+  ].map(([preset, guidelines]) => ({ preset, guidelines }));
+  return { operations: concrete, ergonomics };
 });
 
 const applyHandler = ({
@@ -428,7 +443,10 @@ const applyHandler = ({
       return;
     }
     const plan = yield* loadPlanFromDisk(planPath);
-    const operations = yield* materializeFurniture(decoded.right, catalog);
+    const { operations, ergonomics } = yield* materializeFurniture(
+      decoded.right,
+      catalog,
+    );
     const result = apply(plan, expectedRevision.value, operations);
     if ("ok" in result) {
       const exitCode: 1 | 2 | 5 =
@@ -469,9 +487,10 @@ const applyHandler = ({
       surveyPlan(result),
       parseRoomFilter(rooms),
     );
+    const ergonomicsField = ergonomics.length > 0 ? { ergonomics } : {};
     const payload = summary
-      ? { revision: result.revision, valid: true, survey }
-      : { plan: result, survey };
+      ? { revision: result.revision, valid: true, survey, ...ergonomicsField }
+      : { plan: result, survey, ...ergonomicsField };
     if (dryRun) {
       yield* writeSuccess("plan.dry_run", payload, plan.revision, diagnostics);
       return;
@@ -2896,14 +2915,14 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.9.7";
+const cliVersion = "0.9.8";
 
 const furnitureListCommand = Command.make(
   "list",
   {
     catalog: catalogFlag,
     search: Options.text("search").pipe(Options.withDefault("")),
-    limit: Options.integer("limit").pipe(Options.withDefault(50)),
+    limit: Options.integer("limit").pipe(Options.withDefault(100)),
     fields: Options.text("fields").pipe(Options.withDefault(allPresetFields)),
   },
   Effect.fn("Furniture.list")(function* ({ catalog, search, limit, fields }) {
@@ -2918,7 +2937,7 @@ const furnitureListCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "List resolved presets by ID. Search ID, kind and label, limit results (default 50), and project comma-separated fields.\n\nExamples:\n  house-plan furniture list --search METOD --limit 5 --fields id,width,depth",
+    "List resolved presets by ID. Search ID, kind and label, limit results (default 100), and project comma-separated fields.\n\nExamples:\n  house-plan furniture list --search kitchen --limit 5 --fields id,width,depth",
   ),
 );
 
@@ -2937,7 +2956,7 @@ const furnitureShowCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Show one resolved preset.\n\nExamples:\n  house-plan furniture show --id ikea.malm.140x200",
+    "Show one resolved preset.\n\nExamples:\n  house-plan furniture show --id bed.140x200",
   ),
 );
 

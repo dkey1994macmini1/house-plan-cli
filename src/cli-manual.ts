@@ -44,10 +44,11 @@ house-plan transform --plan plan.houseplan.json --expected-revision 1 --mode ref
 
 ### 3. Browse and place furniture presets
 \`\`\`sh
-house-plan furniture list --search METOD --limit 10 --fields id,width,depth
-house-plan furniture show --id ikea.malm.140x200
+house-plan furniture list --search kitchen --limit 10 --fields id,width,depth
+house-plan furniture show --id bed.140x200
 house-plan furniture add --id guest-sofa --extends sofa --width 190.5
 \`\`\`
+- Built-in presets follow modular European (IKEA) dimensions and carry \`ergonomics\` guidelines (shown by \`furniture show\` / \`furniture list\` and returned deduplicated in \`apply\` \`data.ergonomics\` when placing presets, without persisting into \`plan.json\`).
 - In \`object.upsert\`, set \`entity.preset\` with explicit \`name\`, \`center\` and \`rotation\` (override \`width\`, \`depth\`, \`kind\`, \`label\` or \`clearance\` only when needed).
 - Pass the same \`--catalog FILE\` to \`furniture\` and \`apply\` when using a custom catalog.
 
