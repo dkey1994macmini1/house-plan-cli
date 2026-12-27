@@ -37,7 +37,10 @@ import {
   type CommentsErrorType,
   type ResolvedThread,
 } from "./modules/comments/model.js";
-import { commentEventTypes } from "./modules/comments/schema.js";
+import {
+  commentEventTypes,
+  ThreadStatusSchema,
+} from "./modules/comments/schema.js";
 import { loadPlan, savePlan } from "./modules/filesystem/plan-file.js";
 import {
   allPresetFields,
@@ -1183,6 +1186,7 @@ const commentsListHandler = Effect.fn("Comments.list")(function* ({
   project,
   registry,
   limit,
+  status,
   fields,
   includeStrokes,
 }: {
@@ -1191,6 +1195,7 @@ const commentsListHandler = Effect.fn("Comments.list")(function* ({
   readonly project: Option.Option<string>;
   readonly registry: Option.Option<string>;
   readonly limit: Option.Option<number>;
+  readonly status: Option.Option<typeof ThreadStatusSchema.Type>;
   readonly fields: Option.Option<string>;
   readonly includeStrokes: boolean;
 }) {
@@ -1211,6 +1216,7 @@ const commentsListHandler = Effect.fn("Comments.list")(function* ({
   const listed = yield* commentsEffect(() =>
     commentsApi.listCommentsView(paths, {
       ...(Option.isSome(limit) ? { limit: limit.value } : {}),
+      ...(Option.isSome(status) ? { status: status.value } : {}),
       ...(selectedFields !== undefined ? { fields: selectedFields } : {}),
     }),
   );
@@ -1801,6 +1807,25 @@ const commentsWatchHandler = Effect.fn("Comments.watch")(function* ({
   yield* writeSuccess("comments.watch", result);
 });
 
+const commentsWaitLogHandler = Effect.fn("Comments.waitLog")(function* ({
+  log,
+  cursorFile,
+  author,
+}: {
+  readonly log: string;
+  readonly cursorFile: string;
+  readonly author: string;
+}) {
+  const { waitForWatchLog } = yield* commentsEffect(
+    () => import("./modules/comments/wait-log.js"),
+  );
+  const result = yield* Effect.tryPromise({
+    try: (signal) => waitForWatchLog({ log, cursorFile, author, signal }),
+    catch: commandErrorFromComments,
+  });
+  yield* writeSuccess("comments.wait_log", result);
+});
+
 const commentsServeHandler = Effect.fn("Comments.serve")(function* ({
   plan,
   comments,
@@ -2062,13 +2087,16 @@ const commentsListCommand = Command.make(
   {
     ...projectSourceOptions,
     limit: Options.integer("limit").pipe(Options.optional),
+    status: Options.choice("status", ThreadStatusSchema.literals).pipe(
+      Options.optional,
+    ),
     fields: Options.text("fields").pipe(Options.optional),
     includeStrokes: includeStrokesFlag,
   },
   commentsListHandler,
 ).pipe(
   Command.withDescription(
-    "List comment threads with live-resolved Names and orphan flags. Use --limit N for bounded retrieval, --fields id,status,target for projection, and --include-strokes to include raw drawing stroke coordinates. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments list --plan plan.houseplan.json\n  house-plan comments list --plan plan.houseplan.json --limit 5 --fields id,status,target",
+    "List comment threads with live-resolved Names and orphan flags. Use --status open|waiting_approval|resolved to filter before --limit, --fields id,status for a compact projection, and --include-strokes to include raw drawing stroke coordinates. Use --project SLUG [--registry FILE] instead of --plan FILE [--comments FILE].\n\nExamples:\n  house-plan comments list --plan plan.houseplan.json\n  house-plan comments list --plan plan.houseplan.json --status open --limit 5 --fields id,status",
   ),
 );
 
@@ -2232,6 +2260,20 @@ const commentsWatchCommand = Command.make(
   ),
 );
 
+const commentsWaitLogCommand = Command.make(
+  "wait-log",
+  {
+    log: Options.text("log"),
+    cursorFile: Options.text("cursor-file"),
+    author: Options.text("author").pipe(Options.withDefault("agent")),
+  },
+  commentsWaitLogHandler,
+).pipe(
+  Command.withDescription(
+    "Wait in the foreground for a non-author event or a truncated batch in a registered watcher's append-only JSONL log. Initialize --cursor-file with the starting cursor. The waiter advances it past agent-only batches. After handling the returned batches, write data.maxCursor to the cursor file before waiting again. Run one waiter per cursor file.\n\nExample:\n  house-plan comments wait-log --log watch.jsonl --cursor-file cursor --author agent",
+  ),
+);
+
 const commentsServeCommand = Command.make(
   "serve",
   {
@@ -2306,6 +2348,7 @@ const commentsCommand = Command.make("comments").pipe(
     commentsReopenCommand,
     commentsImportCommand,
     commentsWatchCommand,
+    commentsWaitLogCommand,
     commentsServeCommand,
     commentsWebhookCommand,
   ]),
@@ -2838,7 +2881,7 @@ const projectsCommand = Command.make("projects").pipe(
   ]),
 );
 
-const cliVersion = "0.9.5";
+const cliVersion = "0.9.6";
 
 const furnitureListCommand = Command.make(
   "list",
@@ -2974,7 +3017,7 @@ const commandsHandler = () =>
       "render --plan FILE --level LEVEL --out FILE [--style technical|presentation] [--format svg|png|html] [--area-mode axis|net] [--width N] [--visualize-out FILE] [--comments FILE] [--allow-invalid] [--overwrite]",
       "render --plan FILE --all-levels --out-dir DIR [--style technical|presentation] [--format svg|png] [--area-mode axis|net] [--width N] [--allow-invalid] [--overwrite]",
       "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
-      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST] [--include-strokes]",
+      "comments list --plan FILE [--comments FILE] [--status open|waiting_approval|resolved] [--limit N] [--fields LIST] [--include-strokes]",
       "comments context --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
       "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
       "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE] [--include-strokes] [--full]",
@@ -2986,12 +3029,13 @@ const commandsHandler = () =>
       "comments import --plan FILE --input FILE [--comments FILE] [--include-strokes]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
+      "comments wait-log --log FILE --cursor-file FILE [--author LABEL]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
       "comments serve --registry FILE [--port N]",
       "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
       "comments webhook show --plan FILE [--comments FILE]",
       "comments webhook clear --plan FILE [--comments FILE]",
-      "comments list --project SLUG [--registry FILE] [--limit N] [--fields LIST] [--include-strokes]",
+      "comments list --project SLUG [--registry FILE] [--status open|waiting_approval|resolved] [--limit N] [--fields LIST] [--include-strokes]",
       "comments context --project SLUG --thread ID [--registry FILE] [--include-strokes] [--full]",
       "comments reply --project SLUG --thread ID --message TEXT [--author agent|owner] [--registry FILE] [--include-strokes] [--full]",
       "comments propose --project SLUG --thread ID --input FILE --expected-revision N --message TEXT [--registry FILE] [--include-strokes] [--full]",

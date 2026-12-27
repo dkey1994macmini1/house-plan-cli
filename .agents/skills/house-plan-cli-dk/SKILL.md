@@ -23,14 +23,16 @@ Only fall back to `node dist/bin.js` when `house-plan` is not on `PATH` (buildin
 Harness-specific orchestration for attaching as a live comment handler (follow `house-plan --skill` for CLI flags, proposal hygiene, and safety rules):
 
 1. **Discover the target before asking**:
-   - Project mode: run `house-plan projects show --slug <slug>` (inspect the running `house-plan comments serve` process only if a non-default registry/port is in use).
+   - Project mode: run `house-plan projects show --slug <slug>`. Use `data.paths.planPath`, `data.registryPath`, and `data.watcher.registerPort` from the result. Pass `--registry FILE` for a known custom registry. Inspect the running `comments serve` process if you need to discover a custom registry or a missing port.
    - Single-plan mode: inspect the running `house-plan comments serve` process for `--plan`, `--comments`, and `--port`. Ask the owner only if discovery fails.
+   - If the sandbox denies access to project files (often under `~/.local/share/house-plan/`) or the watcher's loopback connection, request the harness's permission for the affected command. Keep the log and cursor file in writable session scratch space.
 
 2. **Turn-based watcher wakeup loop**:
-   - Check open threads first (`house-plan comments list --project <slug> --fields id,status,target`), then initialize `CURSOR_FILE` to `data.eventSeq` (or `0` for an empty review).
-   - Run `house-plan comments watch --project <slug> --since <CURSOR> --register-port <PORT>` as a background daemon with stdout redirected to a fresh JSONL `WATCH_LOG` per launch.
-   - Resolve this skill's directory path and block on `python3 <skill-directory>/scripts/wait_watch_event.py WATCH_LOG CURSOR_FILE --author <AGENT_LABEL>` as a **foreground / non-daemon** task so its exit wakes your next turn (copy the script to your scratch directory if your sandbox restricts reading `<skill-directory>`).
-   - **Never read `WATCH_LOG` directly**: `wait_watch_event.py` already parses it and prints the new batches on stdout. After handling non-agent events (reconciling any `truncated: true` batch with `comments list --fields id,status,target`), write `maxCursor` to `CURSOR_FILE` and immediately start the next wait.
+   - Run `house-plan comments list --project <slug> --fields id,status` for the initial snapshot. Handle non-resolved threads, including `waiting_approval`, and write the snapshot's `data.eventSeq` to `CURSOR_FILE`. Fetch target details with `comments context --thread ID` when needed.
+   - Run `house-plan comments watch --project <slug> --since <CURSOR> --register-port <PORT>` as a background daemon with stdout redirected to a fresh JSONL `WATCH_LOG` per launch. Use the saved cursor if restarting a watcher.
+   - Run `house-plan comments wait-log --log "$WATCH_LOG" --cursor-file "$CURSOR_FILE" --author <AGENT_LABEL>` as a **foreground / non-daemon** task. Its exit wakes the next turn. Run one waiter per cursor file and use its JSON result as the event feed.
+   - Handle `data.batches` and reconcile any `truncated: true` batch using `comments list --fields id,status`. Then write `data.maxCursor` to `CURSOR_FILE` and start the next wait. The waiter advances the saved cursor automatically for batches that only contain the agent's events.
+   - If the daemon exits, inspect its stderr and restart it from the saved cursor.
 
 3. **Coordinator + per-thread worker (context hygiene)**:
    - When your runtime supports subagents and multiple threads are active, keep the main session as a thin **coordinator**: it owns the watcher loop, delegates each `threadId` to a fresh worker subagent, and **serializes `comments apply-proposal`** so revision bumps do not race and invalidated pending proposals get refreshed.

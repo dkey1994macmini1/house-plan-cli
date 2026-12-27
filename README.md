@@ -133,7 +133,13 @@ house-plan comments serve --plan my-house.json --port 0
 house-plan comments watch --plan my-house.json --since 0 --register-port <VIEWER_PORT>
 ```
 
-For turn-based agents, redirect the registered watcher’s stdout to a JSONL log and use the foreground [wait helper](.agents/skills/house-plan-cli-dk/SKILL.md) to return when a new owner event arrives.
+For turn-based agents, take a snapshot with `comments list --fields id,status` to find non-resolved threads and the starting `data.eventSeq`. Save that number in a cursor file and start the registered watcher with `--since` set to the same number. Redirect its stdout to a fresh JSONL log, then run one foreground waiter per cursor file:
+
+```bash
+house-plan comments wait-log --log watch.jsonl --cursor-file cursor --author agent
+```
+
+The waiter advances the file past agent-only batches. For returned batches, handle the events and reconcile truncated history with `comments list --fields id,status`. Write `data.maxCursor` to the cursor file after handling the batches, then wait again. Filter by exact status with `comments list --status open`, `--status waiting_approval`, or `--status resolved`. The filter runs before `--limit`.
 
 Click or tap an image attachment or proposal preview in Comments to open it in a lightbox. Use the close button, press Esc, or click outside the image to return to the thread.
 

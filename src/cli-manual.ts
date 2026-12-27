@@ -61,23 +61,25 @@ house-plan render --plan plan.houseplan.json --format html --out viewer.html --o
 - Visually inspect rendered PNGs for label, header or margin collisions; green tests do not catch visual overlap.
 
 ### 5. Interactive comments, projects and versions
-Use \`--project SLUG [--registry FILE]\` (default registry: \`~/.local/share/house-plan/registry.json\`) or \`--plan FILE\` for \`comments *\`, \`versions *\`, \`survey\`, \`report\`, \`validate\`, and \`apply\`. \`render\` and \`transform\` require \`--plan FILE\` — discover \`paths.planPath\`, \`registryPath\`, and \`watcher.registerPort\` via \`projects show\`:
+Use \`--project SLUG [--registry FILE]\` (default registry: \`~/.local/share/house-plan/registry.json\`) or \`--plan FILE\` for plan-scoped comment commands, \`versions *\`, \`survey\`, \`report\`, \`validate\`, and \`apply\`. \`render\` and \`transform\` require \`--plan FILE\` — discover \`paths.planPath\`, \`registryPath\`, and \`watcher.registerPort\` via \`projects show\`:
 \`\`\`sh
 house-plan projects list --fields slug,name,paths
 house-plan projects show --slug andrespol
-house-plan comments list --project andrespol --limit 20 --fields id,status,target
+house-plan comments list --project andrespol --status open --limit 20 --fields id,status
 house-plan comments context --project andrespol --thread THREAD_ID
 house-plan comments propose --project andrespol --thread THREAD_ID --input ops.json --expected-revision 5 --message "Summary"
 house-plan comments apply-proposal --project andrespol --thread THREAD_ID --expected-revision 5
 house-plan comments reply --project andrespol --thread THREAD_ID --message "Applied"
 house-plan comments resolve --project andrespol --thread THREAD_ID
 \`\`\`
-- Live viewer & watcher:
+- Live viewer & watcher: use the registry and port discovered above. If a sandbox denies registry/plan access or the watcher’s loopback connection, use the harness's permission flow for the affected command. Run \`wait-log\` with a log and cursor in session scratch space.
   \`\`\`sh
-  house-plan comments serve --registry ~/.local/share/house-plan/registry.json --port 4177
-  house-plan comments watch --project andrespol --since 0 --register-port 4177
+  house-plan comments list --project andrespol --fields id,status
+  house-plan comments watch --project andrespol --since "$CURSOR" --register-port "$PORT" > "$WATCH_LOG"
+  house-plan comments wait-log --log "$WATCH_LOG" --cursor-file "$CURSOR_FILE" --author agent
   \`\`\`
-  \`comments serve --registry\` auto-reloads \`registry.json\` on change without disconnecting active watchers. Before starting \`comments watch\`, check \`comments list --fields id,status,target\` for open threads and initialize \`--since\` to \`data.eventSeq\` (or \`0\` for a new review); reconcile \`truncated: true\` batches with \`comments list\`. For turn-based agents, redirect \`comments watch\` stdout to a JSONL log in the background and block on a foreground waiter until a non-agent event arrives.
+  Start with all non-resolved threads, including \`waiting_approval\`. Set \`CURSOR\` and initialize \`CURSOR_FILE\` from that list's \`data.eventSeq\`. Run \`watch\` in the background with a fresh log for each launch. Run one foreground \`wait-log\` per cursor file. It advances the file past agent-only batches and returns \`data.batches\` on other events or truncated history. Reconcile truncated batches with \`comments list --fields id,status\`. Once handled, write \`data.maxCursor\` to the cursor file and start the next wait. If the watcher exits, inspect its stderr and restart from the saved cursor.
+  \`comments serve --registry FILE\` serves the registered projects and reloads registry changes without disconnecting active watchers.
 - Compact output defaults: \`comments *\` replaces raw \`drawing.strokes\` with \`{ strokeCount, pointCount }\` (pass \`--include-strokes\` for raw coordinates), and mutation commands + \`comments context\` omit duplicated thread/operation payloads by default (pass \`--full\` if needed). Avoid unfiltered \`comments list\` for a known thread — use \`comments context --thread ID\` (or \`comments list --fields id,status,messages\` for plan-wide threads).
 - Review & proposal hygiene: inspect any \`annotatedPngPath\` sketch from \`comments context\`; when a request has trade-offs or structural constraints, \`comments reply\` with options before proposing; pre-check warnings and room clearances with \`apply --dry-run --summary --rooms ...\` when needed; \`comments propose\` validates and renders \`previewFiles\` automatically — inspect those PNGs rather than double-rendering before \`propose\`. Never approve proposals yourself or mutate the live plan without explicit owner approval; on \`proposal.approved\`, run \`comments apply-proposal\`, confirm \`validate\`, reply, resolve, and refresh other threads' pending proposals invalidated by the revision bump.
 - Immutable snapshots & forward-revision reverts (ask the owner before reverting; refused while pending or approved proposals exist):

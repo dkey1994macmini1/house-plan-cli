@@ -118,6 +118,9 @@ const atomicWriteJson = async (
   }
 };
 
+export const saveWatchCursor = (cursorPath: string, cursor: number) =>
+  atomicWriteJson(cursorPath, cursor);
+
 export const saveSidecarFile = async (
   sidecarPath: string,
   sidecar: CommentSidecar,

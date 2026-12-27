@@ -54,6 +54,7 @@ import {
   type ResolvedElement,
   type ResolvedThread,
   randomCommentContext,
+  type ThreadStatus,
 } from "./model.js";
 import {
   assetFilenameFor,
@@ -206,6 +207,7 @@ export const parseCommentThreadFields = (
 };
 
 export type ListCommentsOptions = Readonly<{
+  status?: ThreadStatus;
   limit?: number;
   fields?: readonly CommentThreadField[];
 }>;
@@ -316,10 +318,14 @@ export const listCommentsView = async (
       "Pass --limit N where N is zero or greater.",
     );
   const { plan, sidecar } = await loadBoth(paths);
-  const selectedThreads =
-    options.limit === undefined
+  const matchingThreads =
+    options.status === undefined
       ? sidecar.threads
-      : sidecar.threads.slice(0, options.limit);
+      : sidecar.threads.filter((thread) => thread.status === options.status);
+  const selectedThreads = matchingThreads.slice(
+    0,
+    options.limit ?? matchingThreads.length,
+  );
   return {
     plan,
     sidecar,

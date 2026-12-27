@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -43,6 +44,7 @@ const runCli = async (...args: string[]) => {
   try {
     const result = await execFileAsync(process.execPath, [bin, ...args], {
       cwd: root,
+      timeout: 10000,
     });
     return { status: 0, stdout: result.stdout, stderr: result.stderr };
   } catch (cause) {
@@ -1796,6 +1798,36 @@ describe("comments CLI watch and serve", () => {
       "list limit",
     );
     expect(bounded.threads).toEqual([{ id: "thread-1", status: "open" }]);
+    parseOk(
+      await runCli(
+        "comments",
+        "resolve",
+        "--plan",
+        planPath,
+        "--thread",
+        "thread-1",
+      ),
+      "resolve first thread",
+    );
+    const filtered = parseOk<{ eventSeq: number; threads: unknown[] }>(
+      await runCli(
+        "comments",
+        "list",
+        "--plan",
+        planPath,
+        "--status",
+        "open",
+        "--limit",
+        "1",
+        "--fields",
+        "id,status",
+      ),
+      "filter before applying limit",
+    );
+    expect(filtered).toMatchObject({
+      eventSeq: 3,
+      threads: [{ id: "thread-2", status: "open" }],
+    });
     const invalid = parseError(
       await runCli(
         "comments",
@@ -1820,7 +1852,7 @@ describe("comments CLI watch and serve", () => {
       "render --plan FILE --format html --out FILE [--level LEVEL] [--style technical|presentation] [--area-mode axis|net] [--comments FILE] [--allow-invalid] [--overwrite]",
     );
     for (const expected of [
-      "comments list --plan FILE [--comments FILE] [--limit N] [--fields LIST] [--include-strokes]",
+      "comments list --plan FILE [--comments FILE] [--status open|waiting_approval|resolved] [--limit N] [--fields LIST] [--include-strokes]",
       "comments context --plan FILE --thread ID [--comments FILE] [--include-strokes] [--full]",
       "comments reply --plan FILE --thread ID --message TEXT [--author agent|owner] [--comments FILE] [--include-strokes] [--full]",
       "comments propose --plan FILE --thread ID --input FILE --expected-revision N --message TEXT [--comments FILE] [--include-strokes] [--full]",
@@ -1832,6 +1864,7 @@ describe("comments CLI watch and serve", () => {
       "comments import --plan FILE --input FILE [--comments FILE] [--include-strokes]",
       "comments watch --plan FILE --since N [--timeout-ms N] [--once] [--types LIST] [--comments FILE]",
       "comments watch --plan FILE --since N --register-port PORT [--types LIST] [--comments FILE]",
+      "comments wait-log --log FILE --cursor-file FILE [--author LABEL]",
       "comments serve --plan FILE [--port N] [--comments FILE]",
       "comments serve --registry FILE [--port N]",
       "comments webhook set --plan FILE --url URL [--allow-remote] [--comments FILE]",
@@ -1840,6 +1873,107 @@ describe("comments CLI watch and serve", () => {
     ])
       expect(commands).toContain(expected);
     expect(envelope.data.exitCodes["5"]).toContain("revision conflict");
+  });
+});
+
+describe("comments wait-log CLI", () => {
+  const watchLine = (
+    cursor: number,
+    actors: readonly (string | undefined)[],
+    truncated = false,
+  ) =>
+    JSON.stringify({
+      ok: true,
+      type: "comments.watch",
+      schemaVersion: 1,
+      data: {
+        cursor,
+        truncated,
+        timedOut: false,
+        events: actors.map((actor, index) => ({
+          seq: cursor - actors.length + index + 1,
+          type: "thread.created",
+          threadId: "thread-1",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          planRevision: 1,
+          actor,
+        })),
+      },
+    });
+
+  it("skips agent-only events and returns complete owner batches for acknowledgement", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-wait-log-");
+    const log = join(directory, "watch.jsonl");
+    const cursorFile = join(directory, "cursor");
+    await writeFile(log, `${watchLine(1, ["agent"])}\n`);
+    await writeFile(cursorFile, "0\n");
+    const args = [
+      "comments",
+      "wait-log",
+      "--log",
+      log,
+      "--cursor-file",
+      cursorFile,
+      "--author",
+      "agent",
+    ];
+    const waiting = runCli(...args);
+    try {
+      await waitForCondition(
+        async () => (await readFile(cursorFile, "utf8")).trim() === "1",
+      );
+      const next = watchLine(3, ["agent", "owner"]);
+      await appendFile(log, next.slice(0, -1));
+      await appendFile(log, `${next.slice(-1)}\n`);
+      const result = parseOk(await waiting, "wake on owner");
+      expect(result).toMatchObject({
+        lastCursor: 1,
+        maxCursor: 3,
+        batches: [{ data: { events: [{ seq: 3, actor: "owner" }] } }],
+      });
+      expect(await readFile(cursorFile, "utf8")).toBe("1\n");
+      expect(
+        parseOk(await runCli(...args), "replay unacknowledged event"),
+      ).toEqual(result);
+      await writeFile(cursorFile, "3\n");
+      await appendFile(log, `${watchLine(4, [], true)}\n`);
+      expect(
+        parseOk(await runCli(...args), "wake on truncated history"),
+      ).toMatchObject({
+        lastCursor: 3,
+        maxCursor: 4,
+        batches: [{ data: { truncated: true, events: [] } }],
+      });
+    } finally {
+      await waiting;
+    }
+  });
+
+  it("rejects invalid cursors without rewriting them", async () => {
+    const directory = await makeTempDirectory("house-plan-cli-wait-log-");
+    const log = join(directory, "watch.jsonl");
+    const cursorFile = join(directory, "cursor");
+    await writeFile(log, "");
+    await writeFile(cursorFile, "-1\n");
+    const invalid = parseError(
+      await runCli(
+        "comments",
+        "wait-log",
+        "--log",
+        log,
+        "--cursor-file",
+        cursorFile,
+      ),
+      "invalid cursor",
+    );
+    expect(invalid).toMatchObject({
+      status: 2,
+      error: {
+        type: "invalid_input",
+        message: expect.stringContaining("non-negative integer"),
+      },
+    });
+    expect(await readFile(cursorFile, "utf8")).toBe("-1\n");
   });
 });
 
