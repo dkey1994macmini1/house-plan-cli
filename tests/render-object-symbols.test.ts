@@ -51,4 +51,22 @@ describe("renderObjectSymbol", () => {
     expect(svg).toContain('class="symbol-fireplace"');
     expect(svg).toContain('stroke="#d95d1e"');
   });
+
+  it("renders an armchair symbol with backrest, armrests and seat cushion", () => {
+    const svg = renderObjectSymbol({
+      id: "obj_4",
+      name: "reading_chair",
+      label: "",
+      kind: "armchair",
+      center: { x: 100, y: 100 },
+      width: 90,
+      depth: 97,
+      rotation: 0,
+    });
+    expect(svg).toBeDefined();
+    expect(svg).toContain('class="symbol-armchair"');
+    expect(svg).not.toContain('class="object-fill"');
+    expect(svg).toContain('width="90"');
+    expect(svg).toContain('height="97"');
+  });
 });

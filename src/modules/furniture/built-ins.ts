@@ -172,9 +172,25 @@ export const builtInPresets: readonly ResolvedPreset[] = [
     doubleBedErgonomics,
   ),
   builtIn(
+    "bed.80x200",
+    "Bed 80×200 (frame)",
+    95,
+    209,
+    "bed_single",
+    singleBedErgonomics,
+  ),
+  builtIn(
     "bed.90x200",
     "Bed 90×200 (frame)",
     105,
+    209,
+    "bed_single",
+    singleBedErgonomics,
+  ),
+  builtIn(
+    "bed.120x200",
+    "Bed 120×200 (frame)",
+    135,
     209,
     "bed_single",
     singleBedErgonomics,
@@ -437,7 +453,15 @@ export const builtInPresets: readonly ResolvedPreset[] = [
     "Leave >= 30-40 cm landing counter on both sides and >= 90-120 cm clear work aisle in front.",
     "Keep away from door swings and main through-traffic.",
   ]),
-  builtIn("kitchen_sink", "Kitchen sink", 80, 60, "sink", [
+  builtIn("kitchen_sink", "Kitchen sink 80×60", 80, 60, "sink", [
+    "Leave 45-60 cm landing counter on each side and place the dishwasher within 90 cm.",
+    "Keep work-triangle legs between fridge, sink and cooktop at 120-270 cm each.",
+  ]),
+  builtIn("kitchen_sink.60", "Kitchen sink 60×60", 60, 60, "sink", [
+    "Leave 45-60 cm landing counter on each side and place the dishwasher within 90 cm.",
+    "Keep work-triangle legs between fridge, sink and cooktop at 120-270 cm each.",
+  ]),
+  builtIn("kitchen_sink.80", "Kitchen sink 80×60", 80, 60, "sink", [
     "Leave 45-60 cm landing counter on each side and place the dishwasher within 90 cm.",
     "Keep work-triangle legs between fridge, sink and cooktop at 120-270 cm each.",
   ]),
@@ -447,11 +471,34 @@ export const builtInPresets: readonly ResolvedPreset[] = [
   ]),
 
   // Bathroom, laundry, entryway & garage
-  builtIn("bathtub", "Bathtub", 170, 75, "bathtub", [
+  builtIn("bathtub", "Bathtub 170×75", 170, 75, "bathtub", [
     "Leave >= 60-75 cm clear floor space along the entry side for stepping out and drying off.",
   ]),
-  builtIn("shower", "Shower", 90, 90, "shower", [
+  builtIn("bathtub.150x70", "Bathtub 150×70", 150, 70, "bathtub", [
+    "Compact tub: leave >= 60-75 cm clear floor space along the entry side for stepping out and drying off.",
+  ]),
+  builtIn("bathtub.160x70", "Bathtub 160×70", 160, 70, "bathtub", [
+    "Leave >= 60-75 cm clear floor space along the entry side for stepping out and drying off.",
+  ]),
+  builtIn("bathtub.170x75", "Bathtub 170×75", 170, 75, "bathtub", [
+    "Leave >= 60-75 cm clear floor space along the entry side for stepping out and drying off.",
+  ]),
+  builtIn("bathtub.180x80", "Bathtub 180×80", 180, 80, "bathtub", [
+    "Comfort tub: leave >= 60-75 cm clear floor space along the entry side for stepping out and drying off.",
+  ]),
+  builtIn("shower", "Shower 90×90", 90, 90, "shower", [
     "80x80 cm is the tight minimum; 90x90 cm+ is recommended for comfort.",
+    "Leave >= 60-75 cm clear floor space in front of the shower entry; ensure door swing clears nearby fixtures.",
+  ]),
+  builtIn("shower.80x80", "Shower 80×80", 80, 80, "shower", [
+    "80x80 cm is the tight minimum; 90x90 cm+ is recommended for comfort.",
+    "Leave >= 60-75 cm clear floor space in front of the shower entry; ensure door swing clears nearby fixtures.",
+  ]),
+  builtIn("shower.90x90", "Shower 90×90", 90, 90, "shower", [
+    "80x80 cm is the tight minimum; 90x90 cm+ is recommended for comfort.",
+    "Leave >= 60-75 cm clear floor space in front of the shower entry; ensure door swing clears nearby fixtures.",
+  ]),
+  builtIn("shower.120x90", "Shower 120×90 (walk-in)", 120, 90, "shower", [
     "Leave >= 60-75 cm clear floor space in front of the shower entry; ensure door swing clears nearby fixtures.",
   ]),
   builtIn("toilet", "Toilet", 40, 65, "toilet", [
@@ -462,6 +509,9 @@ export const builtInPresets: readonly ResolvedPreset[] = [
     "Keep centerline >= 38-45 cm from side walls or toilet and leave >= 60-75 cm clear floor space in front.",
   ]),
   builtIn("sink", "Sink 60×49", 60, 49, "sink", vanityErgonomics),
+  builtIn("sink.45x35", "Compact WC sink 45×35", 45, 35, "sink", [
+    "Compact hand basin for guest WCs; leave >= 60 cm standing space in front and keep clear of door swing.",
+  ]),
   builtIn("double_sink", "Double sink 120×49", 120, 49, "double_sink", [
     "Keep basin centerlines >= 76-90 cm apart and >= 38-50 cm from side walls; leave >= 60-75 cm clear space in front.",
   ]),

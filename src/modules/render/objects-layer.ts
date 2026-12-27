@@ -77,6 +77,16 @@ export const renderObjectSymbol = (
       const c2 = x0 + armW + (seatW * 2) / 3;
       return `<g class="symbol-sofa"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${x0}" y="${y0}" width="${w}" height="${backT}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><rect x="${x0}" y="${y0}" width="${armW}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><rect x="${x0 + w - armW}" y="${y0}" width="${armW}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/><line x1="${c1}" y1="${y0 + backT}" x2="${c1}" y2="${y0 + h}" stroke="${stroke}" stroke-width="1.3"/><line x1="${c2}" y1="${y0 + backT}" x2="${c2}" y2="${y0 + h}" stroke="${stroke}" stroke-width="1.3"/></g>`;
     }
+    case "armchair": {
+      const backT = h * 0.26;
+      const armW = Math.min(w * 0.16, 15);
+      const armH = h * 0.92;
+      const seatX = x0 + armW;
+      const seatY = y0 + backT;
+      const seatW = w - 2 * armW;
+      const seatH = h - backT;
+      return `<g class="symbol-armchair"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${seatX}" y="${seatY}" width="${seatW}" height="${seatH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><rect x="${x0}" y="${y0}" width="${w}" height="${backT}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/><rect x="${x0}" y="${y0}" width="${armW}" height="${armH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/><rect x="${x0 + w - armW}" y="${y0}" width="${armW}" height="${armH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/></g>`;
+    }
     case "sofa_corner": {
       const armD = Math.min(w, h) * 0.42;
       const backT = Math.min(w, h) * 0.1;

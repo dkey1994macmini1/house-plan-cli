@@ -75,6 +75,51 @@ describe("furniture preset inheritance", () => {
     expect(Either.getOrThrow(catalog.show("compact-wc")).ergonomics).toEqual([
       "Tight guest WC: >= 55 cm clear in front.",
     ]);
+    expect(Either.getOrThrow(catalog.show("bed.80x200"))).toMatchObject({
+      width: 95,
+      depth: 209,
+      kind: "bed_single",
+    });
+    expect(Either.getOrThrow(catalog.show("bed.120x200"))).toMatchObject({
+      width: 135,
+      depth: 209,
+      kind: "bed_single",
+    });
+    expect(Either.getOrThrow(catalog.show("bathtub.150x70"))).toMatchObject({
+      width: 150,
+      depth: 70,
+      kind: "bathtub",
+    });
+    expect(Either.getOrThrow(catalog.show("bathtub.160x70"))).toMatchObject({
+      width: 160,
+      depth: 70,
+      kind: "bathtub",
+    });
+    expect(Either.getOrThrow(catalog.show("bathtub.180x80"))).toMatchObject({
+      width: 180,
+      depth: 80,
+      kind: "bathtub",
+    });
+    expect(Either.getOrThrow(catalog.show("shower.80x80"))).toMatchObject({
+      width: 80,
+      depth: 80,
+      kind: "shower",
+    });
+    expect(Either.getOrThrow(catalog.show("shower.120x90"))).toMatchObject({
+      width: 120,
+      depth: 90,
+      kind: "shower",
+    });
+    expect(Either.getOrThrow(catalog.show("sink.45x35"))).toMatchObject({
+      width: 45,
+      depth: 35,
+      kind: "sink",
+    });
+    expect(Either.getOrThrow(catalog.show("kitchen_sink.60"))).toMatchObject({
+      width: 60,
+      depth: 60,
+      kind: "sink",
+    });
   });
 
   it.each([
