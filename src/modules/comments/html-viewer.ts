@@ -85,7 +85,7 @@ const viewerCss = `
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px}
 .stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}
-.level-view{position:absolute;inset:0;padding:24px 390px 72px 32px;display:flex;align-items:center;justify-content:center}
+.level-view{position:absolute;inset:0;padding:24px calc(var(--inspector-width, 348px) + 42px) 72px 32px;display:flex;align-items:center;justify-content:center}
 .level-view[hidden]{display:none}
 .stage.inspector-closed .level-view{padding-right:32px}
 .plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:default}
@@ -117,7 +117,8 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .level-pills{display:flex;gap:2px;background:rgba(29,29,31,0.05);border-radius:999px;padding:2px}
 .level-pills .pill{border:0;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;font-weight:500;padding:4px 10px;border-radius:999px;cursor:pointer}
 .level-pills .pill.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
-.dock{position:fixed;bottom:20px;left:calc(50% - 175px);transform:translateX(-50%);z-index:10;display:flex;align-items:center;gap:6px;padding:5px;border-radius:999px;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,0.07)}
+.dock{position:fixed;bottom:20px;left:calc(50% - (var(--inspector-width, 348px) / 2));transform:translateX(-50%);z-index:10;display:flex;align-items:center;gap:6px;padding:5px;border-radius:999px;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,0.07)}
+.stage.inspector-closed ~ .dock{left:50%}
 .dock-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;font-weight:500;padding:6px 12px;border-radius:999px;cursor:pointer}
 .dock-btn:hover{color:var(--ink)}
 .theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:6px}
@@ -127,8 +128,14 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .zoom-group{display:flex;align-items:center;gap:2px}
 .zoom-val{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;padding:0 4px}
 .count{font-size:11px;color:var(--subtle);margin-left:4px;font-variant-numeric:tabular-nums}
-.inspector{position:fixed;top:18px;right:18px;bottom:18px;z-index:10;width:348px;max-width:calc(100vw - 36px);border-radius:18px;background:var(--glass);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid var(--line);box-shadow:0 12px 40px rgba(0,0,0,0.07);display:flex;flex-direction:column;overflow:hidden}
+.inspector{position:fixed;top:18px;right:18px;bottom:18px;z-index:10;width:var(--inspector-width, 348px);max-width:calc(100vw - 36px);border-radius:18px;background:var(--glass);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border:1px solid var(--line);box-shadow:0 12px 40px rgba(0,0,0,0.07);display:flex;flex-direction:column;overflow:hidden}
 .inspector.collapsed{display:none}
+.inspector-resize-handle{position:absolute;top:0;left:0;bottom:0;width:10px;cursor:ew-resize;touch-action:none;z-index:2;outline:none}
+.inspector-resize-handle::after{content:"";position:absolute;top:50%;left:3px;width:3px;height:36px;transform:translateY(-50%);border-radius:999px;background:rgba(29,29,31,0.16);opacity:0;transition:opacity 120ms ease,background-color 120ms ease}
+.inspector-resize-handle:hover::after,.inspector-resize-handle:focus-visible::after,.inspector-resize-handle.dragging::after{opacity:1}
+.inspector-resize-handle:focus-visible::after,.inspector-resize-handle.dragging::after{background:var(--accent)}
+.inspector-width-toggle svg[hidden]{display:none}
+body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;user-select:none !important}
 .ins-head{padding:16px 18px 12px;display:flex;align-items:center;gap:8px}
 .ins-head h2{margin:0;font-size:15px;font-weight:600;letter-spacing:-0.015em;margin-right:auto}
 .tabs{display:flex;gap:16px;padding:0 18px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
@@ -156,7 +163,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 @keyframes thinking-pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:.9;transform:scale(1)}}
 .preview-box{margin-left:0;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#fff}
 .preview-box img{width:100%;height:auto;max-height:360px;object-fit:contain;display:block}
-.preview-box img + img{border-top:1px solid var(--line)}
+.preview-box .image-thumbnail + .image-thumbnail{border-top:1px solid var(--line)}
 .preview-caption{padding:8px 10px 0;font-size:12px;color:var(--muted)}
 .preview-bar{padding:8px 10px;display:flex;align-items:center;gap:8px}
 .preview-bar span{font-size:12px;color:var(--muted);margin-right:auto}
@@ -252,6 +259,14 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .area-hint[hidden]{display:none}
 .note-attachment{margin:0;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:var(--glass)}
 .note-attachment img{width:100%;height:auto;max-height:180px;object-fit:contain;display:block}
+.image-thumbnail{position:relative;display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;cursor:zoom-in}
+.image-thumbnail:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.image-thumbnail span{position:absolute;right:6px;bottom:6px;display:grid;place-items:center;width:26px;height:26px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font-size:17px}
+.image-lightbox{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));border:0;background:transparent;overflow:hidden}
+.image-lightbox[open]{display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px}
+.image-lightbox::backdrop{background:rgba(22,22,24,.85)}
+.image-lightbox img{place-self:center;max-width:100%;max-height:100%;object-fit:contain}
+.image-lightbox-close{justify-self:end;width:44px;height:44px;border:1px solid var(--line);border-radius:999px;background:var(--bg);color:var(--ink);font:inherit;font-size:24px;cursor:pointer}
 .note-attachment .area-preview{max-height:180px}
 .note-attachment-caption{padding:6px 10px;font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
 .sheet-handle{display:none}
@@ -272,6 +287,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .history-save{flex-wrap:wrap}
 .sheet-handle{display:flex;align-items:center;justify-content:center;height:24px;padding-top:8px;flex:none;touch-action:none;cursor:grab}
 .sheet-handle span{width:38px;height:4px;border-radius:999px;background:rgba(29,29,31,0.22)}
+.inspector-resize-handle,.inspector-width-toggle{display:none}
 .sheet-close{display:inline-flex;width:44px;height:44px;align-items:center;justify-content:center;border:0;background:transparent;color:var(--muted);font-size:18px;border-radius:999px;cursor:pointer}
 .gesture-hint{display:flex;position:fixed;top:calc(80px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));z-index:9;align-items:center;gap:8px;padding:8px 12px;border-radius:14px;background:var(--glass);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,0.06);font-size:12px;color:var(--muted)}
 .gesture-hint span{flex:1;min-width:0}
@@ -337,6 +353,7 @@ const darkChromeRules: readonly string[] = [
   ".versions-popover input{background:var(--field-bg);color:var(--ink)}",
   ".version-item{background:var(--card)}",
   ".confirm-dialog{background:var(--scrim)}",
+  ".image-lightbox::backdrop{background:rgba(12,13,15,.9)}",
   ".confirm-card{background:var(--card);box-shadow:0 18px 50px var(--shadow)}",
   ".composer{background:var(--surface)}",
   ".composer input{background:var(--field-bg);color:var(--ink)}",
@@ -355,6 +372,7 @@ const darkChromeRules: readonly string[] = [
   ".area-preview,.note-attachment{background:var(--card)}",
   ".area-badge,.area-undo,.area-hint{background:var(--glass);border-color:var(--line);color:var(--ink)}",
   ".sheet-handle span{background:rgba(250,250,250,.22)}",
+  ".inspector-resize-handle::after{background:rgba(250,250,250,.28)}",
   ".dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.version-item:active,.send:active{background:rgba(250,250,250,.08)}",
 ];
 
@@ -450,6 +468,14 @@ const viewerCoreScript = `
   var DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
   var themePreference = null;
   var darkQuery = null;
+  var INSPECTOR_WIDTH_STORAGE_KEY = "house-plan-inspector-width";
+  var DEFAULT_INSPECTOR_WIDTH = 348;
+  var WIDE_INSPECTOR_WIDTH = 560;
+  var MIN_INSPECTOR_WIDTH = 280;
+  var MAX_INSPECTOR_WIDTH = 760;
+  var INSPECTOR_WIDE_THRESHOLD = 440;
+  var INSPECTOR_WIDTH_STEP = 40;
+  var inspectorWidth = DEFAULT_INSPECTOR_WIDTH;
 
   function createPointerTracker(){
     var active = {};
@@ -512,7 +538,7 @@ const viewerCoreScript = `
       var rect = drawer.getBoundingClientRect();
       if (rect && typeof rect.left === "number" && rect.left > 0 && rect.left < vw) return rect.left;
     }
-    return Math.max(320, vw - 376);
+    return Math.max(320, vw - (inspectorWidth + 28));
   }
   function placePopover(){
     if (!popover) return;
@@ -632,6 +658,116 @@ const viewerCoreScript = `
     updateThemeControl();
     if (themePreference === null) trackSystemTheme();
   }
+  function maxInspectorWidth(){
+    var vw = window.innerWidth || 1280;
+    return Math.max(MIN_INSPECTOR_WIDTH, Math.min(MAX_INSPECTOR_WIDTH, Math.round(vw - 260)));
+  }
+  function clampInspectorWidth(width){
+    var n = Number(width);
+    if (!isFinite(n)) return DEFAULT_INSPECTOR_WIDTH;
+    return Math.max(MIN_INSPECTOR_WIDTH, Math.min(maxInspectorWidth(), Math.round(n)));
+  }
+  function readStoredInspectorWidth(){
+    try {
+      var raw = window.localStorage.getItem(INSPECTOR_WIDTH_STORAGE_KEY);
+      if (raw === null || raw === "") return null;
+      var parsed = Number(raw);
+      return isFinite(parsed) ? parsed : null;
+    } catch (error) { warnIgnored("inspector width read", error); return null; }
+  }
+  function writeStoredInspectorWidth(value){
+    try { window.localStorage.setItem(INSPECTOR_WIDTH_STORAGE_KEY, String(value)); }
+    catch (error) { warnIgnored("inspector width write", error); }
+  }
+  function updateInspectorWidthControls(){
+    var maxW = maxInspectorWidth();
+    var handle = document.getElementById("notes-resize-handle");
+    if (handle) {
+      handle.setAttribute("aria-valuemin", String(MIN_INSPECTOR_WIDTH));
+      handle.setAttribute("aria-valuemax", String(maxW));
+      handle.setAttribute("aria-valuenow", String(inspectorWidth));
+    }
+    var wide = inspectorWidth >= INSPECTOR_WIDE_THRESHOLD;
+    var toggle = document.getElementById("notes-width-toggle");
+    if (toggle) {
+      toggle.setAttribute("aria-pressed", wide ? "true" : "false");
+      var label = wide ? "Narrow comments panel" : "Widen comments panel";
+      toggle.setAttribute("aria-label", label);
+      toggle.setAttribute("title", label);
+    }
+    setNodeHidden(document.getElementById("notes-width-icon-expand"), wide);
+    setNodeHidden(document.getElementById("notes-width-icon-collapse"), !wide);
+  }
+  function applyInspectorWidth(width, persist){
+    inspectorWidth = clampInspectorWidth(width);
+    setRootStyle("--inspector-width", inspectorWidth + "px");
+    if (persist) writeStoredInspectorWidth(inspectorWidth);
+    updateInspectorWidthControls();
+    repositionPopover();
+  }
+  function toggleInspectorWidth(){
+    var target = inspectorWidth >= INSPECTOR_WIDE_THRESHOLD ? DEFAULT_INSPECTOR_WIDTH : WIDE_INSPECTOR_WIDTH;
+    applyInspectorWidth(target, true);
+  }
+  function initInspectorWidth(){
+    var stored = readStoredInspectorWidth();
+    applyInspectorWidth(stored !== null ? stored : DEFAULT_INSPECTOR_WIDTH, false);
+  }
+  function setupInspectorResize(handle){
+    var drag = null;
+    function endDrag(restore){
+      if (!drag) return;
+      var finished = drag;
+      drag = null;
+      if (handle.classList) handle.classList.remove("dragging");
+      if (document.body && document.body.classList) document.body.classList.remove("inspector-resizing");
+      if (finished.captured) releasePointer(handle, finished.pointerId);
+      if (restore) applyInspectorWidth(finished.startWidth, false);
+      else applyInspectorWidth(inspectorWidth, true);
+    }
+    handle.addEventListener("pointerdown", function(event){
+      if (isMobile) return;
+      if (event && event.button !== undefined && event.button !== 0) return;
+      cancelEvent(event);
+      var pointerId = event && event.pointerId !== undefined ? event.pointerId : 1;
+      var startX = event && typeof event.clientX === "number" ? event.clientX : 0;
+      var captured = capturePointer(handle, pointerId);
+      drag = { pointerId: pointerId, startX: startX, startWidth: inspectorWidth, captured: captured };
+      if (handle.classList) handle.classList.add("dragging");
+      if (document.body && document.body.classList) document.body.classList.add("inspector-resizing");
+    });
+    handle.addEventListener("pointermove", function(event){
+      if (!drag) return;
+      var pointerId = event && event.pointerId !== undefined ? event.pointerId : 1;
+      if (pointerId !== drag.pointerId) return;
+      cancelEvent(event);
+      var clientX = event && typeof event.clientX === "number" ? event.clientX : drag.startX;
+      applyInspectorWidth(drag.startWidth + (drag.startX - clientX), false);
+    });
+    handle.addEventListener("pointerup", function(event){
+      if (!drag) return;
+      var pointerId = event && event.pointerId !== undefined ? event.pointerId : 1;
+      if (pointerId !== drag.pointerId) return;
+      endDrag(false);
+    });
+    handle.addEventListener("pointercancel", function(event){
+      if (!drag) return;
+      var pointerId = event && event.pointerId !== undefined ? event.pointerId : 1;
+      if (pointerId !== drag.pointerId) return;
+      endDrag(true);
+    });
+    handle.addEventListener("dblclick", function(){
+      if (isMobile) return;
+      applyInspectorWidth(DEFAULT_INSPECTOR_WIDTH, true);
+    });
+    handle.addEventListener("keydown", function(event){
+      if (isMobile || !event) return;
+      if (event.key === "ArrowLeft") { cancelEvent(event); applyInspectorWidth(inspectorWidth + INSPECTOR_WIDTH_STEP, true); }
+      else if (event.key === "ArrowRight") { cancelEvent(event); applyInspectorWidth(inspectorWidth - INSPECTOR_WIDTH_STEP, true); }
+      else if (event.key === "Home") { cancelEvent(event); applyInspectorWidth(DEFAULT_INSPECTOR_WIDTH, true); }
+    });
+    responsiveCancelers.push(function(){ endDrag(true); });
+  }
   function cancelResponsiveGestures(){
     responsiveCancelers.forEach(function(cancel){
       try { cancel(); } catch (error) { warnIgnored("gesture cancel", error); }
@@ -663,6 +799,9 @@ const viewerCoreScript = `
     if (vv && typeof vv.addEventListener === "function") {
       vv.addEventListener("resize", applyVisualViewport);
       vv.addEventListener("scroll", applyVisualViewport);
+    }
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("resize", function(){ applyInspectorWidth(inspectorWidth, false); });
     }
     evaluateMobileLayout();
     applyResponsiveLayout(false);
@@ -1808,14 +1947,37 @@ const viewerThreadScript = `  var decisionInFlight = false;
     var when = relativeTime(thread.updatedAt || lastMessageTime(thread));
     return when ? label + " · " + when : label;
   }
+  function openImageLightbox(src, alt, trigger){
+    var dialog = document.getElementById("image-lightbox");
+    var image = document.getElementById("image-lightbox-content");
+    image.alt = alt;
+    image.src = src;
+    trigger.focus({ preventScroll: true });
+    dialog.showModal();
+  }
+  function renderImageThumbnail(src, alt){
+    var label = "Enlarge " + alt.toLowerCase();
+    var thumbnail = button("", function(event){
+      event.stopPropagation();
+      openImageLightbox(src, alt, thumbnail);
+    }, "image-thumbnail");
+    thumbnail.setAttribute("aria-label", label);
+    thumbnail.setAttribute("title", label);
+    thumbnail.setAttribute("aria-haspopup", "dialog");
+    var image = make("img");
+    image.alt = alt;
+    image.src = src;
+    thumbnail.appendChild(image);
+    var icon = make("span", "", "⤢");
+    icon.setAttribute("aria-hidden", "true");
+    thumbnail.appendChild(icon);
+    return thumbnail;
+  }
   function renderAttachmentImage(message){
     var src = previewSrc(message.attachment);
     if (!src) return null;
     var figure = make("figure", "note-attachment");
-    var img = make("img");
-    img.alt = "Annotated area note";
-    img.src = src;
-    figure.appendChild(img);
+    figure.appendChild(renderImageThumbnail(src, "Annotated area note"));
     return figure;
   }
   function renderAreaThreadPlaceholder(thread){
@@ -1914,10 +2076,7 @@ const viewerThreadScript = `  var decisionInFlight = false;
     proposalPreviewPaths(proposal).forEach(function(filename){
       var src = previewSrc(filename);
       if (!src) return;
-      var img = make("img");
-      img.alt = "After-change preview";
-      img.src = src;
-      box.appendChild(img);
+      box.appendChild(renderImageThumbnail(src, "After-change preview"));
     });
     var bar = make("div", "preview-bar");
     bar.appendChild(make("span", "", proposalCaption(proposal)));
@@ -2249,7 +2408,20 @@ const viewerInitScript = `  function updateLevelSummary(){
     var popover = document.getElementById("versions-popover");
     return !!(popover && popover.contains && popover.contains(target));
   }
+  function wireImageLightbox(){
+    var dialog = document.getElementById("image-lightbox");
+    var close = document.getElementById("image-lightbox-close");
+    var image = document.getElementById("image-lightbox-content");
+    close.addEventListener("click", function(){ dialog.close(); });
+    dialog.addEventListener("click", function(event){
+      if (event.target === dialog) dialog.close();
+    });
+    dialog.addEventListener("close", function(){
+      if (!dialog.open) image.removeAttribute("src");
+    });
+  }
   function wireControls(){
+    wireImageLightbox();
     var newNote = document.getElementById("new-note");
     if (newNote) newNote.addEventListener("click", function(){ openPlanPopover(newNote); });
     popover.addEventListener("beforetoggle", function(event){
@@ -2282,6 +2454,10 @@ const viewerInitScript = `  function updateLevelSummary(){
     });
     var themeToggle = document.getElementById("theme-toggle");
     if (themeToggle) themeToggle.addEventListener("click", toggleTheme);
+    var widthToggle = document.getElementById("notes-width-toggle");
+    if (widthToggle) widthToggle.addEventListener("click", toggleInspectorWidth);
+    var resizeHandle = document.getElementById("notes-resize-handle");
+    if (resizeHandle) setupInspectorResize(resizeHandle);
     var notesClose = document.getElementById("notes-close");
     if (notesClose) notesClose.addEventListener("click", function(){ setSheetOpen(false); });
     var sheetHandle = document.getElementById("notes-handle");
@@ -2357,6 +2533,7 @@ const viewerInitScript = `  function updateLevelSummary(){
     wireLevels();
     wireControls();
     initTheme();
+    initInspectorWidth();
     Array.prototype.forEach.call(document.querySelectorAll(".plan-svg"), function(svg){
       var view = svg.closest(".level-view");
       var levelId = view ? view.getAttribute("data-level-id") : null;
@@ -2537,8 +2714,9 @@ ${versionsPopoverMarkup}
 </div>
 <div id="gesture-hint" class="gesture-hint" role="note" hidden><span>Tap: item note · Drag: area note · Two fingers: pan &amp; zoom</span><button id="gesture-hint-dismiss" type="button" class="btn">Got it</button></div>
 <aside id="notes-drawer" class="inspector" aria-label="Comments">
+<div id="notes-resize-handle" class="inspector-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize comments panel" aria-valuemin="280" aria-valuemax="760" aria-valuenow="348" tabindex="0" title="Drag to resize comments panel (double-click to reset)"></div>
 <div id="notes-handle" class="sheet-handle" role="separator" aria-label="Drag comments sheet"><span></span></div>
-<div class="ins-head"><h2>Comments</h2><button id="new-note" type="button" class="btn-s ghost icon-btn" aria-label="New comment" title="New comment"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><button id="notes-close" type="button" class="sheet-close" aria-label="Close comments">×</button></div>
+<div class="ins-head"><h2>Comments</h2><button id="notes-width-toggle" type="button" class="btn-s ghost icon-btn inspector-width-toggle" aria-pressed="false" aria-label="Widen comments panel" title="Widen comments panel"><svg id="notes-width-icon-expand" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg><svg id="notes-width-icon-collapse" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden><path d="M6 17l5-5-5-5"/><path d="M13 17l5-5-5-5"/></svg></button><button id="new-note" type="button" class="btn-s ghost icon-btn" aria-label="New comment" title="New comment"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><button id="notes-close" type="button" class="sheet-close" aria-label="Close comments">×</button></div>
 <div id="error-banner" class="error-banner" role="alert" hidden><span id="error-message"></span><button id="error-dismiss" type="button" class="btn-s ghost" aria-label="Dismiss error">Dismiss</button></div>
 <div id="delivery-status" class="delivery-status" role="status" aria-live="polite" hidden></div>
 <div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes"><button type="button" class="tab active" data-filter="active" role="tab" aria-selected="true">Active</button><button type="button" class="tab" data-filter="history" role="tab" aria-selected="false">History</button></div>
@@ -2547,6 +2725,10 @@ ${versionsPopoverMarkup}
 <div class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" enterkeyhint="send" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" title="Send reply" disabled><svg class="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.5 2.5 2.5 10l8 3 3 8 8-18.5Z"/><path d="m10.5 13 11-10.5"/></svg></button></div>
 ${watcherPopup("reply", input.served)}
 </aside>
+<dialog id="image-lightbox" class="image-lightbox" aria-label="Image preview">
+<button id="image-lightbox-close" class="image-lightbox-close" type="button" aria-label="Close image preview" autofocus>×</button>
+<img id="image-lightbox-content" alt="">
+</dialog>
 ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="revert-dialog-title" hidden><div class="confirm-card"><strong id="revert-dialog-title">Revert version</strong><p id="revert-dialog-message"></p><div class="confirm-actions"><button id="revert-confirm" type="button" class="btn primary">Revert plan</button><button id="revert-cancel" type="button" class="btn">Cancel</button></div></div></div>' : ""}
 <div id="note-popover" popover="manual" class="popover" aria-label="New note">
 <div class="popover-body">

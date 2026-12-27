@@ -145,6 +145,7 @@ class FakeSvgElement {
   }
   removeAttribute(name: string) {
     this.attributes.delete(name);
+    if (name === "src") this.src = "";
   }
   addEventListener(type: string, listener: ViewerListener) {
     const bucket = this.listeners.get(type) ?? [];
@@ -277,6 +278,13 @@ class FakeSvgElement {
   }
   hidePopover() {
     this.popoverOpen = false;
+  }
+  showModal() {
+    this.open = true;
+  }
+  close() {
+    this.open = false;
+    this.dispatch("close");
   }
   focus() {
     this.focused = true;
@@ -431,6 +439,10 @@ const runViewerScript = (
     "reply-copy-prompt",
     "reply-prompt-status",
     "notes-handle",
+    "notes-resize-handle",
+    "notes-width-toggle",
+    "notes-width-icon-expand",
+    "notes-width-icon-collapse",
     "notes-close",
     "gesture-hint",
     "gesture-hint-dismiss",
@@ -443,6 +455,9 @@ const runViewerScript = (
     "revert-dialog-message",
     "revert-confirm",
     "revert-cancel",
+    "image-lightbox",
+    "image-lightbox-close",
+    "image-lightbox-content",
   ]) {
     const element = new FakeSvgElement("div");
     element.setAttribute("id", id);
@@ -1877,7 +1892,7 @@ describe("mobile interactive HTML viewer", () => {
       ".plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:default}",
     );
     expect(html).toContain(
-      ".inspector{position:fixed;top:18px;right:18px;bottom:18px;z-index:10;width:348px;",
+      ".inspector{position:fixed;top:18px;right:18px;bottom:18px;z-index:10;width:var(--inspector-width, 348px);",
     );
     expect(html).toContain(
       ".popover{position:fixed;inset:auto;margin:0;border:1px solid var(--line);border-radius:18px;",
@@ -5725,6 +5740,24 @@ describe("area note drawing composer and thread attachments", () => {
     expect(findClass(cleanCard, "note-attachment-caption")).toBeUndefined();
     expect(findClass(drawnCard, "area-preview")).toBeUndefined();
 
+    const trigger = findClass(drawnCard, "image-thumbnail");
+    const dialog = served.getElement("image-lightbox");
+    const lightboxImage = served.getElement("image-lightbox-content");
+    expect(trigger?.tagName).toBe("button");
+    expect(trigger?.getAttribute("aria-label")).toBe(
+      "Enlarge annotated area note",
+    );
+    const stopPropagation = vi.fn();
+    trigger?.dispatch("click", { stopPropagation });
+    expect(stopPropagation).toHaveBeenCalledOnce();
+    expect(dialog.open).toBe(true);
+    expect(lightboxImage.src).toBe(drawnImg?.src);
+    dialog.dispatch("click", { target: lightboxImage });
+    expect(dialog.open).toBe(true);
+    dialog.dispatch("click", { target: dialog });
+    expect(dialog.open).toBe(false);
+    expect(lightboxImage.src).toBe("");
+
     const offline = runViewerScript({
       plan,
       served: false,
@@ -5833,6 +5866,15 @@ describe("area note drawing composer and thread attachments", () => {
       "./assets/note-area-upper-11111111-22222222.png",
     );
     expect(findClass(attachedCard, "note-attachment-caption")).toBeUndefined();
+    findClass(attachedCard, "image-thumbnail")?.dispatch("click", {
+      stopPropagation() {},
+    });
+    expect(offline.getElement("image-lightbox").open).toBe(true);
+    expect(offline.getElement("image-lightbox-content").src).toBe(
+      attachmentImage?.src,
+    );
+    offline.getElement("image-lightbox-close").dispatch("click");
+    expect(offline.getElement("image-lightbox").open).toBe(false);
 
     const placeholderCard = cardFor("area-upper-placeholder");
     expect(placeholderCard).toBeTruthy();
@@ -6106,10 +6148,15 @@ describe("area note drawing composer and thread attachments", () => {
     const preview = findClass(browser.getElement("drawer-body"), "preview-box");
     expect(preview).toBeTruthy();
     if (!preview) return;
-    const imgs = preview.children.filter((child) => child.tagName === "img");
+    const imgs = preview.querySelectorAll("img");
     expect(imgs).toHaveLength(1);
     expect(imgs[0]?.src).toContain("proposal-area-abc.png");
     expect(findClass(preview, "preview-caption")).toBeUndefined();
+    findClass(preview, "image-thumbnail")?.dispatch("click", {
+      stopPropagation() {},
+    });
+    expect(browser.getElement("image-lightbox").open).toBe(true);
+    expect(browser.getElement("image-lightbox-content").src).toBe(imgs[0]?.src);
   });
 
   it("opens the desktop area popover centered at 3/4 of the plan canvas excluding the open chat drawer", () => {
@@ -6156,5 +6203,137 @@ describe("area note drawing composer and thread attachments", () => {
     expect(notePopover.style.height).toBe("750px");
     expect(notePopover.style.left).toBe("150px");
     expect(notePopover.style.top).toBe("125px");
+  });
+});
+
+describe("resizable comments inspector panel", () => {
+  it("renders the desktop resize handle and widen/narrow toggle and hides them on mobile", () => {
+    const plan = groundPlan();
+    const html = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/assets/",
+    });
+
+    expect(html).toContain('id="notes-resize-handle"');
+    expect(html).toContain('aria-orientation="vertical"');
+    expect(html).toContain('id="notes-width-toggle"');
+    expect(html).toContain('aria-label="Widen comments panel"');
+    expect(html).toContain("var(--inspector-width, 348px)");
+    expect(html).toContain(
+      ".inspector-resize-handle,.inspector-width-toggle{display:none}",
+    );
+  });
+
+  it("toggles between standard and wide widths via the header button and persists to localStorage", () => {
+    const plan = groundPlan();
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      innerWidth: 1400,
+      innerHeight: 900,
+    });
+    const toggle = browser.getElement("notes-width-toggle");
+    const handle = browser.getElement("notes-resize-handle");
+    const expandIcon = browser.getElement("notes-width-icon-expand");
+    const collapseIcon = browser.getElement("notes-width-icon-collapse");
+
+    expect(browser.documentElement.style["--inspector-width"]).toBe("348px");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe("Widen comments panel");
+    expect(expandIcon.hidden).toBe(false);
+    expect(collapseIcon.hidden).toBe(true);
+
+    toggle.dispatch("click");
+    expect(browser.documentElement.style["--inspector-width"]).toBe("560px");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe("Narrow comments panel");
+    expect(handle.getAttribute("aria-valuenow")).toBe("560");
+    expect(expandIcon.hidden).toBe(true);
+    expect(collapseIcon.hidden).toBe(false);
+    expect(browser.storageValues["house-plan-inspector-width"]).toBe("560");
+
+    toggle.dispatch("click");
+    expect(browser.documentElement.style["--inspector-width"]).toBe("348px");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe("Widen comments panel");
+    expect(browser.storageValues["house-plan-inspector-width"]).toBe("348");
+  });
+
+  it("widens and narrows via dragging the left resize handle, clamps bounds, cancels cleanly, and resets on double-click", () => {
+    const plan = groundPlan();
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      innerWidth: 1400,
+      innerHeight: 900,
+    });
+    const handle = browser.getElement("notes-resize-handle");
+
+    // Drag left by 152px -> 348 + 152 = 500px
+    handle.dispatch("pointerdown", { button: 0, pointerId: 1, clientX: 1000 });
+    expect(handle.classList.contains("dragging")).toBe(true);
+    expect(browser.body.classList.contains("inspector-resizing")).toBe(true);
+    handle.dispatch("pointermove", { pointerId: 1, clientX: 848 });
+    expect(browser.documentElement.style["--inspector-width"]).toBe("500px");
+    handle.dispatch("pointerup", { pointerId: 1, clientX: 848 });
+    expect(handle.classList.contains("dragging")).toBe(false);
+    expect(browser.body.classList.contains("inspector-resizing")).toBe(false);
+    expect(browser.storageValues["house-plan-inspector-width"]).toBe("500");
+
+    // Drag far right -> clamps at min 280px
+    handle.dispatch("pointerdown", { button: 0, pointerId: 2, clientX: 848 });
+    handle.dispatch("pointermove", { pointerId: 2, clientX: 1400 });
+    expect(browser.documentElement.style["--inspector-width"]).toBe("280px");
+    handle.dispatch("pointerup", { pointerId: 2, clientX: 1400 });
+    expect(browser.storageValues["house-plan-inspector-width"]).toBe("280");
+
+    // Drag far left -> clamps at max 760px, then cancel restores 280px
+    handle.dispatch("pointerdown", { button: 0, pointerId: 3, clientX: 1100 });
+    handle.dispatch("pointermove", { pointerId: 3, clientX: 100 });
+    expect(browser.documentElement.style["--inspector-width"]).toBe("760px");
+    handle.dispatch("pointercancel", { pointerId: 3, clientX: 100 });
+    expect(browser.documentElement.style["--inspector-width"]).toBe("280px");
+
+    // Double-click resets to default 348px
+    handle.dispatch("dblclick");
+    expect(browser.documentElement.style["--inspector-width"]).toBe("348px");
+    expect(browser.storageValues["house-plan-inspector-width"]).toBe("348");
+  });
+
+  it("supports keyboard resizing and restores clamped stored width gracefully when localStorage works or is blocked", () => {
+    const plan = groundPlan();
+    const restored = runViewerScript({
+      plan,
+      served: true,
+      innerWidth: 1400,
+      innerHeight: 900,
+      storage: { initial: { "house-plan-inspector-width": "520" } },
+    });
+    const handle = restored.getElement("notes-resize-handle");
+    expect(restored.documentElement.style["--inspector-width"]).toBe("520px");
+    expect(
+      restored.getElement("notes-width-toggle").getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    handle.dispatch("keydown", { key: "ArrowLeft" });
+    expect(restored.documentElement.style["--inspector-width"]).toBe("560px");
+    handle.dispatch("keydown", { key: "ArrowRight" });
+    expect(restored.documentElement.style["--inspector-width"]).toBe("520px");
+    handle.dispatch("keydown", { key: "Home" });
+    expect(restored.documentElement.style["--inspector-width"]).toBe("348px");
+
+    // Blocked localStorage degrades cleanly in memory
+    const blocked = runViewerScript({
+      plan,
+      served: true,
+      innerWidth: 1400,
+      innerHeight: 900,
+      storage: { blocked: true },
+    });
+    blocked.getElement("notes-width-toggle").dispatch("click");
+    expect(blocked.documentElement.style["--inspector-width"]).toBe("560px");
   });
 });

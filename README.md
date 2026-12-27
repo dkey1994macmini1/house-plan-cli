@@ -135,6 +135,8 @@ house-plan comments watch --plan my-house.json --since 0 --register-port <VIEWER
 
 For turn-based agents, redirect the registered watcher’s stdout to a JSONL log and use the foreground [wait helper](.agents/skills/house-plan-cli-dk/SKILL.md) to return when a new owner event arrives.
 
+Click or tap an image attachment or proposal preview in Comments to open it in a lightbox. Use the close button, press Esc, or click outside the image to return to the thread.
+
 From the agent side, inspect threads, propose a previewed change, and apply it after approval:
 
 ```bash
