@@ -29,6 +29,8 @@ pnpm-debug.log*
 *.swo
 
 # Local agent & scratch directories
+/.agents/skills/*
+!/.agents/skills/house-plan-cli-dk/
 .scratch/
 .ai/
 .claude/

@@ -68,7 +68,7 @@ house-plan render --plan my-house.json --level ground --style presentation --for
 house-plan render --plan my-house.json --format html --out my-house.html
 ```
 
-`survey` returns a compact summary of rooms, areas, doors, passages, windows, and objects. Use `report` for the full resolved geometry.
+`survey` returns a compact summary of rooms, areas, doors, passages, windows, and objects. Rectangular rooms include clear wall-face bounds (`netBoundsCm`), each object’s rotated footprint (`footprintCm`), and signed gaps to the four room edges (`gapsToRoomCm`). Zero means flush and negative means the footprint extends beyond that edge. Use `report` for the full resolved geometry.
 
 ## Core workflows
 
@@ -132,6 +132,8 @@ Start a local viewer (bound to `127.0.0.1` only) and connect a watcher so an AI 
 house-plan comments serve --plan my-house.json --port 0
 house-plan comments watch --plan my-house.json --since 0 --register-port <VIEWER_PORT>
 ```
+
+For turn-based agents, redirect the registered watcher’s stdout to a JSONL log and use the foreground [wait helper](.agents/skills/house-plan-cli-dk/SKILL.md) to return when a new owner event arrives.
 
 From the agent side, inspect threads, propose a previewed change, and apply it after approval:
 

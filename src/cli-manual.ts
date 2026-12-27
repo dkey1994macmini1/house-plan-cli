@@ -32,7 +32,7 @@ house-plan validate --plan plan.houseplan.json
 \`\`\`
 - \`ops.json\` must be a JSON **array** of operations (no stdin \`-\`). Batch related changes into one revision.
 - Both \`apply --dry-run\` and \`apply\` include \`data.survey\`. On \`--dry-run\`, \`meta.revision\` is the unchanged on-disk revision — never pass \`data.plan.revision\` from a dry-run as the next \`--expected-revision\`.
-- Use \`survey\` to read rooms, areas, openings and connections. Use \`report\` only when an edit needs authored wall coordinates.
+- Use \`survey\` to read rooms, areas, openings and connections. Use \`report\` only when an edit needs authored wall coordinates. Rectangular rooms also report \`netBoundsCm\` (clear interior between wall faces) and per-object \`footprintCm\` + \`gapsToRoomCm\` (0 = flush to that wall face) — read these instead of computing furniture centres by hand.
 
 ### 2. Mirror, rotate or translate a whole plan
 \`\`\`sh

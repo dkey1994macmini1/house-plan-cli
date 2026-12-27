@@ -9,7 +9,7 @@
 - Vitest 3 with `@effect/vitest`; Biome handles formatting and baseline linting.
 - `src/` holds production code; `tests/` holds behavior tests; `docs/` holds product decisions.
 - Architecture is module-first: a new business capability starts in `src/modules/<module>/`; add only layers needed by active behavior. `src/shared/` is reserved for genuinely stable primitives shared by multiple modules. CLI and filesystem are adapters; runtime composition remains at the entry point.
-- `.agents/skills/` contains versioned repo-local operating skills.
+- `.agents/skills/house-plan-cli-dk/` is the versioned CLI skill. Other skills in `.agents/skills/` are local to the checkout.
 
 ## Domain modelling and readability
 
@@ -41,8 +41,10 @@ Done means the changed behavior has behavior-level tests, `pnpm check` passes, a
 
 ## Read when relevant
 
-- `.agents/skills/effect-ts-dk/SKILL.md` — before writing, reviewing or debugging Effect. Resolve the installed version first; this project uses v3, so use its v3 mapping, `node_modules/effect/README.md`, and relevant installed `node_modules/effect/src/` source as the API authority.
-- `.agents/skills/create-cli-dk/SKILL.md` — before changing commands, flags, envelopes, exit codes, stdin, help or write semantics.
-- `.agents/skills/modular-monolith-architecture/SKILL.md` — before creating or changing module boundaries, shared primitives, adapters or runtime composition.
+Use the developer skills from the active agent environment or a local copy under `.agents/skills/`.
+
+- `effect-ts-dk` — before writing, reviewing or debugging Effect. Resolve the installed version first; this project uses v3, so use its v3 mapping, `node_modules/effect/README.md`, and relevant installed `node_modules/effect/src/` source as the API authority.
+- `create-cli-dk` — before changing commands, flags, envelopes, exit codes, stdin, help or write semantics.
+- `modular-monolith-architecture` — before creating or changing module boundaries, shared primitives, adapters or runtime composition.
 - `docs/specs/2026-09-28-house-plan-cli-mvp.md` — product model, scope and acceptance criteria.
 - `docs/research/2026-09-28-2d-floorplan-tools.md` — researched CAD and floor-plan domain patterns.

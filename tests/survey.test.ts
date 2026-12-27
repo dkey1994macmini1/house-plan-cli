@@ -538,4 +538,55 @@ describe("plan survey", () => {
       ],
     });
   });
+
+  it("reports the clear interior and each object's gap to the wall faces", () => {
+    const plan = applied([
+      level,
+      ...shell(600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "south",
+          type: "door",
+          variant: "single",
+          offset: 400,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "wardrobe",
+          label: "",
+          kind: "wardrobe",
+          center: { x: 35, y: 200 },
+          width: 100,
+          depth: 50,
+          rotation: 90,
+        },
+      },
+    ]);
+
+    const room = surveyPlan(plan).levels[0]?.rooms[0];
+    expect(room?.netBoundsCm).toEqual({
+      x: 10,
+      y: 10,
+      width: 580,
+      height: 380,
+    });
+    expect(room?.objects[0]).toMatchObject({
+      footprintCm: { x: 10, y: 150, width: 50, height: 100 },
+      gapsToRoomCm: { westCm: 0, eastCm: 530, southCm: 140, northCm: 140 },
+    });
+  });
 });

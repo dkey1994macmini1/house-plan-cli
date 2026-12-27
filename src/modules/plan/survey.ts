@@ -35,12 +35,23 @@ export type SurveyOpening = Readonly<{
   variant: string;
 }>;
 
+export type SurveyGaps = Readonly<{
+  westCm: number;
+  eastCm: number;
+  southCm: number;
+  northCm: number;
+}>;
+
 export type SurveyObject = Readonly<{
   name: string;
   label: string;
   widthCm: number;
   depthCm: number;
   rotation: 0 | 90 | 180 | 270;
+  /** Axis-aligned footprint after rotation. */
+  footprintCm?: Bounds;
+  /** Distance from the footprint to each net (wall-face) edge of a rectangular room; 0 means flush. */
+  gapsToRoomCm?: SurveyGaps;
 }>;
 
 export type SurveyConnection = Readonly<{
@@ -60,6 +71,8 @@ export type SurveyRoom = Readonly<{
   netWidthCm: number | null;
   netDepthCm: number | null;
   netAreaCm2: number | null;
+  /** Clear interior rectangle between wall faces (rectangular rooms only). */
+  netBoundsCm: Bounds | null;
   exteriorDoors: readonly SurveyOpening[];
   windows: readonly SurveyOpening[];
   objects: readonly SurveyObject[];
@@ -150,6 +163,39 @@ const objectReading = (object: ObjectBox): SurveyObject => ({
   rotation: object.rotation,
 });
 
+const round1 = (value: number): number => Math.round(value * 10) / 10;
+
+const footprintOf = (object: ObjectBox): Bounds => {
+  const swapped = object.rotation === 90 || object.rotation === 270;
+  const width = swapped ? object.depth : object.width;
+  const depth = swapped ? object.width : object.depth;
+  return {
+    x: round1(object.center.x - width / 2),
+    y: round1(object.center.y - depth / 2),
+    width,
+    height: depth,
+  };
+};
+
+const objectInRoomReading = (
+  object: ObjectBox,
+  net: Bounds | null,
+): SurveyObject => {
+  const base = objectReading(object);
+  if (!net) return base;
+  const footprint = footprintOf(object);
+  return {
+    ...base,
+    footprintCm: footprint,
+    gapsToRoomCm: {
+      westCm: round1(footprint.x - net.x),
+      eastCm: round1(net.x + net.width - (footprint.x + footprint.width)),
+      southCm: round1(footprint.y - net.y),
+      northCm: round1(net.y + net.height - (footprint.y + footprint.height)),
+    },
+  };
+};
+
 const stairReading = (stair: Stair): SurveyStair => ({
   name: stair.name,
   run: stair.run,
@@ -238,6 +284,8 @@ const surveyStorey = (level: Level, storey: Storey): SurveyLevel => {
       const index = faceIndexAt(room.seed);
       const face = index >= 0 ? faces[index] : undefined;
       const netFace = face ? netFacePolygon(face, storey.walls) : undefined;
+      const netBounds =
+        netFace && isRectangularFace(netFace) ? netFace.bounds : null;
       return {
         name: room.name,
         type: room.type,
@@ -248,6 +296,7 @@ const surveyStorey = (level: Level, storey: Storey): SurveyLevel => {
         netWidthCm: netFace ? netFace.bounds.width : null,
         netDepthCm: netFace ? netFace.bounds.height : null,
         netAreaCm2: face ? netPolygonAreaCm2(face, storey.walls) : null,
+        netBoundsCm: netBounds,
         exteriorDoors:
           index >= 0
             ? openingsTouching(
@@ -268,7 +317,7 @@ const surveyStorey = (level: Level, storey: Storey): SurveyLevel => {
           .filter(
             (object) => index >= 0 && faceIndexAt(object.center) === index,
           )
-          .map(objectReading)
+          .map((object) => objectInRoomReading(object, netBounds))
           .toSorted(byName),
       };
     });

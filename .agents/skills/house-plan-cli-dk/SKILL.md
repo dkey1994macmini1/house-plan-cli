@@ -16,5 +16,7 @@ Run the CLI's built-in manual first and follow it:
 house-plan --skill
 ```
 
-If `house-plan` is not on `PATH` inside the `house-plan-cli` repo checkout, run `node dist/bin.js --skill` (building with `pnpm build` only if `dist/bin.js` is missing or stale).
+If `house-plan` is not on `PATH` inside the `house-plan-cli` repo checkout, run `node dist/bin.js --skill` (building with `pnpm build` only if `dist/bin.js` is missing or stale). From any other directory, invoke the checkout’s `dist/bin.js` by absolute path with `node`.
+
+For a turn-based agent, keep `comments watch --register-port PORT` running in the background with stdout redirected to a JSONL log. Use a fresh log for each watcher launch and use the saved cursor for `--since`. Initialize the cursor file to `0` for a new review. Run `python3 <skill-directory>/scripts/wait_watch_event.py WATCH_LOG CURSOR_FILE` as a foreground task so its exit can notify the agent runtime. On exit, process the returned batches, reconcile a truncated batch with `comments list`, then write `maxCursor` to the cursor file and start the next wait.
 </quick_start>
