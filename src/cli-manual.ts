@@ -61,7 +61,15 @@ house-plan render --plan plan.houseplan.json --format html --out viewer.html --o
 - Require \`validate.data.valid === true\` before presenting; \`--allow-invalid\` is for draft diagnosis only.
 - Visually inspect rendered PNGs for label, header or margin collisions; green tests do not catch visual overlap.
 
+### Reproduce a floor plan from a reference image
+
+1. Calibrate the footprint from visible dimensions and mark estimates. Inventory visible boundaries, openings, fixtures, furniture, built-in runs and exterior features by area before authoring.
+2. Check furniture presets and preview ambiguous symbols. Trace the full kitchen run, including corners, returns and sections between appliances. Compare labeled room areas with the corresponding survey values.
+3. Before delivery, open the source and a fresh render of the final revision side by side, including a PNG from that revision for HTML-only delivery. Compare each area for omissions, shape, position, orientation and door swings. Correct discrepancies and repeat after any revision change. Report unresolved differences and deliver as a draft if any material discrepancy remains.
+
 ### 5. Interactive comments, projects and versions
+For a live preview, run \`house-plan comments serve --plan FILE --port 0\` in an environment that permits loopback listeners. Confirm the printed URL responds before handing it over. If the runtime rejects the listener with \`listen EPERM\`, render a fresh self-contained HTML viewer with \`house-plan render --plan FILE --format html --out VIEWER\` and give the user that file. For live comments, use a host terminal that permits the listener and use the URL printed there.
+
 Use \`--project SLUG [--registry FILE]\` (default registry: \`~/.local/share/house-plan/registry.json\`) or \`--plan FILE\` for plan-scoped comment commands, \`versions *\`, \`survey\`, \`report\`, \`validate\`, and \`apply\`. \`render\` and \`transform\` require \`--plan FILE\` — discover \`data.project.paths.planPath\`, \`data.registryPath\`, and \`data.project.watcher.registerPort\` via \`projects show\`:
 \`\`\`sh
 house-plan projects list --fields slug,name,paths

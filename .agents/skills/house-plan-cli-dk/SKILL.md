@@ -19,6 +19,10 @@ house-plan --skill
 Only fall back to `node dist/bin.js` when `house-plan` is not on `PATH` (building with `pnpm build` only if `dist/bin.js` is missing or stale inside the `house-plan-cli` checkout).
 </quick_start>
 
+<routing>
+When reproducing or correcting a floor plan from a photo, screenshot or scan, follow [the tracing workflow](workflows/trace-reference-plan.md) before authoring and compare the final revision's render with the source before delivery.
+</routing>
+
 <live_comment_handler>
 Harness-specific orchestration for attaching as a live comment handler (follow `house-plan --skill` for CLI flags, proposal hygiene, and safety rules):
 

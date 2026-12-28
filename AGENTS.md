@@ -43,6 +43,7 @@ Done means the changed behavior has behavior-level tests, `pnpm check` passes, a
 
 Use the developer skills from the active agent environment or a local copy under `.agents/skills/`.
 
+- [house-plan-cli-dk](.agents/skills/house-plan-cli-dk/SKILL.md) — when using the CLI to reproduce or correct a floor plan from a reference image.
 - `effect-ts-dk` — before writing, reviewing or debugging Effect. Resolve the installed version first; this project uses v3, so use its v3 mapping, `node_modules/effect/README.md`, and relevant installed `node_modules/effect/src/` source as the API authority.
 - `create-cli-dk` — before changing commands, flags, envelopes, exit codes, stdin, help or write semantics.
 - `modular-monolith-architecture` — before creating or changing module boundaries, shared primitives, adapters or runtime composition.
