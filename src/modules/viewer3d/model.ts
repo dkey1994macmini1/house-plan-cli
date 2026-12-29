@@ -1,0 +1,129 @@
+/** Public 3D scene data shapes. All lengths are centimetres in world space (Y-up, X = plan x, Z = -plan y). */
+
+export type Vec3 = Readonly<{ x: number; y: number; z: number }>;
+export type HorizontalPoint = Readonly<{ x: number; z: number }>;
+export type HorizontalDirection = Readonly<{ x: number; z: number }>;
+
+export type AxisAlignedBox3d = Readonly<{
+  min: Vec3;
+  max: Vec3;
+}>;
+
+export type WallPieceRole = "wall_span" | "lintel" | "sill";
+
+export type WallPiece3d = Readonly<{
+  id: string;
+  wallId: string;
+  wallName: string;
+  wallKind: "exterior" | "interior";
+  role: WallPieceRole;
+  /** Exterior cutaway segment id when this piece belongs to an exterior wall, otherwise null. */
+  exteriorSegmentId: string | null;
+  bounds: AxisAlignedBox3d;
+}>;
+
+export type DoorLeaf3d = Readonly<{
+  id: string;
+  kind: "hinged" | "sliding";
+  hingeSide: "left" | "right" | null;
+  hinge: HorizontalPoint | null;
+  openEnd: HorizontalPoint | null;
+  bounds: AxisAlignedBox3d;
+  thicknessCm: number;
+}>;
+
+export type Door3d = Readonly<{
+  /** Opening id. */
+  id: string;
+  name: string;
+  wallId: string;
+  wallName: string;
+  variant: string;
+  exteriorSegmentId: string | null;
+  offsetCm: number;
+  widthCm: number;
+  sillHeightCm: number;
+  heightCm: number;
+  topHeightCm: number;
+  authored: boolean;
+  clamped: boolean;
+  openingBounds: AxisAlignedBox3d;
+  leaves: readonly DoorLeaf3d[];
+}>;
+
+export type MullionCue = "none" | "vertical" | "horizontal";
+
+export type Window3d = Readonly<{
+  /** Opening id. */
+  id: string;
+  name: string;
+  wallId: string;
+  wallName: string;
+  variant: string;
+  exteriorSegmentId: string | null;
+  offsetCm: number;
+  widthCm: number;
+  sillHeightCm: number;
+  heightCm: number;
+  topHeightCm: number;
+  authored: boolean;
+  clamped: boolean;
+  mullionCue: MullionCue;
+  openingBounds: AxisAlignedBox3d;
+  frame: readonly AxisAlignedBox3d[];
+  pane: AxisAlignedBox3d;
+  mullions: readonly AxisAlignedBox3d[];
+}>;
+
+export type FloorRectangle3d = Readonly<{
+  id: string;
+  /** Minimum world X of the rectangle (cm). */
+  x: number;
+  /** Minimum world Z of the rectangle (cm). */
+  z: number;
+  width: number;
+  depth: number;
+  y: number;
+}>;
+
+export type ExteriorWallSegment3d = Readonly<{
+  id: string;
+  wallId: string;
+  wallName: string;
+  start: HorizontalPoint;
+  end: HorizontalPoint;
+  /** Unit horizontal vector pointing from the storey interior toward the outside. */
+  outwardNormal: HorizontalDirection;
+}>;
+
+export type SceneFraming3d = Readonly<{
+  min: Vec3;
+  max: Vec3;
+  center: Vec3;
+  radiusCm: number;
+}>;
+
+export type CutawayState = Readonly<{
+  cutSegmentIds: readonly string[];
+  stubHeightCm: number;
+}>;
+
+export type Storey3dScene = Readonly<{
+  storeyId: string;
+  levelId: string;
+  levelName: string;
+  elevationCm: number;
+  wallPieces: readonly WallPiece3d[];
+  doors: readonly Door3d[];
+  windows: readonly Window3d[];
+  floors: readonly FloorRectangle3d[];
+  exteriorSegments: readonly ExteriorWallSegment3d[];
+  framing: SceneFraming3d;
+  hasGeometry: boolean;
+  emptyNotice: string | null;
+}>;
+
+export type Plan3dScene = Readonly<{
+  units: "cm";
+  storeys: readonly Storey3dScene[];
+}>;

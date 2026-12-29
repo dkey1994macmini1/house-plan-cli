@@ -7,7 +7,8 @@
       "!**/out",
       "!**/coverage",
       "!**/.scratch",
-      "!**/.claude"
+      "!**/.claude",
+      "!**/viewer-3d.bundle.js"
     ]
   },
   "formatter": {

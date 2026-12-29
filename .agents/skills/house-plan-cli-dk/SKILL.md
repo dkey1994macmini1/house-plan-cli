@@ -1,6 +1,6 @@
 ---
 name: house-plan-cli-dk
-description: Use when creating, editing, validating, transforming, rendering, or reviewing 2D house plans (`*.houseplan.json`), furniture presets, interactive HTML viewers, comments, project registries, or plan versions via the `house-plan` CLI. Prefer `house-plan` over hand-editing plan JSON, ad-hoc coordinate/mirroring scripts, or custom SVG/PNG renderers.
+description: Use when creating, editing, validating, transforming, rendering, or reviewing 2D house plans (`*.houseplan.json`), furniture presets, interactive HTML viewers (including read-only roofless 3D preview), comments, project registries, or plan versions via the `house-plan` CLI. Prefer `house-plan` over hand-editing plan JSON, ad-hoc coordinate/mirroring scripts, or custom SVG/PNG renderers.
 ---
 
 <objective>
@@ -22,6 +22,12 @@ Only fall back to `node dist/bin.js` when `house-plan` is not on `PATH` (buildin
 <routing>
 When reproducing or correcting a floor plan from a photo, screenshot or scan, follow [the tracing workflow](workflows/trace-reference-plan.md) before authoring and compare the final revision's render with the source before delivery.
 </routing>
+
+<vertical_geometry_and_3d_preview>
+The plan JSON optionally carries 0.1 cm grid vertical dimensions (`schemaVersion` stays `1`): `level.wallHeightCm` (preview default 270 cm), `wall.heightCm` (overrides level height; forbidden on `virtual` walls), `opening.heightCm` (preview defaults door 210 cm, window 120 cm), and window `opening.sillHeightCm` (preview default 90 cm; forbidden on doors). Omit these fields to keep backwards-compatible preview defaults; never clamp or repair authored values by hand. An authored opening top (`sillHeightCm + heightCm`) must not exceed the host wall's effective height (`wall.heightCm ?? level.wallHeightCm ?? 270`). Non-grid or out-of-range numbers fail schema decode, and `validate`/`apply` emit `LEVEL_INVALID_WALL_HEIGHT`, `WALL_INVALID_HEIGHT` or `OPENING_INVALID_VERTICAL_GEOMETRY` deterministically without mutating the plan.
+
+The interactive HTML viewer (offline `render --format html` and `comments serve`) offers a read-only 2D | 3D toggle for a roofless single-storey 3D preview of the selected level tab: orbit/pan/zoom/reset camera, camera-following exterior-wall cutaway, and light/dark theme sync. 3D mode is view-only (no editing, note popovers or area drawing); the Comments drawer remains readable. Three.js is bundled locally, so the offline HTML makes zero network requests. Scope is defined by `docs/specs/2026-12-29-roofless-3d-plan-viewer.md`; roofs, BIM and 3D editing remain out of scope.
+</vertical_geometry_and_3d_preview>
 
 <live_comment_handler>
 Harness-specific orchestration for attaching as a live comment handler (follow `house-plan --skill` for CLI flags, proposal hygiene, and safety rules):

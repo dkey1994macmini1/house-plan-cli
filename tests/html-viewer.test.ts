@@ -329,6 +329,7 @@ const runViewerScript = (
       name: string;
       agentLabel: string;
     }>[];
+    viewer3dFactory?: unknown;
   }> = {},
 ) => {
   const plan = options.plan ?? groundPlan();
@@ -385,10 +386,31 @@ const runViewerScript = (
   const svg = new FakeSvgElement("svg");
   svg.setAttribute("class", "plan-svg");
   svg.setAttribute("viewBox", "0 0 700 500");
-  const view = new FakeSvgElement("div");
-  view.setAttribute("data-level-id", levelId);
-  view.queryResult = svg;
-  svg.levelView = view;
+  const orderedRenderedLevels = renderedLevels.toSorted(
+    (left, right) =>
+      left.order - right.order ||
+      left.id.localeCompare(right.id) ||
+      left.name.localeCompare(right.name),
+  );
+  const levelViews: FakeSvgElement[] = [];
+  const levelSvgs: FakeSvgElement[] = [];
+  orderedRenderedLevels.forEach((level, index) => {
+    const levelView = new FakeSvgElement("div");
+    levelView.setAttribute("class", "level-view");
+    levelView.setAttribute("data-level-id", index === 0 ? levelId : level.id);
+    levelView.hidden = index !== 0;
+    if (index === 0) levelView.removeAttribute("hidden");
+    else levelView.setAttribute("hidden", "");
+    const levelSvg = index === 0 ? svg : new FakeSvgElement("svg");
+    if (index !== 0) {
+      levelSvg.setAttribute("class", "plan-svg");
+      levelSvg.setAttribute("viewBox", "0 0 700 500");
+    }
+    levelView.queryResult = levelSvg;
+    levelSvg.levelView = levelView;
+    levelViews.push(levelView);
+    levelSvgs.push(levelSvg);
+  });
   const elements = new Map<string, FakeSvgElement>();
   for (const id of [
     "zoom-readout",
@@ -396,6 +418,12 @@ const runViewerScript = (
     "zoom-in",
     "zoom-out",
     "zoom-reset",
+    "view-2d",
+    "view-3d",
+    "cutaway-toggle",
+    "viewer-3d",
+    "viewer-3d-notice",
+    "level-pill",
     "notes-toggle",
     "theme-toggle",
     "theme-icon-moon",
@@ -463,6 +491,19 @@ const runViewerScript = (
     element.setAttribute("id", id);
     elements.set(id, element);
   }
+  const view2dElement = elements.get("view-2d");
+  view2dElement?.setAttribute("class", "dock-btn mode-btn active");
+  view2dElement?.setAttribute("aria-pressed", "true");
+  const view3dElement = elements.get("view-3d");
+  view3dElement?.setAttribute("class", "dock-btn mode-btn");
+  view3dElement?.setAttribute("aria-pressed", "false");
+  const cutawayElement = elements.get("cutaway-toggle");
+  cutawayElement?.setAttribute("aria-pressed", "false");
+  cutawayElement?.setAttribute("hidden", "");
+  const viewer3dElement = elements.get("viewer-3d");
+  viewer3dElement?.setAttribute("hidden", "");
+  const viewer3dNoticeElement = elements.get("viewer-3d-notice");
+  viewer3dNoticeElement?.setAttribute("hidden", "");
   const stateNode = new FakeSvgElement("script");
   stateNode.textContent = JSON.stringify(state);
   elements.set("house-plan-state", stateNode);
@@ -479,12 +520,22 @@ const runViewerScript = (
       new FakeSvgElement(tagName),
     querySelector: (selector: string) => {
       if (!selector.startsWith(".level-view")) return null;
+      if (selector.includes(":not([hidden])"))
+        return levelViews.find((candidate) => !candidate.hidden) ?? null;
       const match = selector.match(/data-level-id="([^"]+)"/);
-      if (match && match[1] !== view.getAttribute("data-level-id")) return null;
-      return view;
+      if (match)
+        return (
+          levelViews.find(
+            (candidate) => candidate.getAttribute("data-level-id") === match[1],
+          ) ?? null
+        );
+      return levelViews[0] ?? null;
     },
-    querySelectorAll: (selector: string) =>
-      selector === ".plan-svg" ? [svg] : [],
+    querySelectorAll: (selector: string) => {
+      if (selector === ".plan-svg") return levelSvgs;
+      if (selector === ".level-view") return levelViews;
+      return [];
+    },
     execCommand: () => true,
     addEventListener: documentEvents.addEventListener.bind(documentEvents),
   };
@@ -604,6 +655,7 @@ const runViewerScript = (
     AbortSignal,
     fetch: options.fetch,
     navigator: { clipboard: { writeText: options.copyPrompt } },
+    HousePlanViewer3d: options.viewer3dFactory,
   });
   function getElement(id: string): FakeSvgElement {
     const element = elements.get(id);
@@ -643,6 +695,8 @@ const runViewerScript = (
     html,
     elements,
     getElement,
+    levelViews,
+    levelSvgs,
     documentEvents,
     documentElement,
     body,
@@ -2689,6 +2743,12 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     [".level-pills", "background", "var(--hover-tint)"],
     [".level-pills .pill.active", "background", "var(--active-tint)"],
     [".level-pills .pill.active", "color", "var(--ink)"],
+    [".mode-group", "background", "var(--hover-tint)"],
+    [".mode-btn.active", "background", "var(--active-tint)"],
+    [".mode-btn.active", "color", "var(--ink)"],
+    [".viewer-3d-notice", "background", "var(--glass)"],
+    [".viewer-3d-notice", "border-color", "var(--line)"],
+    [".viewer-3d-notice", "color", "var(--ink)"],
     [".dock", "box-shadow", "0 8px 30px var(--shadow)"],
     [".inspector", "background", "var(--glass)"],
     [".inspector", "box-shadow", "0 12px 40px var(--shadow)"],
@@ -6335,5 +6395,537 @@ describe("resizable comments inspector panel", () => {
     });
     blocked.getElement("notes-width-toggle").dispatch("click");
     expect(blocked.documentElement.style["--inspector-width"]).toBe("560px");
+  });
+});
+
+describe("local 3D viewer bundle asset", () => {
+  it("ships a local minified bundle with zero forbidden tokens and package files metadata", async () => {
+    const bundlePath = join(process.cwd(), "assets/viewer-3d.bundle.js");
+    const source = await readFile(bundlePath, "utf8");
+    expect(source.length).toBeGreaterThan(10000);
+    expect(source).not.toContain("https://");
+    expect(source).not.toContain("innerHTML");
+    expect(source).not.toContain("</script>");
+    const pkg = JSON.parse(
+      await readFile(join(process.cwd(), "package.json"), "utf8"),
+    ) as {
+      files: string[];
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+    expect(pkg.files).toContain("assets/viewer-3d.bundle.js");
+    expect(pkg.dependencies).toHaveProperty("three");
+    expect(pkg.devDependencies).toHaveProperty("esbuild");
+  });
+});
+
+describe("3D viewer HTML shell", () => {
+  const stateOf = (html: string): Record<string, unknown> => {
+    const marker = 'id="house-plan-state">';
+    const start = html.indexOf(marker);
+    const end = html.indexOf("</script>", start);
+    return JSON.parse(html.slice(start + marker.length, end)) as Record<
+      string,
+      unknown
+    >;
+  };
+
+  it("renders the 2D/3D toggle, hidden cutaway toggle, 3D container and scene3d state", () => {
+    const plan = twoStoreyPlan();
+    const html = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    expect(html.match(/<script\b/g)).toHaveLength(2);
+    expect(html).not.toContain("https://");
+    expect(html).not.toContain("innerHTML");
+
+    const dockStart = html.indexOf('<div class="dock"');
+    const dockEnd = html.indexOf('<div id="gesture-hint"', dockStart);
+    const dock = html.slice(dockStart, dockEnd);
+    expect(dock).toContain('id="view-mode"');
+    expect(dock).toContain(
+      'id="view-2d" type="button" class="dock-btn mode-btn active" aria-pressed="true"',
+    );
+    expect(dock).toContain(
+      'id="view-3d" type="button" class="dock-btn mode-btn" aria-pressed="false"',
+    );
+    expect(dock).toContain('id="cutaway-toggle"');
+    expect(dock).toMatch(/id="cutaway-toggle"[^>]*hidden/);
+    expect(dock).toContain('aria-label="Toggle exterior wall cutaway"');
+    expect(dock).toContain(">Cutaway</button>");
+    expect(html).toContain('id="viewer-3d"');
+    expect(html).toMatch(/id="viewer-3d"[^>]*hidden/);
+    expect(html).toContain('id="viewer-3d-notice"');
+    expect(html).toContain(".viewer-3d{");
+    expect(html).toContain(".viewer-3d-notice{");
+    expect(html).toContain(".mode-group{");
+    expect(html).toContain(".mode-btn.active{");
+
+    const state = stateOf(html);
+    const scene3d = state.scene3d as {
+      units: string;
+      storeys: Array<{
+        levelId: string;
+        wallPieces: unknown[];
+        exteriorSegments: unknown[];
+        hasGeometry: boolean;
+        emptyNotice: string | null;
+      }>;
+    };
+    expect(scene3d.units).toBe("cm");
+    const orderedLevels = plan.levels.toSorted(
+      (left, right) =>
+        left.order - right.order || left.id.localeCompare(right.id),
+    );
+    expect(scene3d.storeys.map((storey) => storey.levelId)).toEqual(
+      orderedLevels.map((level) => level.id),
+    );
+    for (const storey of scene3d.storeys) {
+      expect(storey.wallPieces.length).toBeGreaterThan(0);
+      expect(storey.exteriorSegments.length).toBeGreaterThan(0);
+      expect(storey.hasGeometry).toBe(true);
+      expect(storey.emptyNotice).toBeNull();
+    }
+
+    const single = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      levelName: "upper",
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    const singleState = stateOf(single);
+    const singleScene = singleState.scene3d as {
+      storeys: Array<{ levelId: string; levelName: string }>;
+    };
+    expect(singleScene.storeys).toHaveLength(1);
+    expect(singleScene.storeys[0]?.levelName).toBe("upper");
+
+    const served = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: true,
+      assetsBase: "/api/assets/",
+      apiBase: "/api/comments",
+      versionsApi: "/api/versions",
+    });
+    expect(served).toContain('id="view-2d"');
+    expect(served).toContain('id="view-3d"');
+    expect(served.match(/<script\b/g)).toHaveLength(2);
+    expect(served).not.toContain("https://");
+  });
+
+  it("embeds the local bundle source without executing it during document load", async () => {
+    const { viewer3dBundleSource } = await import(
+      "../src/modules/viewer3d/index.js"
+    );
+    const bundleSource = viewer3dBundleSource();
+    const assetSource = await readFile(
+      join(process.cwd(), "assets/viewer-3d.bundle.js"),
+      "utf8",
+    );
+    expect(bundleSource).toBe(assetSource);
+    const html = renderTwo();
+    expect(html).toContain("HousePlanViewer3d");
+    expect(html.length).toBeGreaterThan(assetSource.length);
+    expect(html).not.toContain(assetSource);
+  });
+});
+
+type Viewer3dStubCalls = {
+  containers: unknown[];
+  setStorey: unknown[];
+  setTheme: string[];
+  setCutaway: boolean[];
+  zoomBy: number[];
+  resetView: number;
+  onZoomChange?: (zoomPercent: number) => void;
+};
+
+const makeViewer3dStub = () => {
+  const calls: Viewer3dStubCalls = {
+    containers: [],
+    setStorey: [],
+    setTheme: [],
+    setCutaway: [],
+    zoomBy: [],
+    resetView: 0,
+  };
+  const factory = {
+    createViewer3dRuntime(options: {
+      container: unknown;
+      onZoomChange?: (zoomPercent: number) => void;
+    }) {
+      calls.containers.push(options.container);
+      if (options.onZoomChange) calls.onZoomChange = options.onZoomChange;
+      return {
+        setStorey(storey: unknown) {
+          calls.setStorey.push(storey);
+        },
+        setTheme(theme: string) {
+          calls.setTheme.push(theme);
+        },
+        setCutaway(enabled: boolean) {
+          calls.setCutaway.push(enabled);
+        },
+        zoomBy(factor: number) {
+          calls.zoomBy.push(factor);
+        },
+        resetView() {
+          calls.resetView += 1;
+        },
+      };
+    },
+  };
+  return { calls, factory };
+};
+
+describe("3D viewer mode interaction", () => {
+  it("switches between 2D and 3D, mounts the active storey, switches levels and restores 2D pan/zoom", () => {
+    const plan = twoStoreyPlan();
+    const ground = plan.levels.find((level) => level.name === "ground");
+    const upper = plan.levels.find((level) => level.name === "upper");
+    expect(ground && upper).toBeTruthy();
+    if (!ground || !upper) return;
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+    });
+    const { levelViews, getElement } = browser;
+    const view2d = getElement("view-2d");
+    const view3d = getElement("view-3d");
+    const viewer3d = getElement("viewer-3d");
+    const cutaway = getElement("cutaway-toggle");
+    const notice = getElement("viewer-3d-notice");
+
+    expect(levelViews[0]?.hidden).toBe(false);
+    expect(levelViews[1]?.hidden).toBe(true);
+    expect(viewer3d.hidden).toBe(true);
+    expect(cutaway.hidden).toBe(true);
+    expect(view2d.getAttribute("aria-pressed")).toBe("true");
+    expect(view3d.getAttribute("aria-pressed")).toBe("false");
+    expect(view2d.classList.contains("active")).toBe(true);
+    expect(stub.calls.containers).toHaveLength(0);
+
+    browser.svg.dispatch("wheel", {
+      clientX: 100,
+      clientY: 100,
+      deltaY: -1,
+    });
+    expect(getElement("zoom-readout").textContent).toBe("112%");
+    const viewBoxBefore = browser.svg.getAttribute("viewBox");
+
+    view3d.dispatch("click");
+    expect(stub.calls.containers).toEqual([viewer3d]);
+    expect(viewer3d.hidden).toBe(false);
+    expect(viewer3d.getAttribute("hidden")).toBeNull();
+    expect(cutaway.hidden).toBe(false);
+    expect(cutaway.getAttribute("hidden")).toBeNull();
+    expect(levelViews.every((view) => view.hidden)).toBe(true);
+    expect(view2d.getAttribute("aria-pressed")).toBe("false");
+    expect(view3d.getAttribute("aria-pressed")).toBe("true");
+    expect(view2d.classList.contains("active")).toBe(false);
+    expect(view3d.classList.contains("active")).toBe(true);
+    expect(stub.calls.setStorey).toHaveLength(1);
+    expect(stub.calls.setStorey[0]).toMatchObject({
+      levelId: ground.id,
+      levelName: "ground",
+      hasGeometry: true,
+    });
+    expect(stub.calls.setTheme).toEqual(["light"]);
+    expect(stub.calls.setCutaway.at(-1)).toBe(false);
+    expect(notice.hidden).toBe(true);
+    expect(getElement("zoom-readout").textContent).toBe("100%");
+
+    const pill = getElement("level-pill");
+    const upperPill = pill.children.find(
+      (child) => child.textContent === "upper",
+    );
+    expect(upperPill).toBeTruthy();
+    upperPill?.dispatch("click");
+    expect(levelViews.every((view) => view.hidden)).toBe(true);
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: upper.id,
+      levelName: "upper",
+      hasGeometry: true,
+    });
+    expect(getElement("level-summary").textContent).toContain("upper");
+
+    const groundPill = pill.children.find(
+      (child) => child.textContent === "ground",
+    );
+    expect(groundPill).toBeTruthy();
+    groundPill?.dispatch("click");
+    expect(levelViews.every((view) => view.hidden)).toBe(true);
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: ground.id,
+      levelName: "ground",
+    });
+
+    view2d.dispatch("click");
+    expect(viewer3d.hidden).toBe(true);
+    expect(cutaway.hidden).toBe(true);
+    expect(levelViews[0]?.hidden).toBe(false);
+    expect(levelViews[1]?.hidden).toBe(true);
+    expect(view2d.getAttribute("aria-pressed")).toBe("true");
+    expect(view3d.getAttribute("aria-pressed")).toBe("false");
+    expect(getElement("zoom-readout").textContent).toBe("112%");
+    expect(browser.svg.getAttribute("viewBox")).toBe(viewBoxBefore);
+  });
+});
+
+const emptyUpperPlan = (): HousePlan => ({
+  schemaVersion: 1,
+  revision: 1,
+  levels: [
+    { id: "level-ground", name: "ground", elevationCm: 0, order: 0 },
+    { id: "level-upper", name: "upper", elevationCm: 280, order: 1 },
+  ],
+  storeys: [
+    {
+      id: "storey-ground",
+      levelId: "level-ground",
+      walls: [
+        {
+          id: "w-s",
+          name: "south",
+          a: { x: 0, y: 0 },
+          b: { x: 600, y: 0 },
+          thickness: 20,
+          kind: "exterior",
+        },
+        {
+          id: "w-e",
+          name: "east",
+          a: { x: 600, y: 0 },
+          b: { x: 600, y: 400 },
+          thickness: 20,
+          kind: "exterior",
+        },
+        {
+          id: "w-n",
+          name: "north",
+          a: { x: 600, y: 400 },
+          b: { x: 0, y: 400 },
+          thickness: 20,
+          kind: "exterior",
+        },
+        {
+          id: "w-w",
+          name: "west",
+          a: { x: 0, y: 400 },
+          b: { x: 0, y: 0 },
+          thickness: 20,
+          kind: "exterior",
+        },
+      ],
+      rooms: [
+        {
+          id: "r-living",
+          name: "living",
+          type: "living",
+          seed: { x: 300, y: 200 },
+        },
+      ],
+      openings: [],
+      objects: [],
+      stairs: [],
+      voids: [],
+      annotations: [],
+      dimensions: [],
+    },
+    {
+      id: "storey-upper",
+      levelId: "level-upper",
+      walls: [],
+      rooms: [],
+      openings: [],
+      objects: [],
+      stairs: [],
+      voids: [
+        {
+          id: "v-stair",
+          name: "stair-void",
+          bounds: { x: 480, y: 40, width: 90, height: 260 },
+        },
+      ],
+      annotations: [],
+      dimensions: [],
+    },
+  ],
+});
+
+describe("3D viewer controls, theming and fallbacks", () => {
+  it("toggles cutaway and routes dock zoom, reset and theme changes to the 3D runtime", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    getElement("view-3d").dispatch("click");
+    const cutaway = getElement("cutaway-toggle");
+    expect(cutaway.hidden).toBe(false);
+    expect(cutaway.getAttribute("aria-pressed")).toBe("false");
+
+    cutaway.dispatch("click");
+    expect(cutaway.getAttribute("aria-pressed")).toBe("true");
+    expect(stub.calls.setCutaway.at(-1)).toBe(true);
+    cutaway.dispatch("click");
+    expect(cutaway.getAttribute("aria-pressed")).toBe("false");
+    expect(stub.calls.setCutaway.at(-1)).toBe(false);
+
+    getElement("zoom-in").dispatch("click");
+    expect(stub.calls.zoomBy.at(-1)).toBeCloseTo(0.85);
+    getElement("zoom-out").dispatch("click");
+    expect(stub.calls.zoomBy.at(-1)).toBeCloseTo(1 / 0.85);
+    getElement("zoom-reset").dispatch("click");
+    expect(stub.calls.resetView).toBe(1);
+
+    stub.calls.onZoomChange?.(150);
+    expect(getElement("zoom-readout").textContent).toBe("150%");
+
+    getElement("theme-toggle").dispatch("click");
+    expect(stub.calls.setTheme.at(-1)).toBe("dark");
+    getElement("theme-toggle").dispatch("click");
+    expect(stub.calls.setTheme.at(-1)).toBe("light");
+  });
+
+  it("syncs 3D theme with OS prefers-color-scheme changes until an explicit choice is made", () => {
+    const plan = groundPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      prefersDark: false,
+    });
+    browser.getElement("view-3d").dispatch("click");
+    expect(stub.calls.setTheme.at(-1)).toBe("light");
+    browser.setPrefersDark(true);
+    expect(stub.calls.setTheme.at(-1)).toBe("dark");
+    browser.setPrefersDark(false);
+    expect(stub.calls.setTheme.at(-1)).toBe("light");
+  });
+
+  it("keeps the 3D canvas read-only while the Comments drawer stays toggleable and readable", () => {
+    const plan = twoStoreyPlan();
+    const fixture = streamFixture(plan);
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const { getElement } = browser;
+    getElement("view-3d").dispatch("click");
+    const viewer3d = getElement("viewer-3d");
+    viewer3d.dispatch("pointerdown", {
+      clientX: 60,
+      clientY: 60,
+      pointerId: 3,
+      button: 0,
+    });
+    viewer3d.dispatch("pointerup", {
+      clientX: 90,
+      clientY: 90,
+      pointerId: 3,
+      button: 0,
+    });
+    viewer3d.dispatch("click", { clientX: 60, clientY: 60, button: 0 });
+    expect(getElement("note-popover").popoverOpen).toBe(false);
+
+    browser.svg.dispatch("click", {
+      clientX: 100,
+      clientY: 100,
+      button: 0,
+      target: { closest: () => null },
+    });
+    expect(getElement("note-popover").popoverOpen).toBe(false);
+
+    const drawer = getElement("notes-drawer");
+    expect(drawer.classList.contains("collapsed")).toBe(false);
+    getElement("notes-toggle").dispatch("click");
+    expect(drawer.classList.contains("collapsed")).toBe(true);
+    getElement("notes-toggle").dispatch("click");
+    expect(drawer.classList.contains("collapsed")).toBe(false);
+    expect(collectText(getElement("drawer-body"))).toContain(
+      "Widen island passage",
+    );
+  });
+
+  it("shows a graceful WebGL fallback notice and still returns to 2D cleanly", () => {
+    const throwingFactory = {
+      createViewer3dRuntime() {
+        throw new Error("WebGL is unavailable in this browser.");
+      },
+    };
+    const browser = runViewerScript({
+      plan: twoStoreyPlan(),
+      viewer3dFactory: throwingFactory,
+    });
+    expect(() => browser.getElement("view-3d").dispatch("click")).not.toThrow();
+    const notice = browser.getElement("viewer-3d-notice");
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain("WebGL");
+    expect(browser.getElement("viewer-3d").hidden).toBe(false);
+    expect(browser.levelViews.every((view) => view.hidden)).toBe(true);
+
+    browser.getElement("view-2d").dispatch("click");
+    expect(browser.levelViews[0]?.hidden).toBe(false);
+    expect(browser.getElement("viewer-3d").hidden).toBe(true);
+  });
+
+  it("evaluates the embedded bundle only on 3D activation and falls back without WebGL in a bare DOM", () => {
+    const browser = runViewerScript({ plan: groundPlan() });
+    expect(browser.getElement("viewer-3d-notice").hidden).toBe(true);
+    expect(() => browser.getElement("view-3d").dispatch("click")).not.toThrow();
+    const notice = browser.getElement("viewer-3d-notice");
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain("WebGL");
+  });
+
+  it("shows the empty-storey notice for a storey without walls or rooms and hides it on a fitted storey", () => {
+    const plan = emptyUpperPlan();
+    const ground = plan.levels[0];
+    const upper = plan.levels[1];
+    expect(ground && upper).toBeTruthy();
+    if (!ground || !upper) return;
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    getElement("view-3d").dispatch("click");
+    expect(getElement("viewer-3d-notice").hidden).toBe(true);
+    const pill = getElement("level-pill");
+    const upperPill = pill.children.find(
+      (child) => child.textContent === "upper",
+    );
+    expect(upperPill).toBeTruthy();
+    upperPill?.dispatch("click");
+    const notice = getElement("viewer-3d-notice");
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toBe(
+      "This storey has no walls or rooms to display in 3D.",
+    );
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: upper.id,
+      levelName: "upper",
+      hasGeometry: false,
+      emptyNotice: "This storey has no walls or rooms to display in 3D.",
+    });
+    const groundPill = pill.children.find(
+      (child) => child.textContent === "ground",
+    );
+    groundPill?.dispatch("click");
+    expect(getElement("viewer-3d-notice").hidden).toBe(true);
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: ground.id,
+      hasGeometry: true,
+    });
   });
 });

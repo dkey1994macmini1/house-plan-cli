@@ -28,6 +28,7 @@
   "files": [
     "dist",
     "assets/fonts",
+    "assets/viewer-3d.bundle.js",
     "examples",
     "README.md",
     "LICENSE"
@@ -37,7 +38,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/bin.js', 0o755))\"",
+    "build": "tsc -p tsconfig.build.json && node scripts/build-viewer3d.mjs && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/bin.js', 0o755))\"",
     "prepare": "npm run build",
     "install:macos": "./scripts/install-macos.sh",
     "cli": "tsx src/bin.ts",
@@ -52,13 +53,16 @@
     "@effect/cli": "0.77.2",
     "@effect/platform-node": "0.108.2",
     "@resvg/resvg-js": "2.6.2",
-    "effect": "3.22.2"
+    "effect": "3.22.2",
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.14",
     "@effect/language-service": "0.87.2",
     "@effect/vitest": "0.30.0",
     "@types/node": "^22.20.4",
+    "@types/three": "0.188.0",
+    "esbuild": "0.28.2",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
     "vitest": "3.2.7"

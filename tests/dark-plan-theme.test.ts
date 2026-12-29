@@ -807,4 +807,23 @@ describe("dark plan SVG theme (Ink Soft)", () => {
       expect(invalid).toContain('data-theme-role="invalid-draft-text"');
     }
   });
+
+  it("themes the 3D viewer mode controls and notice with scoped Ink Soft dark chrome rules", () => {
+    const html = htmlFor(planOf(richStorey), "presentation");
+    const scopes = [
+      ':root:not([data-theme="light"])',
+      ':root[data-theme="dark"]',
+    ];
+    for (const scope of scopes) {
+      expect(html).toContain(
+        `${scope} .mode-group{background:var(--hover-tint)}`,
+      );
+      expect(html).toContain(
+        `${scope} .mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}`,
+      );
+      expect(html).toContain(
+        `${scope} .viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}`,
+      );
+    }
+  });
 });

@@ -1,6 +1,8 @@
+import * as Option from "effect/Option";
 import {
   boundsFromCenter,
   boundsOverlap,
+  canonicalCentimetre,
   containsBounds,
   containsPoint,
   isGridCentimetre,
@@ -17,12 +19,188 @@ import type {
   Wall,
 } from "./model.js";
 
+export const defaultPreviewWallHeightCm = 270;
+const defaultPreviewDoorHeightCm = 210;
+const defaultPreviewWindowHeightCm = 120;
+const defaultPreviewSillHeightCm = 90;
+
+const isValidVerticalHeightCm = (value: number): boolean =>
+  isGridCentimetre(value) && value > 0;
+
+const isNonNegativeGridCentimetre = (value: number): boolean =>
+  isGridCentimetre(value) && value >= 0;
+
+/** Resolved opening vertical bounds, keeping authored values distinct from clamped preview defaults. */
+export type OpeningVerticalBounds = Readonly<{
+  sillHeightCm: number;
+  heightCm: number;
+  topHeightCm: number;
+  authored: boolean;
+  clamped: boolean;
+}>;
+
+const fitPreviewDefault = (defaultValue: number, available: number): number =>
+  Number.isFinite(available) && available < defaultValue
+    ? canonicalCentimetre(Math.max(0, available))
+    : defaultValue;
+
+export class OpeningVerticalGeometry {
+  constructor(readonly value: Opening) {}
+
+  /** Whether the authored opening height, when present, is a positive 0.1 cm grid value. */
+  get hasValidHeightCm(): boolean {
+    const { heightCm } = this.value;
+    return heightCm === undefined || isValidVerticalHeightCm(heightCm);
+  }
+  /** Whether the authored opening sill height, when present, is a non-negative 0.1 cm grid value. */
+  get hasValidSillHeightCm(): boolean {
+    const { sillHeightCm } = this.value;
+    return (
+      sillHeightCm === undefined || isNonNegativeGridCentimetre(sillHeightCm)
+    );
+  }
+  /** Doors start at the floor, so a door sill height is forbidden. */
+  get isDoorWithSillHeightCm(): boolean {
+    return this.value.type === "door" && this.value.sillHeightCm !== undefined;
+  }
+}
+
+export class LevelWallHeight {
+  readonly wallHeightCm: Option.Option<number>;
+
+  constructor(wallHeightCm: number | undefined) {
+    this.wallHeightCm = Option.fromNullable(wallHeightCm);
+  }
+
+  /** Whether the level's authored wall height, when present, sits on the positive 0.1 cm grid. */
+  get hasValidHeightCm(): boolean {
+    return Option.match(this.wallHeightCm, {
+      onNone: () => true,
+      onSome: isValidVerticalHeightCm,
+    });
+  }
+}
+
 /** Domain object: owns wall invariants and host-coordinate behavior. */
 export class WallSegment {
   constructor(readonly value: Wall) {}
 
   get isVirtual(): boolean {
     return this.value.kind === "virtual";
+  }
+  /** Virtual walls are dividers without physical height, so they cannot carry an authored height override. */
+  get hasForbiddenAuthoredHeight(): boolean {
+    return this.value.heightCm !== undefined && this.isVirtual;
+  }
+  /** Whether the authored wall height override, when present, sits on the positive 0.1 cm grid. */
+  get hasValidAuthoredHeight(): boolean {
+    const { heightCm } = this.value;
+    return heightCm === undefined || isValidVerticalHeightCm(heightCm);
+  }
+  /** Authored wall override, else the storey height, else the 270 cm preview default. */
+  effectiveHeightCm(levelWallHeightCm?: number): number {
+    return (
+      this.value.heightCm ?? levelWallHeightCm ?? defaultPreviewWallHeightCm
+    );
+  }
+  /**
+   * Resolved preview opening vertical bounds. Authored values stay exact; omitted
+   * preview defaults are clamped only when a shorter host wall cannot fit them.
+   */
+  resolveOpeningVerticalBounds(
+    opening: Opening,
+    levelWallHeightCm?: number,
+  ): OpeningVerticalBounds {
+    const hostHeightCm = this.effectiveHeightCm(levelWallHeightCm);
+    return opening.type === "door"
+      ? this.doorVerticalBounds(opening, hostHeightCm)
+      : this.windowVerticalBounds(opening, hostHeightCm);
+  }
+  /** An authored opening whose top rises above this wall's effective height, when that height is valid. */
+  openingExceedsWallHeight(
+    opening: Opening,
+    levelWallHeightCm?: number,
+  ): Option.Option<Readonly<{ topHeightCm: number; hostHeightCm: number }>> {
+    const hostHeightCm = this.effectiveHeightCm(levelWallHeightCm);
+    if (!isValidVerticalHeightCm(hostHeightCm)) return Option.none();
+    const bounds = this.resolveOpeningVerticalBounds(
+      opening,
+      levelWallHeightCm,
+    );
+    return bounds.authored && bounds.topHeightCm > hostHeightCm
+      ? Option.some({ topHeightCm: bounds.topHeightCm, hostHeightCm })
+      : Option.none();
+  }
+  private doorVerticalBounds(
+    opening: Opening,
+    hostHeightCm: number,
+  ): OpeningVerticalBounds {
+    const heightCm =
+      opening.heightCm ??
+      fitPreviewDefault(defaultPreviewDoorHeightCm, hostHeightCm);
+    const clamped =
+      opening.heightCm === undefined && heightCm !== defaultPreviewDoorHeightCm;
+    return {
+      sillHeightCm: 0,
+      heightCm,
+      topHeightCm: heightCm,
+      authored: this.hasAuthoredOpeningVerticalValue(opening),
+      clamped,
+    };
+  }
+  private windowVerticalBounds(
+    opening: Opening,
+    hostHeightCm: number,
+  ): OpeningVerticalBounds {
+    const { heightCm: authoredHeight, sillHeightCm: authoredSill } = opening;
+    const heightCm =
+      authoredHeight ??
+      fitPreviewDefault(
+        defaultPreviewWindowHeightCm,
+        this.windowAvailableHeight(hostHeightCm, authoredSill),
+      );
+    const sillHeightCm =
+      authoredSill ??
+      fitPreviewDefault(defaultPreviewSillHeightCm, hostHeightCm - heightCm);
+    const clamped =
+      this.windowHeightClamped(authoredHeight, heightCm) ||
+      this.windowSillClamped(authoredSill, sillHeightCm);
+    return {
+      sillHeightCm,
+      heightCm,
+      topHeightCm: canonicalCentimetre(sillHeightCm + heightCm),
+      authored: this.hasAuthoredOpeningVerticalValue(opening),
+      clamped,
+    };
+  }
+  private hasAuthoredOpeningVerticalValue(opening: Opening): boolean {
+    return opening.heightCm !== undefined || opening.sillHeightCm !== undefined;
+  }
+  private windowAvailableHeight(
+    hostHeightCm: number,
+    authoredSillHeightCm: number | undefined,
+  ): number {
+    return authoredSillHeightCm === undefined
+      ? hostHeightCm
+      : hostHeightCm - authoredSillHeightCm;
+  }
+  private windowHeightClamped(
+    authoredHeightCm: number | undefined,
+    heightCm: number,
+  ): boolean {
+    return (
+      authoredHeightCm === undefined &&
+      heightCm !== defaultPreviewWindowHeightCm
+    );
+  }
+  private windowSillClamped(
+    authoredSillHeightCm: number | undefined,
+    sillHeightCm: number,
+  ): boolean {
+    return (
+      authoredSillHeightCm === undefined &&
+      sillHeightCm !== defaultPreviewSillHeightCm
+    );
   }
   get physicalThicknessCm(): number {
     return this.isVirtual ? 0 : this.value.thickness;

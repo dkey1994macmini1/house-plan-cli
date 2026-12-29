@@ -249,6 +249,16 @@ describe("render --format html CLI", () => {
     expect(html).not.toContain("Rewizja 1");
     expect(html).toContain("--bg:#F5F3EF");
     expect(html.match(/class="level-view"/g)).toHaveLength(2);
+    expect(html).toContain('id="view-2d"');
+    expect(html).toContain('id="view-3d"');
+    expect(html).toMatch(/id="cutaway-toggle"[^>]*hidden/);
+    expect(html).toContain('id="viewer-3d"');
+    expect(html).toContain('"scene3d"');
+    expect(html).toContain('"wallPieces"');
+    expect(html).toContain("HousePlanViewer3d");
+    expect(html).not.toContain("https://");
+    expect(html).not.toContain("innerHTML");
+    expect(html.match(/<script\b/g)).toHaveLength(2);
 
     const singlePath = join(directory, "upper.html");
     const single = await runCli(
@@ -269,6 +279,10 @@ describe("render --format html CLI", () => {
     expect(singleData).toMatchObject({ levels: ["upper"], level: "upper" });
     const singleHtml = await readFile(singlePath, "utf8");
     expect(singleHtml.match(/class="level-view"/g)).toHaveLength(1);
+    expect(singleHtml).toContain('id="view-2d"');
+    expect(singleHtml).toContain('id="view-3d"');
+    expect(singleHtml).toContain('"scene3d"');
+    expect(singleHtml).toContain('"levelName":"upper"');
 
     const planBefore = await readFile(planPath, "utf8");
     const badArgs: Array<[string, string[]]> = [
@@ -1457,6 +1471,13 @@ describe("comments CLI watch and serve", () => {
     const html = await page.text();
     expect(html).toContain("<svg");
     expect(html).toContain('data-house-plan-viewer="1"');
+    expect(html).toContain('id="view-2d"');
+    expect(html).toContain('id="view-3d"');
+    expect(html).toContain('id="viewer-3d"');
+    expect(html).toContain('"scene3d"');
+    expect(html).toContain("HousePlanViewer3d");
+    expect(html).not.toContain("https://");
+    expect(html.match(/<script\b/g)).toHaveLength(2);
 
     const watcher = new WatcherRegistration(
       commentsPathsFor(planPath),

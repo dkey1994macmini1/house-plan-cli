@@ -49,6 +49,9 @@ const upsertLevel = (
     name: operation.name,
     elevationCm: operation.elevationCm,
     order: operation.order,
+    ...(operation.wallHeightCm !== undefined
+      ? { wallHeightCm: operation.wallHeightCm }
+      : {}),
   };
   return {
     ...plan,

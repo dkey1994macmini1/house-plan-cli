@@ -1,11 +1,17 @@
 export {
+  defaultPreviewWallHeightCm,
+  type OpeningVerticalBounds,
   PlanObject,
   RoomSeed,
   SiteFeature,
   StairOccurrence,
   WallSegment,
 } from "./domain-objects.js";
-export { boundsOverlap, isGridCentimetre } from "./geometry.js";
+export {
+  boundsOverlap,
+  canonicalCentimetre,
+  isGridCentimetre,
+} from "./geometry.js";
 export type {
   Annotation,
   Bounds,

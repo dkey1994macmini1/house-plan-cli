@@ -161,7 +161,7 @@ Plan obsługuje wiele niezależnych kondygnacji 2D. Każda kondygnacja zawiera o
 
 - Layout generation, optimisation, room adjacency suggestion or automatic correction.
 - Full CAD/BIM/IFC/DXF import/export, curved/non-orthogonal walls and general polygon editing.
-- 3D views, elevations, sections, roofs, structural model, materials or lighting.
+- 3D views, elevations, sections, roofs, structural model, materials or lighting — except the read-only roofless 3D preview and optional vertical height metadata scoped by `docs/specs/2026-12-29-roofless-3d-plan-viewer.md`.
 - Building-law, code-compliance or country-specific rules.
 - Electrical, plumbing, HVAC and detailed fixtures/furniture catalogues.
 - Step-level stairs, actual riser calculations, headroom, elevators, multi-storey rooms and construction details.

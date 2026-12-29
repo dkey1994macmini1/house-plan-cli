@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   apply,
@@ -7,9 +8,14 @@ import {
   surveyPlan,
   transformPlan,
   validate,
+  WallSegment,
 } from "../src/house-plan.js";
-import type { Operation } from "../src/modules/plan/model.js";
-import { decodeOperations } from "../src/modules/plan/schema.js";
+import type { Opening, Operation, Wall } from "../src/modules/plan/model.js";
+import {
+  decodeHousePlan,
+  decodeOperations,
+  operationJsonSchema,
+} from "../src/modules/plan/schema.js";
 import { renderStairsLayer } from "../src/modules/render/circulation-layer.js";
 
 const rectangle = (
@@ -1526,5 +1532,866 @@ describe("HousePlanEngine", () => {
     });
     expect(roundTrip.storeys[0]?.objects[0]?.rotation).toBe(0);
     expect(roundTrip.storeys[0]?.sites?.[0]?.direction).toBe("north");
+  });
+});
+
+type SchemaProperties = Readonly<Record<string, unknown>>;
+type OperationVariantSchema = Readonly<{
+  properties: SchemaProperties &
+    Readonly<{
+      kind: Readonly<{ enum: readonly string[] }>;
+      entity?: Readonly<{ properties: SchemaProperties }>;
+    }>;
+}>;
+
+const operationVariantProperties = (
+  kind: string,
+): Readonly<{ top: SchemaProperties; entity: SchemaProperties }> => {
+  // Effect JSONSchema7Root widens $defs values to JsonSchema7, so narrowing is needed to inspect the apply-operation union.
+  const schema = operationJsonSchema() as unknown as Readonly<{
+    $defs: Readonly<{
+      HousePlanApplyOperationList: Readonly<{
+        items: Readonly<{ anyOf: readonly OperationVariantSchema[] }>;
+      }>;
+    }>;
+  }>;
+  const variant = schema.$defs.HousePlanApplyOperationList.items.anyOf.find(
+    (candidate) => candidate.properties.kind.enum.includes(kind),
+  );
+  if (!variant) throw new Error(`Missing operation schema variant ${kind}`);
+  return {
+    top: variant.properties,
+    entity: variant.properties.entity?.properties ?? {},
+  };
+};
+
+describe("vertical geometry", () => {
+  it("round-trips an optional level wall height and exposes it in the operation schema", () => {
+    const plan = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 300,
+      },
+    ]);
+
+    expect(plan.levels[0]?.wallHeightCm).toBe(300);
+    expect(
+      decodeHousePlan(JSON.parse(JSON.stringify(plan))).levels[0]?.wallHeightCm,
+    ).toBe(300);
+    expect(operationVariantProperties("level.upsert").top).toHaveProperty(
+      "wallHeightCm",
+    );
+  });
+
+  it("round-trips an optional wall height override and resolves the effective wall height", () => {
+    const plan = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 285,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "tall-interior",
+          a: { x: 100, y: 100 },
+          b: { x: 200, y: 100 },
+          thickness: 10,
+          kind: "interior",
+          heightCm: 240,
+        },
+      },
+    ]);
+    const storey = plan.storeys[0];
+    const tall = storey?.walls.find((wall) => wall.name === "tall-interior");
+    const shell = storey?.walls.find((wall) => wall.name === "shell-south");
+    if (!tall || !shell) throw new Error("missing walls");
+
+    expect(tall.heightCm).toBe(240);
+    expect(
+      decodeHousePlan(JSON.parse(JSON.stringify(plan))).storeys[0]?.walls.find(
+        (wall) => wall.name === "tall-interior",
+      )?.heightCm,
+    ).toBe(240);
+    expect(resolvePlan(plan).storeys[0]?.walls).toContainEqual(
+      expect.objectContaining({ name: "tall-interior", heightCm: 240 }),
+    );
+    expect(operationVariantProperties("wall.upsert").entity).toHaveProperty(
+      "heightCm",
+    );
+
+    expect(new WallSegment(tall).effectiveHeightCm(285)).toBe(240);
+    expect(new WallSegment(shell).effectiveHeightCm(285)).toBe(285);
+    expect(new WallSegment(shell).effectiveHeightCm()).toBe(270);
+  });
+
+  it("round-trips optional opening height and window sill height through apply and persisted JSON", () => {
+    const plan = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 260,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "front-door",
+          wall: "shell-south",
+          type: "door",
+          variant: "sliding",
+          offset: 100,
+          width: 90,
+          heightCm: 220,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "living-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 250,
+          width: 100,
+          heightCm: 130,
+          sillHeightCm: 85,
+        },
+      },
+    ]);
+    const storey = plan.storeys[0];
+    expect(
+      storey?.openings.find((opening) => opening.name === "front-door")
+        ?.heightCm,
+    ).toBe(220);
+    expect(
+      storey?.openings.find((opening) => opening.name === "living-window"),
+    ).toMatchObject({ heightCm: 130, sillHeightCm: 85 });
+
+    const reloaded = decodeHousePlan(JSON.parse(JSON.stringify(plan)));
+    expect(
+      reloaded.storeys[0]?.openings.find(
+        (opening) => opening.name === "living-window",
+      ),
+    ).toMatchObject({ heightCm: 130, sillHeightCm: 85 });
+
+    const entityProperties =
+      operationVariantProperties("opening.upsert").entity;
+    expect(entityProperties).toHaveProperty("heightCm");
+    expect(entityProperties).toHaveProperty("sillHeightCm");
+  });
+
+  const wallFixture = (overrides: Partial<Wall> = {}): Wall => ({
+    id: "wall-1",
+    name: "wall",
+    a: { x: 0, y: 0 },
+    b: { x: 1000, y: 0 },
+    thickness: 20,
+    kind: "exterior",
+    ...overrides,
+  });
+  const doorFixture = (overrides: Partial<Opening> = {}): Opening => ({
+    id: "opening-1",
+    name: "door",
+    wall: "wall",
+    type: "door",
+    variant: "single",
+    offset: 100,
+    width: 90,
+    hinge: "left",
+    swing: "in",
+    ...overrides,
+  });
+  const windowFixture = (overrides: Partial<Opening> = {}): Opening => ({
+    id: "opening-2",
+    name: "window",
+    wall: "wall",
+    type: "window",
+    variant: "fixed",
+    offset: 100,
+    width: 90,
+    ...overrides,
+  });
+
+  it("resolves preview opening vertical bounds with authored precedence and safe default clamping", () => {
+    const plain = new WallSegment(wallFixture());
+    expect(plain.resolveOpeningVerticalBounds(doorFixture())).toEqual({
+      sillHeightCm: 0,
+      heightCm: 210,
+      topHeightCm: 210,
+      authored: false,
+      clamped: false,
+    });
+    expect(plain.resolveOpeningVerticalBounds(windowFixture())).toEqual({
+      sillHeightCm: 90,
+      heightCm: 120,
+      topHeightCm: 210,
+      authored: false,
+      clamped: false,
+    });
+
+    const shortWall = new WallSegment(wallFixture({ heightCm: 200 }));
+    expect(shortWall.resolveOpeningVerticalBounds(doorFixture())).toEqual({
+      sillHeightCm: 0,
+      heightCm: 200,
+      topHeightCm: 200,
+      authored: false,
+      clamped: true,
+    });
+    expect(shortWall.resolveOpeningVerticalBounds(windowFixture())).toEqual({
+      sillHeightCm: 80,
+      heightCm: 120,
+      topHeightCm: 200,
+      authored: false,
+      clamped: true,
+    });
+
+    expect(
+      shortWall.resolveOpeningVerticalBounds(
+        windowFixture({ heightCm: 150, sillHeightCm: 90 }),
+      ),
+    ).toEqual({
+      sillHeightCm: 90,
+      heightCm: 150,
+      topHeightCm: 240,
+      authored: true,
+      clamped: false,
+    });
+    expect(
+      shortWall.resolveOpeningVerticalBounds(windowFixture({ heightCm: 150 })),
+    ).toEqual({
+      sillHeightCm: 50,
+      heightCm: 150,
+      topHeightCm: 200,
+      authored: true,
+      clamped: true,
+    });
+    expect(
+      shortWall.resolveOpeningVerticalBounds(
+        windowFixture({ sillHeightCm: 90 }),
+      ),
+    ).toEqual({
+      sillHeightCm: 90,
+      heightCm: 110,
+      topHeightCm: 200,
+      authored: true,
+      clamped: true,
+    });
+    expect(
+      shortWall.resolveOpeningVerticalBounds(doorFixture({ heightCm: 250 })),
+    ).toEqual({
+      sillHeightCm: 0,
+      heightCm: 250,
+      topHeightCm: 250,
+      authored: true,
+      clamped: false,
+    });
+
+    expect(plain.resolveOpeningVerticalBounds(windowFixture(), 250)).toEqual({
+      sillHeightCm: 90,
+      heightCm: 120,
+      topHeightCm: 210,
+      authored: false,
+      clamped: false,
+    });
+    expect(plain.resolveOpeningVerticalBounds(windowFixture(), 80)).toEqual({
+      sillHeightCm: 0,
+      heightCm: 80,
+      topHeightCm: 80,
+      authored: false,
+      clamped: true,
+    });
+    expect(plain.resolveOpeningVerticalBounds(doorFixture(), 80)).toEqual({
+      sillHeightCm: 0,
+      heightCm: 80,
+      topHeightCm: 80,
+      authored: false,
+      clamped: true,
+    });
+  });
+
+  it("reports LEVEL_INVALID_WALL_HEIGHT for programmatically invalid level wall heights", () => {
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+    ]);
+
+    for (const wallHeightCm of [0, -10, 270.25, Number.NaN]) {
+      const invalid = {
+        ...plan,
+        levels: plan.levels.map((level) => ({ ...level, wallHeightCm })),
+      };
+      expect(validate(invalid), String(wallHeightCm)).toContainEqual(
+        expect.objectContaining({
+          code: "LEVEL_INVALID_WALL_HEIGHT",
+          severity: "error",
+          location: { level: "ground" },
+        }),
+      );
+    }
+  });
+
+  it("reports WALL_INVALID_HEIGHT for virtual wall heightCm and programmatically invalid wall heights", () => {
+    const virtual = apply(emptyPlan(), 0, [
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "zone-divider",
+          a: { x: 100, y: 100 },
+          b: { x: 200, y: 100 },
+          thickness: 0,
+          kind: "virtual",
+          heightCm: 240,
+        },
+      },
+    ]);
+
+    expect(virtual).toMatchObject({
+      ok: false,
+      error: {
+        type: "invalid_input",
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({
+            code: "WALL_INVALID_HEIGHT",
+            severity: "error",
+            location: { wall: "zone-divider" },
+          }),
+        ]),
+      },
+    });
+
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+    ]);
+    for (const heightCm of [0, -5, 240.25, Number.NaN]) {
+      const invalid = {
+        ...plan,
+        storeys: plan.storeys.map((storey) => ({
+          ...storey,
+          walls: storey.walls.map((wall) =>
+            wall.name === "shell-south" ? { ...wall, heightCm } : wall,
+          ),
+        })),
+      };
+      expect(validate(invalid), String(heightCm)).toContainEqual(
+        expect.objectContaining({
+          code: "WALL_INVALID_HEIGHT",
+          severity: "error",
+          location: { wall: "shell-south" },
+        }),
+      );
+    }
+  });
+
+  it("reports OPENING_INVALID_VERTICAL_GEOMETRY for door sills, over-height openings, and invalid opening numerics", () => {
+    const base = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+    ]);
+    const doorSill = apply(base, 1, [
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "sliding",
+          offset: 100,
+          width: 90,
+          sillHeightCm: 30,
+        },
+      },
+    ]);
+    expect(doorSill).toMatchObject({
+      ok: false,
+      error: {
+        type: "invalid_input",
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({
+            code: "OPENING_INVALID_VERTICAL_GEOMETRY",
+            location: { opening: "entry" },
+          }),
+        ]),
+      },
+    });
+
+    const shortLevel = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 200,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+    ]);
+    const tooTall = apply(shortLevel, 1, [
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "tall-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+          heightCm: 150,
+          sillHeightCm: 90,
+        },
+      },
+    ]);
+    expect(tooTall).toMatchObject({
+      ok: false,
+      error: {
+        type: "invalid_input",
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({
+            code: "OPENING_INVALID_VERTICAL_GEOMETRY",
+            location: { opening: "tall-window", wall: "shell-south" },
+            measured: { value: 240, unit: "cm", limit: 200 },
+          }),
+        ]),
+      },
+    });
+
+    const tallerWall = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 200,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "shell-south",
+          a: { x: 0, y: 0 },
+          b: { x: 400, y: 0 },
+          thickness: 20,
+          kind: "exterior",
+          heightCm: 250,
+        },
+      },
+    ]);
+    const allowed = apply(tallerWall, 1, [
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "tall-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+          heightCm: 150,
+          sillHeightCm: 90,
+        },
+      },
+    ]);
+    expect(allowed).not.toHaveProperty("ok");
+
+    const shortWall = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 180,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+    ]);
+    const defaulted = apply(shortWall, 1, [
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "door",
+          wall: "shell-south",
+          type: "door",
+          variant: "sliding",
+          offset: 250,
+          width: 90,
+        },
+      },
+    ]);
+    if ("ok" in defaulted) throw new Error(defaulted.error.message);
+    expect(
+      validate(defaulted).some(
+        (diagnostic) => diagnostic.code === "OPENING_INVALID_VERTICAL_GEOMETRY",
+      ),
+    ).toBe(false);
+
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+        },
+      },
+    ]);
+    const invalidCases = [
+      { heightCm: 0 },
+      { heightCm: -10 },
+      { heightCm: 120.25 },
+      { heightCm: Number.NaN },
+      { sillHeightCm: -5 },
+      { sillHeightCm: 45.55 },
+      { sillHeightCm: Number.NaN },
+    ];
+    for (const overrides of invalidCases) {
+      const invalid = {
+        ...plan,
+        storeys: plan.storeys.map((storey) => ({
+          ...storey,
+          openings: storey.openings.map((opening) =>
+            opening.name === "window" ? { ...opening, ...overrides } : opening,
+          ),
+        })),
+      };
+      expect(validate(invalid), JSON.stringify(overrides)).toContainEqual(
+        expect.objectContaining({
+          code: "OPENING_INVALID_VERTICAL_GEOMETRY",
+          severity: "error",
+          location: { opening: "window" },
+        }),
+      );
+    }
+  });
+
+  it("keeps vertical diagnostics deterministically ordered", () => {
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+        },
+      },
+    ]);
+    const invalid = {
+      ...plan,
+      levels: plan.levels.map((level) => ({ ...level, wallHeightCm: -10 })),
+      storeys: plan.storeys.map((storey) => ({
+        ...storey,
+        walls: storey.walls.map((wall) =>
+          wall.name === "shell-south" ? { ...wall, heightCm: -10 } : wall,
+        ),
+        openings: storey.openings.map((opening) => ({
+          ...opening,
+          heightCm: -10,
+        })),
+      })),
+    };
+    const verticalCodes = validate(invalid)
+      .map((diagnostic) => diagnostic.code)
+      .filter((code) =>
+        [
+          "LEVEL_INVALID_WALL_HEIGHT",
+          "WALL_INVALID_HEIGHT",
+          "OPENING_INVALID_VERTICAL_GEOMETRY",
+        ].includes(code),
+      );
+
+    expect(verticalCodes).toEqual([
+      "LEVEL_INVALID_WALL_HEIGHT",
+      "OPENING_INVALID_VERTICAL_GEOMETRY",
+      "WALL_INVALID_HEIGHT",
+    ]);
+  });
+
+  it("rejects invalid vertical numeric values when decoding a persisted plan", () => {
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+        },
+      },
+    ]);
+    const withLevel = (wallHeightCm: unknown) => ({
+      ...plan,
+      levels: plan.levels.map((level) => ({ ...level, wallHeightCm })),
+    });
+    expect(() => decodeHousePlan(withLevel(0))).toThrow();
+    expect(() => decodeHousePlan(withLevel(-10))).toThrow();
+    expect(() => decodeHousePlan(withLevel(270.25))).toThrow();
+
+    const withWall = (heightCm: unknown) => ({
+      ...plan,
+      storeys: plan.storeys.map((storey) => ({
+        ...storey,
+        walls: storey.walls.map((wall) => ({ ...wall, heightCm })),
+      })),
+    });
+    expect(() => decodeHousePlan(withWall(0))).toThrow();
+    expect(() => decodeHousePlan(withWall(240.05))).toThrow();
+
+    const withOpening = (overrides: Record<string, unknown>) => ({
+      ...plan,
+      storeys: plan.storeys.map((storey) => ({
+        ...storey,
+        openings: storey.openings.map((opening) => ({
+          ...opening,
+          ...overrides,
+        })),
+      })),
+    });
+    expect(() => decodeHousePlan(withOpening({ heightCm: 0 }))).toThrow();
+    expect(() => decodeHousePlan(withOpening({ heightCm: 205.05 }))).toThrow();
+    expect(() =>
+      decodeHousePlan(withOpening({ sillHeightCm: -0.1 })),
+    ).toThrow();
+    expect(() =>
+      decodeHousePlan(withOpening({ sillHeightCm: 80.25 })),
+    ).toThrow();
+  });
+
+  it("accepts a decimal-grid window whose sill plus height equals its host wall height", () => {
+    const plan = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 0.3,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "small-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+          heightCm: 0.2,
+          sillHeightCm: 0.1,
+        },
+      },
+    ]);
+    expect(
+      validate(plan).filter(
+        (diagnostic) => diagnostic.code === "OPENING_INVALID_VERTICAL_GEOMETRY",
+      ),
+    ).toEqual([]);
+    const storey = plan.storeys[0];
+    const wall = storey?.walls.find(
+      (candidate) => candidate.name === "shell-south",
+    );
+    const opening = storey?.openings.find(
+      (candidate) => candidate.name === "small-window",
+    );
+    if (!wall || !opening) throw new Error("missing fixture");
+    expect(
+      new WallSegment(wall).resolveOpeningVerticalBounds(opening, 0.3),
+    ).toEqual({
+      sillHeightCm: 0.1,
+      heightCm: 0.2,
+      topHeightCm: 0.3,
+      authored: true,
+      clamped: false,
+    });
+  });
+
+  it("rejects a decimal-grid window whose top exceeds its host wall height", () => {
+    const base = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 0.3,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+    ]);
+    const result = apply(base, 1, [
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "over-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+          heightCm: 0.2,
+          sillHeightCm: 0.2,
+        },
+      },
+    ]);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        type: "invalid_input",
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({
+            code: "OPENING_INVALID_VERTICAL_GEOMETRY",
+            location: { opening: "over-window", wall: "shell-south" },
+            measured: { value: 0.4, unit: "cm", limit: 0.3 },
+          }),
+        ]),
+      },
+    });
+  });
+
+  it("clamps omitted preview window defaults onto the grid for decimal host walls and sills", () => {
+    const wall = new WallSegment(wallFixture({ heightCm: 150.3 }));
+    expect(
+      wall.resolveOpeningVerticalBounds(windowFixture({ sillHeightCm: 90.1 })),
+    ).toEqual({
+      sillHeightCm: 90.1,
+      heightCm: 60.2,
+      topHeightCm: 150.3,
+      authored: true,
+      clamped: true,
+    });
+  });
+
+  it("clamps an omitted window sill onto the grid for a decimal level wall height", () => {
+    const plan = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 150.3,
+      },
+      ...rectangle("ground", "shell", 0, 0, 400, 300),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "decimal-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+          heightCm: 120,
+        },
+      },
+    ]);
+    expect(
+      validate(plan).filter(
+        (diagnostic) => diagnostic.code === "OPENING_INVALID_VERTICAL_GEOMETRY",
+      ),
+    ).toEqual([]);
+    const storey = plan.storeys[0];
+    const wall = storey?.walls.find(
+      (candidate) => candidate.name === "shell-south",
+    );
+    const opening = storey?.openings.find(
+      (candidate) => candidate.name === "decimal-window",
+    );
+    if (!wall || !opening) throw new Error("missing fixture");
+    expect(
+      new WallSegment(wall).resolveOpeningVerticalBounds(opening, 150.3),
+    ).toEqual({
+      sillHeightCm: 30.3,
+      heightCm: 120,
+      topHeightCm: 150.3,
+      authored: true,
+      clamped: true,
+    });
+  });
+
+  it("validates the reference plan without vertical fields and zero new diagnostics", async () => {
+    const operations = JSON.parse(
+      await readFile(
+        new URL("../examples/reference-ground-floor-ops.json", import.meta.url),
+        "utf8",
+      ),
+    ) as readonly Operation[];
+    const plan = applied(operations);
+    const diagnostics = validate(plan);
+
+    expect(
+      diagnostics.filter((diagnostic) => diagnostic.severity === "error"),
+    ).toEqual([]);
+    expect(
+      diagnostics.filter((diagnostic) =>
+        [
+          "LEVEL_INVALID_WALL_HEIGHT",
+          "WALL_INVALID_HEIGHT",
+          "OPENING_INVALID_VERTICAL_GEOMETRY",
+        ].includes(diagnostic.code),
+      ),
+    ).toEqual([]);
+    const reloaded = decodeHousePlan(JSON.parse(JSON.stringify(plan)));
+    expect(
+      reloaded.levels.every((level) => level.wallHeightCm === undefined),
+    ).toBe(true);
+    expect(
+      reloaded.storeys
+        .flatMap((storey) => storey.walls)
+        .every((wall) => wall.heightCm === undefined),
+    ).toBe(true);
+    expect(
+      reloaded.storeys
+        .flatMap((storey) => storey.openings)
+        .every(
+          (opening) =>
+            opening.heightCm === undefined &&
+            opening.sillHeightCm === undefined,
+        ),
+    ).toBe(true);
   });
 });

@@ -1201,3 +1201,333 @@ describe("house-plan executable", () => {
     expect(htmlFragment).toContain('transform="translate(');
   });
 });
+
+describe("house-plan vertical geometry CLI", () => {
+  const shellOperations = (
+    options: Readonly<{
+      level?: Record<string, unknown>;
+      south?: Record<string, unknown>;
+      door?: Record<string, unknown>;
+      window?: Record<string, unknown>;
+    }> = {},
+  ) => [
+    {
+      kind: "level.upsert",
+      name: "ground",
+      elevationCm: 0,
+      order: 0,
+      ...options.level,
+    },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "south",
+        a: { x: 0, y: 0 },
+        b: { x: 400, y: 0 },
+        thickness: 20,
+        kind: "exterior",
+        ...options.south,
+      },
+    },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "east",
+        a: { x: 400, y: 0 },
+        b: { x: 400, y: 300 },
+        thickness: 20,
+        kind: "exterior",
+      },
+    },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "north",
+        a: { x: 400, y: 300 },
+        b: { x: 0, y: 300 },
+        thickness: 20,
+        kind: "exterior",
+      },
+    },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "west",
+        a: { x: 0, y: 300 },
+        b: { x: 0, y: 0 },
+        thickness: 20,
+        kind: "exterior",
+      },
+    },
+    {
+      kind: "opening.upsert",
+      level: "ground",
+      entity: {
+        name: "door",
+        wall: "south",
+        type: "door",
+        variant: "sliding",
+        offset: 50,
+        width: 90,
+        ...options.door,
+      },
+    },
+    {
+      kind: "opening.upsert",
+      level: "ground",
+      entity: {
+        name: "window",
+        wall: "south",
+        type: "window",
+        variant: "fixed",
+        offset: 200,
+        width: 100,
+        ...options.window,
+      },
+    },
+  ];
+
+  it("advertises optional vertical geometry fields in house-plan schema", async () => {
+    const result = await runCli("schema");
+
+    expect(result).toMatchObject({ status: 0, stderr: "" });
+    const envelope = JSON.parse(result.stdout) as {
+      ok: boolean;
+      data: Record<string, unknown>;
+    };
+    expect(envelope.ok).toBe(true);
+    const serialized = JSON.stringify(envelope.data);
+    expect(serialized).toContain('"wallHeightCm"');
+    expect(serialized).toContain('"heightCm"');
+    expect(serialized).toContain('"sillHeightCm"');
+  });
+
+  it("persists authored vertical dimensions through apply and validates the plan", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "house-plan-vertical-"));
+    const planPath = join(directory, "plan.json");
+    const operationsPath = join(directory, "operations.json");
+    await writeFile(
+      operationsPath,
+      JSON.stringify(
+        shellOperations({
+          level: { wallHeightCm: 285 },
+          south: { heightCm: 240 },
+          door: { heightCm: 205 },
+          window: { heightCm: 130, sillHeightCm: 80 },
+        }),
+      ),
+      "utf8",
+    );
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+
+    const applied = await runCli(
+      "apply",
+      "--plan",
+      planPath,
+      "--input",
+      operationsPath,
+      "--expected-revision",
+      "0",
+    );
+
+    expect(applied).toMatchObject({ status: 0, stderr: "" });
+    const persisted = JSON.parse(await readFile(planPath, "utf8")) as {
+      levels: Array<{ wallHeightCm?: number }>;
+      storeys: Array<{
+        walls: Array<{ name: string; heightCm?: number }>;
+        openings: Array<{
+          name: string;
+          heightCm?: number;
+          sillHeightCm?: number;
+        }>;
+      }>;
+    };
+    expect(persisted.levels[0]?.wallHeightCm).toBe(285);
+    expect(
+      persisted.storeys[0]?.walls.find((wall) => wall.name === "south")
+        ?.heightCm,
+    ).toBe(240);
+    expect(
+      persisted.storeys[0]?.openings.find((opening) => opening.name === "door"),
+    ).toMatchObject({ heightCm: 205 });
+    expect(
+      persisted.storeys[0]?.openings.find(
+        (opening) => opening.name === "window",
+      ),
+    ).toMatchObject({ heightCm: 130, sillHeightCm: 80 });
+
+    const validated = await runCli("validate", "--plan", planPath);
+    expect(validated).toMatchObject({ status: 0, stderr: "" });
+    expect(JSON.parse(validated.stdout)).toMatchObject({
+      ok: true,
+      data: { valid: true },
+    });
+  });
+
+  it("rejects non-grid and out-of-range vertical numeric values at schema decode without mutating the plan", async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "house-plan-vertical-decode-"),
+    );
+    const planPath = join(directory, "plan.json");
+    const operationsPath = join(directory, "operations.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+    const before = await readFile(planPath, "utf8");
+    const cases = [
+      {
+        label: "level wallHeight 0",
+        operations: shellOperations({ level: { wallHeightCm: 0 } }),
+      },
+      {
+        label: "level wallHeight non-grid",
+        operations: shellOperations({ level: { wallHeightCm: 270.25 } }),
+      },
+      {
+        label: "level wallHeight negative",
+        operations: shellOperations({ level: { wallHeightCm: -10 } }),
+      },
+      {
+        label: "wall height 0",
+        operations: shellOperations({ south: { heightCm: 0 } }),
+      },
+      {
+        label: "wall height non-grid",
+        operations: shellOperations({ south: { heightCm: 240.05 } }),
+      },
+      {
+        label: "wall height negative",
+        operations: shellOperations({ south: { heightCm: -5 } }),
+      },
+      {
+        label: "opening height 0",
+        operations: shellOperations({ door: { heightCm: 0 } }),
+      },
+      {
+        label: "opening height non-grid",
+        operations: shellOperations({ door: { heightCm: 205.05 } }),
+      },
+      {
+        label: "opening sill negative",
+        operations: shellOperations({ window: { sillHeightCm: -0.1 } }),
+      },
+      {
+        label: "opening sill non-grid",
+        operations: shellOperations({ window: { sillHeightCm: 80.25 } }),
+      },
+    ];
+
+    for (const testCase of cases) {
+      await writeFile(
+        operationsPath,
+        JSON.stringify(testCase.operations),
+        "utf8",
+      );
+      const result = await runCli(
+        "apply",
+        "--plan",
+        planPath,
+        "--input",
+        operationsPath,
+        "--expected-revision",
+        "0",
+      );
+
+      expect(result, testCase.label).toMatchObject({ status: 2, stdout: "" });
+      expect(JSON.parse(result.stderr), testCase.label).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
+      expect(await readFile(planPath, "utf8"), testCase.label).toBe(before);
+    }
+  });
+
+  it("rejects cross-field vertical domain violations without mutating the plan", async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "house-plan-vertical-domain-"),
+    );
+    const planPath = join(directory, "plan.json");
+    const operationsPath = join(directory, "operations.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+    const before = await readFile(planPath, "utf8");
+    const cases = [
+      {
+        label: "virtual wall heightCm",
+        operations: [
+          ...shellOperations(),
+          {
+            kind: "wall.upsert",
+            level: "ground",
+            entity: {
+              name: "divider",
+              a: { x: 100, y: 100 },
+              b: { x: 200, y: 100 },
+              thickness: 0,
+              kind: "virtual",
+              heightCm: 240,
+            },
+          },
+        ],
+        expected: {
+          code: "WALL_INVALID_HEIGHT",
+          location: { wall: "divider" },
+        },
+      },
+      {
+        label: "door sillHeightCm",
+        operations: shellOperations({ door: { sillHeightCm: 30 } }),
+        expected: {
+          code: "OPENING_INVALID_VERTICAL_GEOMETRY",
+          location: { opening: "door" },
+        },
+      },
+      {
+        label: "opening top above host wall",
+        operations: shellOperations({
+          level: { wallHeightCm: 200 },
+          window: { heightCm: 150, sillHeightCm: 90 },
+        }),
+        expected: {
+          code: "OPENING_INVALID_VERTICAL_GEOMETRY",
+          location: { opening: "window", wall: "south" },
+          measured: { value: 240, unit: "cm", limit: 200 },
+        },
+      },
+    ];
+
+    for (const testCase of cases) {
+      await writeFile(
+        operationsPath,
+        JSON.stringify(testCase.operations),
+        "utf8",
+      );
+      const result = await runCli(
+        "apply",
+        "--plan",
+        planPath,
+        "--input",
+        operationsPath,
+        "--expected-revision",
+        "0",
+      );
+
+      expect(result, testCase.label).toMatchObject({ status: 2, stdout: "" });
+      const envelope = JSON.parse(result.stderr) as {
+        ok: boolean;
+        error: { type: string; diagnostics?: readonly unknown[] };
+      };
+      expect(envelope, testCase.label).toMatchObject({
+        ok: false,
+        error: {
+          type: "invalid_input",
+          diagnostics: expect.arrayContaining([
+            expect.objectContaining(testCase.expected),
+          ]),
+        },
+      });
+      expect(await readFile(planPath, "utf8"), testCase.label).toBe(before);
+    }
+  });
+});

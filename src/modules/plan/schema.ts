@@ -12,6 +12,14 @@ const GridCentimetre = Schema.Number.pipe(
       : "must be a finite centimetre with at most one decimal place",
   ),
 );
+const PositiveGridCentimetre = GridCentimetre.pipe(Schema.greaterThan(0));
+const OptionalPositiveHeightCm = Schema.optionalWith(PositiveGridCentimetre, {
+  exact: true,
+});
+const OptionalSillHeightCm = Schema.optionalWith(
+  GridCentimetre.pipe(Schema.greaterThanOrEqualTo(0)),
+  { exact: true },
+);
 const IntegerOrder = Schema.Number.pipe(
   Schema.filter((value) =>
     Number.isInteger(value) ? undefined : "must be an integer",
@@ -31,6 +39,7 @@ const LevelOperation = Schema.Struct({
   name: Schema.String.pipe(Schema.minLength(1)),
   elevationCm: GridCentimetre,
   order: IntegerOrder,
+  wallHeightCm: OptionalPositiveHeightCm,
 });
 const WallKindSchema = Schema.Literal("exterior", "interior", "virtual");
 const SiteVariantSchema = Schema.Literal(
@@ -56,6 +65,7 @@ const WallOperation = Schema.Struct({
         { exact: true },
       ),
       kind: WallKindSchema,
+      heightCm: OptionalPositiveHeightCm,
     }),
   ),
 });
@@ -82,6 +92,8 @@ const OpeningOperation = Schema.Struct({
         exact: true,
       }),
       swing: Schema.optionalWith(Schema.Literal("in", "out"), { exact: true }),
+      heightCm: OptionalPositiveHeightCm,
+      sillHeightCm: OptionalSillHeightCm,
     }),
   ),
 });
@@ -280,6 +292,7 @@ const PersistedWall = Schema.extend(
     b: PersistedPoint,
     thickness: GridCentimetre.pipe(Schema.greaterThanOrEqualTo(0)),
     kind: WallKindSchema,
+    heightCm: OptionalPositiveHeightCm,
   }),
 );
 const PersistedRoom = Schema.extend(
@@ -298,6 +311,8 @@ const PersistedOpening = Schema.extend(
       exact: true,
     }),
     swing: Schema.optionalWith(Schema.Literal("in", "out"), { exact: true }),
+    heightCm: OptionalPositiveHeightCm,
+    sillHeightCm: OptionalSillHeightCm,
   }),
 );
 const PersistedObject = Schema.extend(
@@ -375,6 +390,7 @@ const PersistedLevel = Schema.extend(
   Schema.Struct({
     elevationCm: GridCentimetre,
     order: IntegerOrder,
+    wallHeightCm: OptionalPositiveHeightCm,
   }),
 );
 export const HousePlanSchema = Schema.Struct({

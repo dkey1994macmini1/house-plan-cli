@@ -1,0 +1,1262 @@
+import { readFile } from "node:fs/promises";
+import { describe, expect, it } from "vitest";
+import { apply, emptyPlan, resolvePlan } from "../src/house-plan.js";
+import type {
+  Operation,
+  ResolvedPlan,
+  ResolvedStorey,
+} from "../src/modules/plan/index.js";
+import {
+  buildPlan3dScene,
+  type CutawayState,
+  evaluateExteriorCutaway,
+  exteriorCutawayStubHeightCm,
+  type Plan3dScene,
+  type Storey3dScene,
+} from "../src/modules/viewer3d/index.js";
+
+const appliedPlan = (operations: readonly Operation[]): ResolvedPlan => {
+  const result = apply(emptyPlan(), 0, operations);
+  if ("ok" in result) throw new Error(result.error.message);
+  return resolvePlan(result);
+};
+
+const referencePlan = async (): Promise<ResolvedPlan> => {
+  const operations = JSON.parse(
+    await readFile(
+      new URL("../examples/reference-ground-floor-ops.json", import.meta.url),
+      "utf8",
+    ),
+  ) as readonly Operation[];
+  return appliedPlan(operations);
+};
+
+const storey3d = (scene: Plan3dScene, levelName: string): Storey3dScene => {
+  const storey = scene.storeys.find(
+    (candidate) => candidate.levelName === levelName,
+  );
+  if (!storey) throw new Error(`Missing 3D storey for level '${levelName}'`);
+  return storey;
+};
+
+const storeyByName = (
+  plan: ResolvedPlan,
+  levelName: string,
+): ResolvedStorey => {
+  const level = plan.levels.find((candidate) => candidate.name === levelName);
+  const storey = plan.storeys.find(
+    (candidate) => candidate.levelId === level?.id,
+  );
+  if (!storey)
+    throw new Error(`Missing resolved storey for level '${levelName}'`);
+  return storey;
+};
+
+const doorByName = (storey: Storey3dScene, name: string) => {
+  const door = storey.doors.find((candidate) => candidate.name === name);
+  if (!door) throw new Error(`Missing door '${name}'`);
+  return door;
+};
+
+const windowByName = (storey: Storey3dScene, name: string) => {
+  const window = storey.windows.find((candidate) => candidate.name === name);
+  if (!window) throw new Error(`Missing window '${name}'`);
+  return window;
+};
+
+const floorArea = (storey: Storey3dScene): number =>
+  storey.floors.reduce((total, floor) => total + floor.width * floor.depth, 0);
+
+const rectanglesOverlap = (
+  left: Readonly<{ x: number; z: number; width: number; depth: number }>,
+  right: Readonly<{ x: number; z: number; width: number; depth: number }>,
+): boolean =>
+  Math.min(left.x + left.width, right.x + right.width) >
+    Math.max(left.x, right.x) &&
+  Math.min(left.z + left.depth, right.z + right.depth) >
+    Math.max(left.z, right.z);
+
+const expectNoFloorOverlap = (floors: Storey3dScene["floors"]): void => {
+  for (const [index, floor] of floors.entries()) {
+    for (const other of floors.slice(index + 1)) {
+      expect(rectanglesOverlap(floor, other)).toBe(false);
+    }
+  }
+};
+
+const floorOverlapsPlanBounds = (
+  floor: Readonly<{ x: number; z: number; width: number; depth: number }>,
+  bounds: Readonly<{ x: number; y: number; width: number; height: number }>,
+): boolean => {
+  const voidRect = {
+    x: bounds.x,
+    z: -(bounds.y + bounds.height),
+    width: bounds.width,
+    depth: bounds.height,
+  };
+  return rectanglesOverlap(floor, voidRect);
+};
+
+const expectFramingIsFinite = (framing: Storey3dScene["framing"]): void => {
+  const values = [
+    framing.min.x,
+    framing.min.y,
+    framing.min.z,
+    framing.max.x,
+    framing.max.y,
+    framing.max.z,
+    framing.center.x,
+    framing.center.y,
+    framing.center.z,
+    framing.radiusCm,
+  ];
+  expect(values.every((value) => Number.isFinite(value))).toBe(true);
+  expect(framing.radiusCm).toBeGreaterThan(0);
+};
+
+const rectangleOperations = (
+  level: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): readonly Operation[] => [
+  {
+    kind: "wall.upsert",
+    level,
+    entity: {
+      name: "shell-south",
+      a: { x, y },
+      b: { x: x + width, y },
+      thickness: 20,
+      kind: "exterior",
+    },
+  },
+  {
+    kind: "wall.upsert",
+    level,
+    entity: {
+      name: "shell-east",
+      a: { x: x + width, y },
+      b: { x: x + width, y: y + height },
+      thickness: 20,
+      kind: "exterior",
+    },
+  },
+  {
+    kind: "wall.upsert",
+    level,
+    entity: {
+      name: "shell-north",
+      a: { x: x + width, y: y + height },
+      b: { x, y: y + height },
+      thickness: 20,
+      kind: "exterior",
+    },
+  },
+  {
+    kind: "wall.upsert",
+    level,
+    entity: {
+      name: "shell-west",
+      a: { x, y: y + height },
+      b: { x, y },
+      thickness: 20,
+      kind: "exterior",
+    },
+  },
+];
+
+const boundaryWallOperations = (
+  level: string,
+  prefix: string,
+  points: readonly Readonly<{ x: number; y: number }>[],
+): readonly Operation[] =>
+  points.flatMap((start, index) => {
+    const end = points[(index + 1) % points.length];
+    if (!end) return [];
+    return [
+      {
+        kind: "wall.upsert" as const,
+        level,
+        entity: {
+          name: `${prefix}-${index}`,
+          a: start,
+          b: end,
+          thickness: 20,
+          kind: "exterior" as const,
+        },
+      },
+    ];
+  });
+
+const exteriorNormal = (storey: Storey3dScene, wallName: string) => {
+  const segment = storey.exteriorSegments.find(
+    (candidate) => candidate.wallName === wallName,
+  );
+  if (!segment) throw new Error(`Missing exterior segment '${wallName}'`);
+  return segment.outwardNormal;
+};
+
+const exteriorSegment = (storey: Storey3dScene, wallName: string) => {
+  const segment = storey.exteriorSegments.find(
+    (candidate) => candidate.wallName === wallName,
+  );
+  if (!segment) throw new Error(`Missing exterior segment '${wallName}'`);
+  return segment;
+};
+
+const cameraDirectionAtAngle = (angleDegrees: number) => {
+  const radians = (angleDegrees * Math.PI) / 180;
+  return { x: Math.sin(radians), z: Math.cos(radians) };
+};
+
+describe("3D scene derivation", () => {
+  it("derives one 3D storey per resolved storey with default wall height solid pieces", async () => {
+    const resolved = await referencePlan();
+    const scene = buildPlan3dScene(resolved);
+
+    expect(scene.units).toBe("cm");
+    expect(scene.storeys.map((storey) => storey.levelName)).toEqual([
+      "ground",
+      "upper",
+    ]);
+
+    const ground = storey3d(scene, "ground");
+    const northPieces = ground.wallPieces.filter(
+      (piece) => piece.wallName === "north",
+    );
+    expect(northPieces.length).toBeGreaterThan(0);
+    expect(
+      northPieces.every(
+        (piece) =>
+          piece.wallKind === "exterior" &&
+          piece.wallId ===
+            storeyByName(resolved, "ground").walls.find(
+              (wall) => wall.name === "north",
+            )?.id,
+      ),
+    ).toBe(true);
+    expect(Math.max(...northPieces.map((piece) => piece.bounds.max.y))).toBe(
+      270,
+    );
+  });
+
+  it("decomposes solid walls into spans, lintels, and sills around true rectangular openings", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const northPieces = ground.wallPieces.filter(
+      (piece) => piece.wallName === "north",
+    );
+    const spans = northPieces.filter((piece) => piece.role === "wall_span");
+    const lintels = northPieces.filter((piece) => piece.role === "lintel");
+    const sills = northPieces.filter((piece) => piece.role === "sill");
+
+    expect(spans).toHaveLength(2);
+    expect(
+      spans.map((piece) => [piece.bounds.min.x, piece.bounds.max.x]),
+    ).toEqual([
+      [0, 180],
+      [320, 900],
+    ]);
+    expect(
+      spans.every(
+        (piece) =>
+          piece.bounds.min.y === 0 &&
+          piece.bounds.max.y === 270 &&
+          piece.bounds.min.z === -1110 &&
+          piece.bounds.max.z === -1090,
+      ),
+    ).toBe(true);
+    expect(lintels).toHaveLength(1);
+    expect(lintels[0]?.bounds).toEqual({
+      min: { x: 180, y: 210, z: -1110 },
+      max: { x: 320, y: 270, z: -1090 },
+    });
+    expect(sills).toHaveLength(1);
+    expect(sills[0]?.bounds).toEqual({
+      min: { x: 180, y: 0, z: -1110 },
+      max: { x: 320, y: 90, z: -1090 },
+    });
+
+    const aperture = {
+      min: { x: 180, y: 90, z: -1110 },
+      max: { x: 320, y: 210, z: -1090 },
+    };
+    const overlapsInterior = (pieceBounds: typeof aperture): boolean =>
+      Math.min(pieceBounds.max.x, aperture.max.x) >
+        Math.max(pieceBounds.min.x, aperture.min.x) &&
+      Math.min(pieceBounds.max.y, aperture.max.y) >
+        Math.max(pieceBounds.min.y, aperture.min.y) &&
+      Math.min(pieceBounds.max.z, aperture.max.z) >
+        Math.max(pieceBounds.min.z, aperture.min.z);
+    expect(northPieces.some((piece) => overlapsInterior(piece.bounds))).toBe(
+      false,
+    );
+  });
+
+  it("reuses authored wall heights, opening bounds, and clamped preview defaults", () => {
+    const authored = appliedPlan([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 300,
+      },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "shell-south",
+          a: { x: 0, y: 0 },
+          b: { x: 400, y: 0 },
+          thickness: 20,
+          kind: "exterior",
+          heightCm: 240,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "short-door",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 50,
+          width: 80,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "authored-window",
+          wall: "shell-north",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+          heightCm: 130,
+          sillHeightCm: 100,
+        },
+      },
+    ]);
+    const authoredGround = storey3d(buildPlan3dScene(authored), "ground");
+    const southPieces = authoredGround.wallPieces.filter(
+      (piece) => piece.wallName === "shell-south",
+    );
+    expect(southPieces.every((piece) => piece.bounds.max.y <= 240)).toBe(true);
+    expect(
+      southPieces
+        .filter((piece) => piece.role === "lintel")
+        .map((piece) => [piece.bounds.min.y, piece.bounds.max.y]),
+    ).toEqual([[210, 240]]);
+    expect(southPieces.filter((piece) => piece.role === "sill")).toEqual([]);
+
+    const northPieces = authoredGround.wallPieces.filter(
+      (piece) => piece.wallName === "shell-north",
+    );
+    expect(
+      northPieces
+        .filter((piece) => piece.role === "lintel")
+        .map((piece) => [piece.bounds.min.y, piece.bounds.max.y]),
+    ).toEqual([[230, 300]]);
+    expect(
+      northPieces
+        .filter((piece) => piece.role === "sill")
+        .map((piece) => [piece.bounds.min.y, piece.bounds.max.y]),
+    ).toEqual([[0, 100]]);
+
+    const clamped = appliedPlan([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 200,
+      },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "clamped-door",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 50,
+          width: 80,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "clamped-window",
+          wall: "shell-north",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+        },
+      },
+    ]);
+    const clampedGround = storey3d(buildPlan3dScene(clamped), "ground");
+    const clampedDoorPieces = clampedGround.wallPieces.filter(
+      (piece) => piece.wallName === "shell-south",
+    );
+    expect(
+      clampedDoorPieces.filter((piece) => piece.role === "lintel"),
+    ).toEqual([]);
+    const clampedWindowPieces = clampedGround.wallPieces.filter(
+      (piece) => piece.wallName === "shell-north",
+    );
+    expect(
+      clampedWindowPieces
+        .filter((piece) => piece.role === "sill")
+        .map((piece) => [piece.bounds.min.y, piece.bounds.max.y]),
+    ).toEqual([[0, 80]]);
+    expect(
+      clampedWindowPieces.filter((piece) => piece.role === "lintel"),
+    ).toEqual([]);
+  });
+
+  it("emits no solid wall geometry for virtual walls", () => {
+    const resolved = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "open-plan-divider",
+          a: { x: 200, y: 0 },
+          b: { x: 200, y: 400 },
+          thickness: 0,
+          kind: "virtual",
+        },
+      },
+    ]);
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    expect(
+      ground.wallPieces.filter(
+        (piece) => piece.wallName === "open-plan-divider",
+      ),
+    ).toEqual([]);
+  });
+
+  it("places single, double, and sliding door leaves matching 2D hinge side and swing without Y mirroring", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const frontEntry = doorByName(ground, "front-entry");
+
+    expect(frontEntry).toMatchObject({
+      variant: "single",
+      wallName: "south",
+      offsetCm: 175,
+      widthCm: 80,
+      sillHeightCm: 0,
+      heightCm: 210,
+      topHeightCm: 210,
+      authored: false,
+      clamped: false,
+      openingBounds: {
+        min: { x: 645, y: 0, z: -10 },
+        max: { x: 725, y: 210, z: 10 },
+      },
+    });
+    expect(frontEntry.leaves).toHaveLength(1);
+    expect(frontEntry.leaves[0]).toMatchObject({
+      kind: "hinged",
+      hingeSide: "left",
+      hinge: { x: 725, z: 0 },
+      openEnd: { x: 725, z: -80 },
+      thicknessCm: 4,
+      bounds: {
+        min: { x: 723, y: 0, z: -80 },
+        max: { x: 727, y: 210, z: 0 },
+      },
+    });
+
+    const bedroomDoor = doorByName(ground, "bedroom-1-door");
+    expect(bedroomDoor.exteriorSegmentId).toBeNull();
+    expect(bedroomDoor.wallName).toBe("bedroom1-east");
+
+    const slidingDoor = doorByName(ground, "kitchen-corridor-door");
+    expect(slidingDoor).toMatchObject({
+      variant: "sliding",
+      openingBounds: {
+        min: { x: 344, y: 0, z: -930 },
+        max: { x: 356, y: 210, z: -850 },
+      },
+    });
+    expect(slidingDoor.leaves).toHaveLength(2);
+    expect(
+      slidingDoor.leaves.map((leaf) => ({
+        kind: leaf.kind,
+        hingeSide: leaf.hingeSide,
+        hinge: leaf.hinge,
+        openEnd: leaf.openEnd,
+        bounds: leaf.bounds,
+      })),
+    ).toEqual([
+      {
+        kind: "sliding",
+        hingeSide: null,
+        hinge: null,
+        openEnd: null,
+        bounds: {
+          min: { x: 351, y: 0, z: -894 },
+          max: { x: 355, y: 210, z: -850 },
+        },
+      },
+      {
+        kind: "sliding",
+        hingeSide: null,
+        hinge: null,
+        openEnd: null,
+        bounds: {
+          min: { x: 345, y: 0, z: -930 },
+          max: { x: 349, y: 210, z: -886 },
+        },
+      },
+    ]);
+
+    const withDouble = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "double-door",
+          wall: "shell-south",
+          type: "door",
+          variant: "double",
+          offset: 100,
+          width: 100,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+    ]);
+    const doubleGround = storey3d(buildPlan3dScene(withDouble), "ground");
+    const doubleDoor = doorByName(doubleGround, "double-door");
+    expect(doubleDoor.leaves).toHaveLength(2);
+    expect(
+      doubleDoor.leaves.map((leaf) => ({
+        hingeSide: leaf.hingeSide,
+        hinge: leaf.hinge,
+        openEnd: leaf.openEnd,
+        bounds: leaf.bounds,
+      })),
+    ).toEqual([
+      {
+        hingeSide: "left",
+        hinge: { x: 100, z: 0 },
+        openEnd: { x: 100, z: -50 },
+        bounds: {
+          min: { x: 98, y: 0, z: -50 },
+          max: { x: 102, y: 210, z: 0 },
+        },
+      },
+      {
+        hingeSide: "right",
+        hinge: { x: 200, z: 0 },
+        openEnd: { x: 200, z: -50 },
+        bounds: {
+          min: { x: 198, y: 0, z: -50 },
+          max: { x: 202, y: 210, z: 0 },
+        },
+      },
+    ]);
+
+    const clamped = appliedPlan([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 200,
+      },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "clamped-door",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 50,
+          width: 80,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+    ]);
+    const clampedDoor = doorByName(
+      storey3d(buildPlan3dScene(clamped), "ground"),
+      "clamped-door",
+    );
+    expect(clampedDoor).toMatchObject({
+      heightCm: 200,
+      topHeightCm: 200,
+      authored: false,
+      clamped: true,
+    });
+  });
+
+  it("places window frames, glazing panes, and mullion cues inside each cutout", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const kitchenWindow = windowByName(ground, "kitchen-window");
+
+    expect(kitchenWindow).toMatchObject({
+      variant: "fixed",
+      wallName: "north",
+      offsetCm: 180,
+      widthCm: 140,
+      sillHeightCm: 90,
+      heightCm: 120,
+      topHeightCm: 210,
+      authored: false,
+      clamped: false,
+      mullionCue: "none",
+      openingBounds: {
+        min: { x: 180, y: 90, z: -1110 },
+        max: { x: 320, y: 210, z: -1090 },
+      },
+      pane: {
+        min: { x: 184, y: 94, z: -1101 },
+        max: { x: 316, y: 206, z: -1099 },
+      },
+    });
+    expect(kitchenWindow.frame).toEqual([
+      { min: { x: 180, y: 206, z: -1104 }, max: { x: 320, y: 210, z: -1096 } },
+      { min: { x: 180, y: 90, z: -1104 }, max: { x: 320, y: 94, z: -1096 } },
+      { min: { x: 180, y: 94, z: -1104 }, max: { x: 184, y: 206, z: -1096 } },
+      { min: { x: 316, y: 94, z: -1104 }, max: { x: 320, y: 206, z: -1096 } },
+    ]);
+    expect(kitchenWindow.mullions).toEqual([]);
+
+    const casement = windowByName(ground, "living-window");
+    expect(casement).toMatchObject({
+      variant: "casement",
+      wallName: "east",
+      offsetCm: 550,
+      widthCm: 160,
+      sillHeightCm: 90,
+      heightCm: 120,
+      topHeightCm: 210,
+      mullionCue: "vertical",
+      openingBounds: {
+        min: { x: 890, y: 90, z: -550 },
+        max: { x: 910, y: 210, z: -390 },
+      },
+      pane: {
+        min: { x: 899, y: 94, z: -546 },
+        max: { x: 901, y: 206, z: -394 },
+      },
+    });
+    expect(casement.frame).toHaveLength(4);
+    expect(casement.mullions).toHaveLength(1);
+    const mullion = casement.mullions[0];
+    if (!mullion) throw new Error("Expected a casement mullion");
+    expect(mullion.min.y).toBe(94);
+    expect(mullion.max.y).toBe(206);
+    expect(mullion.min.z).toBeGreaterThanOrEqual(-550);
+    expect(mullion.max.z).toBeLessThanOrEqual(-390);
+
+    const variants = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "fixed-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "casement-window",
+          wall: "shell-east",
+          type: "window",
+          variant: "casement",
+          offset: 100,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "tilt-window",
+          wall: "shell-north",
+          type: "window",
+          variant: "tilt-turn",
+          offset: 100,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "sliding-window",
+          wall: "shell-west",
+          type: "window",
+          variant: "sliding",
+          offset: 100,
+          width: 100,
+        },
+      },
+    ]);
+    const variantGround = storey3d(buildPlan3dScene(variants), "ground");
+    expect(
+      Object.fromEntries(
+        variantGround.windows.map((window) => [
+          window.name,
+          [window.mullionCue, window.mullions.length],
+        ]),
+      ),
+    ).toEqual({
+      "fixed-window": ["none", 0],
+      "casement-window": ["vertical", 1],
+      "tilt-window": ["horizontal", 1],
+      "sliding-window": ["vertical", 1],
+    });
+
+    const authored = appliedPlan([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 300,
+      },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "authored-window",
+          wall: "shell-north",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+          heightCm: 130,
+          sillHeightCm: 100,
+        },
+      },
+    ]);
+    const authoredWindow = windowByName(
+      storey3d(buildPlan3dScene(authored), "ground"),
+      "authored-window",
+    );
+    expect(authoredWindow).toMatchObject({
+      sillHeightCm: 100,
+      heightCm: 130,
+      topHeightCm: 230,
+      authored: true,
+      clamped: false,
+    });
+
+    const clamped = appliedPlan([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+        wallHeightCm: 200,
+      },
+      ...rectangleOperations("ground", 0, 0, 400, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "clamped-window",
+          wall: "shell-north",
+          type: "window",
+          variant: "fixed",
+          offset: 100,
+          width: 100,
+        },
+      },
+    ]);
+    const clampedWindow = windowByName(
+      storey3d(buildPlan3dScene(clamped), "ground"),
+      "clamped-window",
+    );
+    expect(clampedWindow).toMatchObject({
+      sillHeightCm: 80,
+      heightCm: 120,
+      topHeightCm: 200,
+      authored: false,
+      clamped: true,
+    });
+  });
+
+  it("derives non-overlapping floor rectangles from room polygons", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+
+    expect(ground.floors.length).toBeGreaterThan(0);
+    expect(
+      ground.floors.reduce(
+        (total, floor) => total + floor.width * floor.depth,
+        0,
+      ),
+    ).toBe(900000);
+    expect(ground.floors.every((floor) => floor.y === 0)).toBe(true);
+    for (const floor of ground.floors) {
+      expect(floor.x).toBeGreaterThanOrEqual(0);
+      expect(floor.x + floor.width).toBeLessThanOrEqual(900);
+      expect(floor.z).toBeGreaterThanOrEqual(-1100);
+      expect(floor.z + floor.depth).toBeLessThanOrEqual(0);
+    }
+    expectNoFloorOverlap(ground.floors);
+  });
+
+  it("subtracts stair voids that touch or cross room boundaries", () => {
+    const resolved = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 400, 300),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: {
+          name: "hall",
+          type: "circulation",
+          seed: { x: 200, y: 150 },
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry-door",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 250,
+          width: 80,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "void.upsert",
+        level: "ground",
+        entity: {
+          name: "interior-void",
+          bounds: { x: 100, y: 100, width: 100, height: 100 },
+        },
+      },
+      {
+        kind: "void.upsert",
+        level: "ground",
+        entity: {
+          name: "crossing-void",
+          bounds: { x: 350, y: 100, width: 100, height: 100 },
+        },
+      },
+      {
+        kind: "void.upsert",
+        level: "ground",
+        entity: {
+          name: "corner-void",
+          bounds: { x: 0, y: 0, width: 50, height: 50 },
+        },
+      },
+    ]);
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const voids = [
+      { x: 100, y: 100, width: 100, height: 100 },
+      { x: 350, y: 100, width: 100, height: 100 },
+      { x: 0, y: 0, width: 50, height: 50 },
+    ];
+
+    expect(floorArea(ground)).toBe(102500);
+    expectNoFloorOverlap(ground.floors);
+    for (const floor of ground.floors) {
+      const worldBox = {
+        x: floor.x,
+        z: floor.z,
+        width: floor.width,
+        depth: floor.depth,
+      };
+      for (const voidBounds of voids) {
+        expect(floorOverlapsPlanBounds(worldBox, voidBounds)).toBe(false);
+      }
+    }
+  });
+
+  it("falls back to storey bounds minus voids when no rooms are labelled", () => {
+    const resolved = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 400, 300),
+      {
+        kind: "void.upsert",
+        level: "ground",
+        entity: {
+          name: "interior-void",
+          bounds: { x: 100, y: 100, width: 100, height: 100 },
+        },
+      },
+      {
+        kind: "void.upsert",
+        level: "ground",
+        entity: {
+          name: "crossing-void",
+          bounds: { x: 350, y: 200, width: 100, height: 200 },
+        },
+      },
+    ]);
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+
+    expect(floorArea(ground)).toBe(105000);
+    expectNoFloorOverlap(ground.floors);
+    expect(ground.floors.every((floor) => floor.y === 0)).toBe(true);
+  });
+
+  it("computes safe framing bounds for wall-less and empty storeys", async () => {
+    const resolved = await referencePlan();
+    const referenceScene = buildPlan3dScene(resolved);
+    const ground = storey3d(referenceScene, "ground");
+    expect(ground.framing.min.x).toBeLessThanOrEqual(0);
+    expect(ground.framing.max.x).toBeGreaterThanOrEqual(900);
+    expect(ground.framing.min.z).toBeLessThanOrEqual(-1100);
+    expect(ground.framing.max.z).toBeGreaterThanOrEqual(0);
+    expect(ground.framing.max.y).toBeGreaterThanOrEqual(270);
+    expect(ground.framing.radiusCm).toBeGreaterThan(0);
+
+    const upper = storey3d(referenceScene, "upper");
+    expect(upper.hasGeometry).toBe(false);
+    expect(upper.emptyNotice).not.toBeNull();
+    expect(upper.framing.min.x).toBeLessThanOrEqual(430);
+    expect(upper.framing.max.x).toBeGreaterThanOrEqual(520);
+    expect(upper.framing.min.z).toBeLessThanOrEqual(-400);
+    expect(upper.framing.max.z).toBeGreaterThanOrEqual(-80);
+    expect(upper.framing.max.y).toBeGreaterThan(0);
+    expect(upper.framing.radiusCm).toBeGreaterThan(0);
+    expectFramingIsFinite(upper.framing);
+
+    const empty = appliedPlan([
+      { kind: "level.upsert", name: "empty", elevationCm: 0, order: 0 },
+    ]);
+    const emptyStorey = storey3d(buildPlan3dScene(empty), "empty");
+    expect(emptyStorey.hasGeometry).toBe(false);
+    expect(emptyStorey.emptyNotice).not.toBeNull();
+    expectFramingIsFinite(emptyStorey.framing);
+    expect(
+      emptyStorey.framing.max.x - emptyStorey.framing.min.x,
+    ).toBeGreaterThan(0);
+    expect(
+      emptyStorey.framing.max.y - emptyStorey.framing.min.y,
+    ).toBeGreaterThan(0);
+    expect(
+      emptyStorey.framing.max.z - emptyStorey.framing.min.z,
+    ).toBeGreaterThan(0);
+    expect(emptyStorey.framing.radiusCm).toBeGreaterThan(0);
+  });
+
+  it("is deterministic, JSON-serializable, and skips degenerate walls safely", async () => {
+    const resolved = await referencePlan();
+    const first = buildPlan3dScene(resolved);
+    const second = buildPlan3dScene(resolved);
+    expect(second).toEqual(first);
+    expect(JSON.parse(JSON.stringify(first))).toEqual(first);
+
+    const degenerate: ResolvedPlan = {
+      schemaVersion: 1,
+      revision: 1,
+      levels: [
+        {
+          id: "level-degenerate",
+          name: "degenerate",
+          elevationCm: 0,
+          order: 0,
+        },
+      ],
+      storeys: [
+        {
+          id: "storey-degenerate",
+          levelId: "level-degenerate",
+          bounds: { x: 0, y: 0, width: 0, height: 0 },
+          walls: [
+            {
+              id: "wall-zero",
+              name: "zero",
+              a: { x: 10, y: 10 },
+              b: { x: 10, y: 10 },
+              thickness: 20,
+              kind: "exterior",
+            },
+            {
+              id: "wall-diagonal",
+              name: "diagonal",
+              a: { x: 0, y: 0 },
+              b: { x: 100, y: 100 },
+              thickness: 20,
+              kind: "exterior",
+            },
+          ],
+          rooms: [],
+          openings: [],
+          objects: [],
+          stairs: [],
+          voids: [],
+          annotations: [],
+          dimensions: [],
+        },
+      ],
+    };
+    const scene = buildPlan3dScene(degenerate);
+    const storey = storey3d(scene, "degenerate");
+    expect(storey.wallPieces).toEqual([]);
+    expect(storey.exteriorSegments).toEqual([]);
+    expect(storey.hasGeometry).toBe(false);
+    expectFramingIsFinite(storey.framing);
+    expect(storey.framing.radiusCm).toBeGreaterThan(0);
+  });
+
+  it("derives exterior segment outward normals from derived faces on the reference plan", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+
+    expect(ground.exteriorSegments).toHaveLength(4);
+    expect(exteriorNormal(ground, "north")).toEqual({ x: 0, z: -1 });
+    expect(exteriorNormal(ground, "south")).toEqual({ x: 0, z: 1 });
+    expect(exteriorNormal(ground, "east")).toEqual({ x: 1, z: 0 });
+    expect(exteriorNormal(ground, "west")).toEqual({ x: -1, z: 0 });
+
+    const northSegment = ground.exteriorSegments.find(
+      (segment) => segment.wallName === "north",
+    );
+    expect(northSegment).toMatchObject({
+      start: { x: 0, z: -1100 },
+      end: { x: 900, z: -1100 },
+    });
+    expect(
+      ground.wallPieces
+        .filter((piece) => piece.wallName === "north")
+        .every((piece) => piece.exteriorSegmentId === northSegment?.id),
+    ).toBe(true);
+    expect(
+      ground.wallPieces
+        .filter((piece) => piece.wallName === "bedroom-row")
+        .every((piece) => piece.exteriorSegmentId === null),
+    ).toBe(true);
+  });
+
+  it("points re-entrant exterior normals into the notch on concave L- and U-shaped perimeters", () => {
+    const lShape = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...boundaryWallOperations("ground", "l", [
+        { x: 0, y: 0 },
+        { x: 600, y: 0 },
+        { x: 600, y: 200 },
+        { x: 300, y: 200 },
+        { x: 300, y: 400 },
+        { x: 0, y: 400 },
+      ]),
+    ]);
+    const lGround = storey3d(buildPlan3dScene(lShape), "ground");
+    expect(lGround.exteriorSegments).toHaveLength(6);
+    expect(exteriorNormal(lGround, "l-0")).toEqual({ x: 0, z: 1 });
+    expect(exteriorNormal(lGround, "l-1")).toEqual({ x: 1, z: 0 });
+    expect(exteriorNormal(lGround, "l-2")).toEqual({ x: 0, z: -1 });
+    expect(exteriorNormal(lGround, "l-3")).toEqual({ x: 1, z: 0 });
+    expect(exteriorNormal(lGround, "l-4")).toEqual({ x: 0, z: -1 });
+    expect(exteriorNormal(lGround, "l-5")).toEqual({ x: -1, z: 0 });
+
+    const uShape = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...boundaryWallOperations("ground", "u", [
+        { x: 0, y: 0 },
+        { x: 600, y: 0 },
+        { x: 600, y: 400 },
+        { x: 450, y: 400 },
+        { x: 450, y: 200 },
+        { x: 150, y: 200 },
+        { x: 150, y: 400 },
+        { x: 0, y: 400 },
+      ]),
+    ]);
+    const uGround = storey3d(buildPlan3dScene(uShape), "ground");
+    expect(uGround.exteriorSegments).toHaveLength(8);
+    expect(exteriorNormal(uGround, "u-0")).toEqual({ x: 0, z: 1 });
+    expect(exteriorNormal(uGround, "u-1")).toEqual({ x: 1, z: 0 });
+    expect(exteriorNormal(uGround, "u-2")).toEqual({ x: 0, z: -1 });
+    expect(exteriorNormal(uGround, "u-3")).toEqual({ x: -1, z: 0 });
+    expect(exteriorNormal(uGround, "u-4")).toEqual({ x: 0, z: -1 });
+    expect(exteriorNormal(uGround, "u-5")).toEqual({ x: 1, z: 0 });
+    expect(exteriorNormal(uGround, "u-6")).toEqual({ x: 0, z: -1 });
+    expect(exteriorNormal(uGround, "u-7")).toEqual({ x: -1, z: 0 });
+  });
+
+  it("falls back to pointing away from the storey centroid when there are no derived faces", () => {
+    const resolved = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "top-wall",
+          a: { x: 0, y: 200 },
+          b: { x: 200, y: 200 },
+          thickness: 20,
+          kind: "exterior",
+        },
+      },
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "bottom-wall",
+          a: { x: 0, y: 0 },
+          b: { x: 200, y: 0 },
+          thickness: 20,
+          kind: "exterior",
+        },
+      },
+    ]);
+    expect(storeyByName(resolved, "ground").bounds).toEqual({
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+    });
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    expect(exteriorNormal(ground, "top-wall")).toEqual({ x: 0, z: -1 });
+    expect(exteriorNormal(ground, "bottom-wall")).toEqual({ x: 0, z: 1 });
+  });
+
+  it("cuts only camera-facing exterior segments to the 35 cm stub and leaves interior walls untouched", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const south = exteriorSegment(ground, "south");
+    const north = exteriorSegment(ground, "north");
+    const east = exteriorSegment(ground, "east");
+    const west = exteriorSegment(ground, "west");
+
+    expect(exteriorCutawayStubHeightCm).toBe(35);
+    const cutSouth = evaluateExteriorCutaway(
+      ground.exteriorSegments,
+      { x: 0, z: 1 },
+      undefined,
+    );
+    expect(cutSouth.stubHeightCm).toBe(35);
+    expect(cutSouth.cutSegmentIds).toEqual([south.id]);
+
+    expect(
+      evaluateExteriorCutaway(ground.exteriorSegments, { x: 0, z: -1 }, null)
+        .cutSegmentIds,
+    ).toEqual([north.id]);
+    expect(
+      evaluateExteriorCutaway(ground.exteriorSegments, { x: 1, z: 0 }, null)
+        .cutSegmentIds,
+    ).toEqual([east.id]);
+    expect(
+      evaluateExteriorCutaway(ground.exteriorSegments, { x: -1, z: 0 }, null)
+        .cutSegmentIds,
+    ).toEqual([west.id]);
+
+    const cutIds = new Set(cutSouth.cutSegmentIds);
+    const southWallPieces = ground.wallPieces.filter(
+      (piece) => piece.exteriorSegmentId === south.id,
+    );
+    expect(southWallPieces.length).toBeGreaterThan(0);
+    expect(
+      southWallPieces.every(
+        (piece) =>
+          piece.exteriorSegmentId !== null &&
+          cutIds.has(piece.exteriorSegmentId),
+      ),
+    ).toBe(true);
+    expect(southWallPieces.some((piece) => piece.bounds.max.y > 35)).toBe(true);
+    expect(doorByName(ground, "front-entry").exteriorSegmentId).toBe(south.id);
+    expect(windowByName(ground, "porch-front-window").exteriorSegmentId).toBe(
+      south.id,
+    );
+    expect(
+      ground.wallPieces
+        .filter((piece) => piece.exteriorSegmentId === null)
+        .every((piece) => !cutIds.has(piece.wallId)),
+    ).toBe(true);
+  });
+
+  it("applies angular hysteresis near 45-degree corners without flickering", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const south = exteriorSegment(ground, "south");
+    const previousCut: CutawayState = {
+      cutSegmentIds: [south.id],
+      stubHeightCm: 35,
+    };
+
+    const at45FromUncut = evaluateExteriorCutaway(
+      [south],
+      cameraDirectionAtAngle(45),
+      null,
+    );
+    const at45FromCut = evaluateExteriorCutaway(
+      [south],
+      cameraDirectionAtAngle(45),
+      previousCut,
+    );
+    expect(at45FromUncut.cutSegmentIds).toEqual([]);
+    expect(at45FromCut.cutSegmentIds).toEqual([south.id]);
+
+    expect(
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(39), null)
+        .cutSegmentIds,
+    ).toEqual([south.id]);
+    expect(
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(41), null)
+        .cutSegmentIds,
+    ).toEqual([]);
+    expect(
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(49), previousCut)
+        .cutSegmentIds,
+    ).toEqual([south.id]);
+    expect(
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(51), previousCut)
+        .cutSegmentIds,
+    ).toEqual([]);
+
+    expect(
+      evaluateExteriorCutaway([south], { x: 0, z: 0 }, previousCut)
+        .cutSegmentIds,
+    ).toEqual([]);
+    const first = evaluateExteriorCutaway(
+      [south],
+      cameraDirectionAtAngle(20),
+      null,
+    );
+    const second = evaluateExteriorCutaway(
+      [south],
+      cameraDirectionAtAngle(20),
+      null,
+    );
+    expect(second).toEqual(first);
+    expect(JSON.parse(JSON.stringify(first))).toEqual(first);
+  });
+});

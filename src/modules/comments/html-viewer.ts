@@ -1,4 +1,4 @@
-import type { HousePlan } from "../plan/index.js";
+import { type HousePlan, resolvePlan } from "../plan/index.js";
 import type { ProjectIdentity } from "../projects/index.js";
 import { guardedWriteFile } from "../render/artifact-fs.js";
 import {
@@ -10,6 +10,11 @@ import { escapeXml } from "../render/plan-graphics.js";
 import type { AreaMode, RenderStyle } from "../render/render-options.js";
 import { UnknownLevelError } from "../render/render-service.js";
 import { renderSvg } from "../render/svg-renderer.js";
+import {
+  buildPlan3dScene,
+  type Plan3dScene,
+  viewer3dBundleSource,
+} from "../viewer3d/index.js";
 import {
   areaStrokeAttributes,
   areaStrokeOptionsForBounds,
@@ -88,6 +93,13 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .level-view{position:absolute;inset:0;padding:24px calc(var(--inspector-width, 348px) + 42px) 72px 32px;display:flex;align-items:center;justify-content:center}
 .level-view[hidden]{display:none}
 .stage.inspector-closed .level-view{padding-right:32px}
+.viewer-3d{position:absolute;inset:0;padding:24px calc(var(--inspector-width, 348px) + 42px) 72px 32px}
+.viewer-3d[hidden]{display:none}
+.stage.inspector-closed .viewer-3d{padding-right:32px}
+.viewer-3d-canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none;cursor:grab}
+.viewer-3d-canvas:active{cursor:grabbing}
+.viewer-3d-notice{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(360px,calc(100% - 32px));margin:0;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--glass);color:var(--ink);font-size:12.5px;text-align:center;pointer-events:none}
+.viewer-3d-notice[hidden]{display:none}
 .plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:default}
 .plan-svg [data-kind]{cursor:pointer}
 .plan-svg [data-kind="room"]:hover{stroke:#0071E3;stroke-width:3}
@@ -121,6 +133,10 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .stage.inspector-closed ~ .dock{left:50%}
 .dock-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;font-weight:500;padding:6px 12px;border-radius:999px;cursor:pointer}
 .dock-btn:hover{color:var(--ink)}
+.mode-group{display:flex;gap:2px;background:rgba(29,29,31,0.05);border-radius:999px;padding:2px}
+.mode-btn{padding:4px 10px;font-size:11.5px}
+.mode-btn.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
+.dock-btn[hidden]{display:none}
 .theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:6px}
 .theme-toggle svg{width:16px;height:16px;display:block}
 .theme-toggle svg[hidden]{display:none}
@@ -276,6 +292,8 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .float-title-anchor{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 .level-view{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(82px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
 .stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
+.viewer-3d{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(82px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
+.stage.inspector-closed .viewer-3d{padding-right:calc(12px + env(safe-area-inset-right,0px))}
 .dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));overflow-x:auto;z-index:14}
 .inspector,.popover{background:var(--glass);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border:1px solid var(--line);box-shadow:0 18px 50px rgba(0,0,0,0.18);overscroll-behavior:contain}
 .project-menu{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));max-height:60vh;overflow-y:auto}
@@ -301,6 +319,8 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .sheet-handle{display:none}
 .level-view{padding-right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
 .stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
+.viewer-3d{padding-right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
+.stage.inspector-closed .viewer-3d{padding-right:calc(12px + env(safe-area-inset-right,0px))}
 #canvas:not(.inspector-closed) ~ .dock{left:calc((100vw - min(360px, 55vw)) / 2);max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 #canvas:not(.inspector-closed) ~ .float-title-anchor{max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 .gesture-hint{right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
@@ -328,6 +348,9 @@ const darkChromeRules: readonly string[] = [
   ".project-option.active{background:var(--active-tint)}",
   ".level-pills{background:var(--hover-tint)}",
   ".level-pills .pill.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
+  ".mode-group{background:var(--hover-tint)}",
+  ".mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
+  ".viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}",
   ".dock{box-shadow:0 8px 30px var(--shadow)}",
   ".inspector{background:var(--glass);box-shadow:0 12px 40px var(--shadow)}",
   ".versions-popover{background:var(--surface);box-shadow:0 12px 32px var(--shadow)}",
@@ -438,6 +461,9 @@ const viewerCoreScript = `
   });
   var app = {
     filter: "active",
+    viewMode: "2d",
+    zoom3dPercent: 100,
+    cutawayEnabled: false,
     activeLevelId: state.levels && state.levels.length ? state.levels[0].id : null,
     activeThreadId: null,
     threads: Array.isArray(state.threads) ? state.threads.slice() : [],
@@ -636,6 +662,7 @@ const viewerCoreScript = `
   function onSystemThemeChange(){
     if (themePreference !== null) return;
     updateThemeControl();
+    applyViewer3dTheme();
   }
   function trackSystemTheme(){
     var query = prefersDarkQuery();
@@ -650,6 +677,7 @@ const viewerCoreScript = `
     if (root) root.setAttribute("data-theme", next);
     writeStoredTheme(next);
     updateThemeControl();
+    applyViewer3dTheme();
   }
   function initTheme(){
     themePreference = readStoredTheme();
@@ -917,8 +945,13 @@ const viewerCoreScript = `
   }
   function updateZoomReadout(){
     var node = document.getElementById("zoom-readout");
+    if (!node) return;
+    if (app.viewMode === "3d") {
+      node.textContent = Math.round(app.zoom3dPercent || 100) + "%";
+      return;
+    }
     var st = svgStates[app.activeLevelId];
-    if (!node || !st) return;
+    if (!st) return;
     node.textContent = Math.round((st.baseWidth / st.box.width) * 100) + "%";
   }
   function zoomBy(factor, anchor){
@@ -1281,6 +1314,7 @@ const viewerCoreScript = `
     }
 
     svg.addEventListener("wheel", function(event){
+      if (app.viewMode === "3d") return;
       event.preventDefault();
       var factor = event.deltaY > 0 ? 1.12 : 0.89;
       zoomBy(factor, svgPoint(svg, event));
@@ -1288,6 +1322,7 @@ const viewerCoreScript = `
     svg.addEventListener("contextmenu", function(event){ event.preventDefault(); });
 
     svg.addEventListener("pointerdown", function(event){
+      if (app.viewMode === "3d") return;
       if (isTouchPointer(event)) { beginTouchGesture(event); return; }
       if (drag || (event.button !== 0 && event.button !== 2)) return;
       suppressClick = event.button === 2;
@@ -1355,6 +1390,7 @@ const viewerCoreScript = `
     });
 
     svg.addEventListener("click", function(event){
+      if (app.viewMode === "3d") return;
       if (isTouchPointer(event) || Date.now() < suppressClickUntil) return;
       if (suppressClick || (event.button !== undefined && event.button !== 0)) return;
       var node = event.target && event.target.closest ? event.target.closest("[data-kind]") : null;
@@ -1634,6 +1670,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     }
   }
   function openElementPopover(x, y, node, levelId){
+    if (app.viewMode === "3d") return;
     resetAreaComposer();
     popoverChips.textContent = "";
     var kind = node.getAttribute("data-kind");
@@ -1663,6 +1700,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     openPopoverAt(x, y);
   }
   function openAreaPopover(x, y, levelId, boundsCm){
+    if (app.viewMode === "3d") return;
     resetAreaComposer();
     popoverChips.textContent = "";
     pendingTarget = { kind: "area", levelId: levelId, boundsCm: boundsCm };
@@ -2389,10 +2427,12 @@ const viewerInitScript = `  function updateLevelSummary(){
       var node = button(level.name, function(){
         app.activeLevelId = level.id;
         Array.prototype.forEach.call(pill.children, function(child){ child.classList.toggle("active", child.getAttribute("data-level-id") === level.id); });
-        Array.prototype.forEach.call(document.querySelectorAll(".level-view"), function(view){
-          view.hidden = view.getAttribute("data-level-id") !== level.id;
-        });
         updateLevelSummary();
+        if (app.viewMode === "3d") {
+          applyViewer3dStorey();
+          return;
+        }
+        showActiveLevelViews();
         updateZoomReadout();
       }, "pill");
       node.setAttribute("data-level-id", level.id);
@@ -2434,9 +2474,22 @@ const viewerInitScript = `  function updateLevelSummary(){
     var zoomIn = document.getElementById("zoom-in");
     var zoomOut = document.getElementById("zoom-out");
     var zoomReset = document.getElementById("zoom-reset");
-    if (zoomIn) zoomIn.addEventListener("click", function(){ zoomBy(0.85); });
-    if (zoomOut) zoomOut.addEventListener("click", function(){ zoomBy(1 / 0.85); });
+    var view2d = document.getElementById("view-2d");
+    var view3d = document.getElementById("view-3d");
+    if (view2d) view2d.addEventListener("click", function(){ setViewMode("2d"); });
+    if (view3d) view3d.addEventListener("click", function(){ setViewMode("3d"); });
+    var cutawayToggle = document.getElementById("cutaway-toggle");
+    if (cutawayToggle) cutawayToggle.addEventListener("click", toggleCutaway);
+    if (zoomIn) zoomIn.addEventListener("click", function(){
+      if (app.viewMode === "3d") { zoomViewer3dBy(0.85); return; }
+      zoomBy(0.85);
+    });
+    if (zoomOut) zoomOut.addEventListener("click", function(){
+      if (app.viewMode === "3d") { zoomViewer3dBy(1 / 0.85); return; }
+      zoomBy(1 / 0.85);
+    });
     if (zoomReset) zoomReset.addEventListener("click", function(){
+      if (app.viewMode === "3d") { resetViewer3d(); return; }
       var st = svgStates[app.activeLevelId];
       var svg = activeSvg();
       if (!st || !svg) return;
@@ -2532,6 +2585,7 @@ const viewerInitScript = `  function updateLevelSummary(){
   function init(){
     wireLevels();
     wireControls();
+    updateViewModeControls();
     initTheme();
     initInspectorWidth();
     Array.prototype.forEach.call(document.querySelectorAll(".plan-svg"), function(svg){
@@ -2558,16 +2612,169 @@ const viewerInitScript = `  function updateLevelSummary(){
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 })();`;
-const viewerScript = [
-  perfectFreehandBrowserSource(),
-  viewerCoreScript,
-  viewerWatcherScript,
-  viewerPopoverScript,
-  viewerThreadScript,
-  viewerVersionsScript,
-  viewerDrawerScript,
-  viewerInitScript,
-].join("\n");
+const viewer3dScript = (
+  bundleSource: string,
+): string => `  var VIEWER_3D_BUNDLE_SOURCE = ${escapeJsonForScript(bundleSource)};
+  var viewer3dRuntime = null;
+  var viewer3dFactoryCache = null;
+  var viewer3dFactoryResolved = false;
+  var storeyScenesByLevel = {};
+  (state.scene3d && Array.isArray(state.scene3d.storeys) ? state.scene3d.storeys : []).forEach(function(storey){
+    if (storey && storey.levelId) storeyScenesByLevel[storey.levelId] = storey;
+  });
+
+  function storeySceneFor(levelId){
+    return storeyScenesByLevel[levelId] || null;
+  }
+
+  function setViewer3dNotice(message){
+    var notice = document.getElementById("viewer-3d-notice");
+    if (!notice) return;
+    if (message) {
+      notice.textContent = message;
+      setNodeHidden(notice, false);
+    } else {
+      notice.textContent = "";
+      setNodeHidden(notice, true);
+    }
+  }
+
+  function showActiveLevelViews(){
+    Array.prototype.forEach.call(document.querySelectorAll(".level-view"), function(view){
+      view.hidden = view.getAttribute("data-level-id") !== app.activeLevelId;
+    });
+  }
+
+  function zoomViewer3dBy(factor){
+    if (viewer3dRuntime && typeof viewer3dRuntime.zoomBy === "function") viewer3dRuntime.zoomBy(factor);
+  }
+
+  function resetViewer3d(){
+    if (viewer3dRuntime && typeof viewer3dRuntime.resetView === "function") viewer3dRuntime.resetView();
+  }
+
+  function toggleCutaway(){
+    app.cutawayEnabled = !app.cutawayEnabled;
+    updateViewModeControls();
+    if (viewer3dRuntime && typeof viewer3dRuntime.setCutaway === "function") viewer3dRuntime.setCutaway(app.cutawayEnabled === true);
+  }
+
+  function applyViewer3dTheme(){
+    if (viewer3dRuntime && typeof viewer3dRuntime.setTheme === "function") viewer3dRuntime.setTheme(resolvedTheme());
+  }
+
+  function updateViewModeControls(){
+    var view2d = document.getElementById("view-2d");
+    var view3d = document.getElementById("view-3d");
+    var cutaway = document.getElementById("cutaway-toggle");
+    var is3d = app.viewMode === "3d";
+    if (view2d) {
+      view2d.setAttribute("aria-pressed", is3d ? "false" : "true");
+      if (view2d.classList) view2d.classList.toggle("active", !is3d);
+    }
+    if (view3d) {
+      view3d.setAttribute("aria-pressed", is3d ? "true" : "false");
+      if (view3d.classList) view3d.classList.toggle("active", is3d);
+    }
+    if (cutaway) {
+      setNodeHidden(cutaway, !is3d);
+      cutaway.setAttribute("aria-pressed", app.cutawayEnabled ? "true" : "false");
+    }
+  }
+
+  function loadViewer3dFactory(){
+    if (viewer3dFactoryResolved) return viewer3dFactoryCache;
+    viewer3dFactoryResolved = true;
+    try {
+      if (typeof HousePlanViewer3d !== "undefined" && HousePlanViewer3d && typeof HousePlanViewer3d.createViewer3dRuntime === "function") {
+        viewer3dFactoryCache = HousePlanViewer3d;
+        return viewer3dFactoryCache;
+      }
+      if (!VIEWER_3D_BUNDLE_SOURCE) return null;
+      var evaluateBundle = new Function(VIEWER_3D_BUNDLE_SOURCE + "\\nreturn HousePlanViewer3d;");
+      var loaded = evaluateBundle();
+      if (loaded && typeof loaded.createViewer3dRuntime === "function") viewer3dFactoryCache = loaded;
+    } catch (error) {
+      warnIgnored("3d runtime load", error);
+    }
+    return viewer3dFactoryCache;
+  }
+
+  function ensureViewer3dRuntime(){
+    if (viewer3dRuntime) return viewer3dRuntime;
+    var container = document.getElementById("viewer-3d");
+    if (!container) return null;
+    var factory = loadViewer3dFactory();
+    if (!factory) {
+      setViewer3dNotice("3D view is unavailable in this browser.");
+      return null;
+    }
+    try {
+      viewer3dRuntime = factory.createViewer3dRuntime({
+        container: container,
+        onZoomChange: function(percent){
+          app.zoom3dPercent = percent;
+          updateZoomReadout();
+        }
+      });
+    } catch (error) {
+      warnIgnored("3d runtime init", error);
+      viewer3dRuntime = null;
+      setViewer3dNotice("3D view requires WebGL, which is unavailable in this browser.");
+    }
+    return viewer3dRuntime;
+  }
+
+  function applyViewer3dStorey(){
+    var runtime = ensureViewer3dRuntime();
+    if (!runtime) return;
+    var storey = storeySceneFor(app.activeLevelId);
+    if (!storey) {
+      setViewer3dNotice("No 3D scene is available for this level.");
+      return;
+    }
+    runtime.setStorey(storey);
+    runtime.setTheme(resolvedTheme());
+    runtime.setCutaway(app.cutawayEnabled === true);
+    if (storey.hasGeometry === false || storey.emptyNotice) {
+      setViewer3dNotice(storey.emptyNotice || "This storey has no walls or rooms to display in 3D.");
+    } else {
+      setViewer3dNotice("");
+    }
+    updateZoomReadout();
+  }
+
+  function setViewMode(mode){
+    var nextMode = mode === "3d" ? "3d" : "2d";
+    if (app.viewMode === nextMode) {
+      updateViewModeControls();
+      return;
+    }
+    app.viewMode = nextMode;
+    updateViewModeControls();
+    var viewer3d = document.getElementById("viewer-3d");
+    if (nextMode === "3d") {
+      Array.prototype.forEach.call(document.querySelectorAll(".level-view"), function(view){ view.hidden = true; });
+      setNodeHidden(viewer3d, false);
+      applyViewer3dStorey();
+    } else {
+      setNodeHidden(viewer3d, true);
+      showActiveLevelViews();
+      updateZoomReadout();
+    }
+  }`;
+const viewerScriptFor = (bundleSource: string): string =>
+  [
+    perfectFreehandBrowserSource(),
+    viewerCoreScript,
+    viewerWatcherScript,
+    viewerPopoverScript,
+    viewerThreadScript,
+    viewerVersionsScript,
+    viewerDrawerScript,
+    viewer3dScript(bundleSource),
+    viewerInitScript,
+  ].join("\n");
 
 const renderLevelView = (
   level: { id: string; name: string },
@@ -2653,6 +2860,16 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
     levelState.push({ id: level.id, name: level.name, order: level.order });
     filteredEntityIndex[level.id] = entityIndex[level.id] ?? [];
   });
+  const wholeScene3d = buildPlan3dScene(resolvePlan(input.plan));
+  const scene3d: Plan3dScene = {
+    units: wholeScene3d.units,
+    storeys: includedLevels.flatMap((level) => {
+      const storeyScene = wholeScene3d.storeys.find(
+        (candidate) => candidate.levelId === level.id,
+      );
+      return storeyScene === undefined ? [] : [storeyScene];
+    }),
+  };
   const state = {
     planRevision: input.plan.revision,
     served: input.served,
@@ -2664,6 +2881,7 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
     projects: (input.projects ?? []).map(switcherEntryFor),
     watcherPrompt: watcherPromptFor(input.project),
     levels: levelState,
+    scene3d,
     entities: filteredEntityIndex,
     threads: input.sidecar.threads,
     eventSeq: input.sidecar.eventSeq,
@@ -2695,18 +2913,25 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 <body data-house-plan-viewer="1">
 <section id="canvas" class="stage" aria-label="Plan canvas">
 ${views.join("")}
+<div id="viewer-3d" class="viewer-3d" aria-label="3D view" hidden><div id="viewer-3d-notice" class="viewer-3d-notice" role="status" aria-live="polite" hidden></div></div>
 </section>
 <div class="float-title-anchor">
 <div class="float-title">${projectTitle}${versionsToggleMarkup}${singleLevel ? "" : `<div id="level-pill" class="level-pills" role="tablist" aria-label="Levels">${levelButtons}</div>`}</div>
 ${versionsPopoverMarkup}
 </div>
 <div class="dock" role="toolbar" aria-label="Canvas controls">
+<div id="view-mode" class="mode-group" role="group" aria-label="View mode">
+<button id="view-2d" type="button" class="dock-btn mode-btn active" aria-pressed="true">2D</button>
+<button id="view-3d" type="button" class="dock-btn mode-btn" aria-pressed="false">3D</button>
+</div>
+<div class="div"></div>
 <div id="zoom-pill" class="zoom-group" role="group" aria-label="Zoom">
 <button id="zoom-out" type="button" class="dock-btn" aria-label="Zoom out">−</button>
 <span id="zoom-readout" class="zoom-val">100%</span>
 <button id="zoom-in" type="button" class="dock-btn" aria-label="Zoom in">+</button>
 <button id="zoom-reset" type="button" class="dock-btn">Reset</button>
 </div>
+<button id="cutaway-toggle" type="button" class="dock-btn" aria-pressed="false" aria-label="Toggle exterior wall cutaway" hidden>Cutaway</button>
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
 <div class="div"></div>
@@ -2749,7 +2974,7 @@ ${watcherPopup("note", input.served)}
 </div>
 </div>
 <script type="application/json" id="house-plan-state">${escapeJsonForScript(state)}</script>
-<script>${viewerScript}</script>
+<script>${viewerScriptFor(viewer3dBundleSource())}</script>
 </body>
 </html>
 `;

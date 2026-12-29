@@ -27,6 +27,7 @@ export type Wall = Named &
     b: Point;
     thickness: number;
     kind: WallKind;
+    heightCm?: number;
   }>;
 export type Room = Named & Readonly<{ type: string; seed: Point }>;
 export type Opening = Named &
@@ -38,6 +39,8 @@ export type Opening = Named &
     width: number;
     hinge?: "left" | "right";
     swing?: "in" | "out";
+    heightCm?: number;
+    sillHeightCm?: number;
   }>;
 export type ObjectBox = Named &
   Readonly<{
@@ -90,7 +93,8 @@ export type Storey = Readonly<{
   dimensions: readonly Dimension[];
   sites?: readonly SiteElement[];
 }>;
-export type Level = Named & Readonly<{ elevationCm: number; order: number }>;
+export type Level = Named &
+  Readonly<{ elevationCm: number; order: number; wallHeightCm?: number }>;
 export type HousePlan = Readonly<{
   schemaVersion: 1;
   revision: number;

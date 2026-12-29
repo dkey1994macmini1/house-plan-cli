@@ -8,7 +8,7 @@ Your plan JSON file is the single source of truth. `house-plan` executes explici
 
 - **Deterministic 2D modeling and validation.** Define storeys, walls, rooms, doors, windows, stairs, voids, furniture, site elements, annotations, and dimensions in JSON. Validation catches wall-thickness collisions, blocked stair/door approaches, invalid openings, and unreachable rooms before you render or share.
 - **Technical and presentation renders.** Export technical SVG, presentation SVG, or offline PNG (via `@resvg/resvg-js` with bundled DejaVu Sans fonts, no browser or system font dependencies required).
-- **Self-contained interactive HTML viewer.** Open plans in desktop or mobile browsers with pan/zoom, storey tabs, light and dark themes, item/area/plan notes, and freehand area markup.
+- **Self-contained interactive HTML viewer.** Open plans in desktop or mobile browsers with pan/zoom, storey tabs, a read-only **2D / 3D** toggle for a roofless single-storey 3D preview (orbit, pan, zoom, reset, camera-following exterior-wall cutaway, light/dark sync), item/area/plan notes, and freehand area markup. The 3D runtime is bundled locally, so offline HTML works with zero network requests.
 - **Human and agent review loop.** Serve a local loopback viewer (`comments serve`) connected to an agent watcher (`comments watch`). Review notes, dry-run change proposals with before/after preview PNGs (`comments propose`), and gate plan mutations behind explicit approval (`comments approve`, `comments apply-proposal`).
 - **Multi-project registry and version history.** Manage multiple house plans from one server (`projects`) and save immutable snapshots with safe forward-revision revert (`versions`).
 - **Agent-friendly CLI contract.** Machine-readable JSON on stdout, structured error envelopes on stderr, optimistic locking via `--expected-revision`, `--dry-run` support, and self-describing `commands` and `schema` endpoints.
@@ -70,6 +70,8 @@ house-plan render --plan my-house.json --format html --out my-house.html
 
 `survey` returns a compact summary of rooms, areas, doors, passages, windows, and objects. Rectangular rooms include clear wall-face bounds (`netBoundsCm`), each object’s rotated footprint (`footprintCm`), and signed gaps to the four room edges (`gapsToRoomCm`). Zero means flush and negative means the footprint extends beyond that edge. Use `report` for the full resolved geometry.
 
+The HTML viewer’s `2D | 3D` toggle renders the active storey as a read-only, roofless 3D dollhouse view derived from the resolved plan: solid walls, true door/window cutouts, door leaves, window glazing and floor surfaces with stair voids cut out. 3D mode is view-only (no editing, note popovers or area drawing in 3D); roofs, BIM and 3D editing remain out of scope. See `docs/specs/2026-12-29-roofless-3d-plan-viewer.md`.
+
 ## Core workflows
 
 ### Edit and transform plans
@@ -83,6 +85,8 @@ house-plan transform --plan my-house.json --expected-revision 2 --mode rotate-90
 ```
 
 Supported operation types include `level`, `wall`, `room`, `opening`, `object`, `site`, `stair`, `void`, `annotation`, and `dimension` (`*.upsert` and `*.remove`). Run `house-plan schema` for the full JSON Schema.
+
+Plans may carry optional vertical dimensions on the same 0.1 cm grid (`schemaVersion` stays `1`): `level.upsert` `wallHeightCm` (preview default `270` cm), `wall.upsert` `entity.heightCm` (overrides level height; forbidden on `virtual` walls), `opening.upsert` `entity.heightCm` (preview defaults: door `210` cm, window `120` cm), and window `opening.upsert` `entity.sillHeightCm` (preview default `90` cm; forbidden on doors). Existing plans without these fields validate and apply unchanged. Explicit authored opening tops (`sillHeightCm + heightCm`) must stay within the host wall’s effective height (`wall.heightCm ?? level.wallHeightCm ?? 270`); invalid explicit values are rejected without mutating the plan (`invalid_input`, exit `2`) with `LEVEL_INVALID_WALL_HEIGHT`, `WALL_INVALID_HEIGHT` or `OPENING_INVALID_VERTICAL_GEOMETRY`.
 
 ### Use furniture presets
 

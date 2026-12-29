@@ -1,5 +1,8 @@
+import * as Option from "effect/Option";
 import { StoreyCirculation } from "./circulation.js";
 import {
+  LevelWallHeight,
+  OpeningVerticalGeometry,
   PlanObject,
   SiteFeature,
   StairOccurrence,
@@ -49,6 +52,8 @@ const validateLevels = (plan: HousePlan): readonly Diagnostic[] => {
     knownNames.add(level.name);
     const invalidPosition =
       !isGridCentimetre(level.elevationCm) || !Number.isInteger(level.order);
+    const invalidWallHeight = !new LevelWallHeight(level.wallHeightCm)
+      .hasValidHeightCm;
     return [
       ...(duplicateName
         ? [error("LEVEL_DUPLICATE_NAME", `Duplicate level '${level.name}'`)]
@@ -58,6 +63,15 @@ const validateLevels = (plan: HousePlan): readonly Diagnostic[] => {
             error(
               "LEVEL_INVALID",
               `Level '${level.name}' has invalid elevation/order`,
+            ),
+          ]
+        : []),
+      ...(invalidWallHeight
+        ? [
+            error(
+              "LEVEL_INVALID_WALL_HEIGHT",
+              `Level '${level.name}' has invalid wallHeightCm`,
+              { level: level.name },
             ),
           ]
         : []),
@@ -99,6 +113,25 @@ const validateWall = (wall: Storey["walls"][number]): readonly Diagnostic[] => {
           error(
             "WALL_INVALID_MEASUREMENT",
             `Wall '${wall.name}' has invalid centimetre measurements`,
+            { wall: wall.name },
+          ),
+        ]
+      : []),
+    ...(segment.hasForbiddenAuthoredHeight
+      ? [
+          error(
+            "WALL_INVALID_HEIGHT",
+            `Virtual wall '${wall.name}' cannot have heightCm`,
+            { wall: wall.name },
+            "Remove heightCm from virtual walls; virtual walls are dividers without physical height.",
+          ),
+        ]
+      : []),
+    ...(!segment.hasValidAuthoredHeight
+      ? [
+          error(
+            "WALL_INVALID_HEIGHT",
+            `Wall '${wall.name}' has invalid heightCm`,
             { wall: wall.name },
           ),
         ]
@@ -281,6 +314,66 @@ const openingCrossesWallJunction = (
     .flatMap((wall) => [wall.a, wall.b])
     .some(withinOpening);
 };
+
+const validateOpeningVerticalGeometry = (
+  storey: Storey,
+  levelWallHeightCm: number | undefined,
+): readonly Diagnostic[] =>
+  storey.openings.flatMap((opening) => {
+    const geometry = new OpeningVerticalGeometry(opening);
+    const ownDiagnostics: readonly Diagnostic[] = [
+      ...(!geometry.hasValidHeightCm
+        ? [
+            error(
+              "OPENING_INVALID_VERTICAL_GEOMETRY",
+              `Opening '${opening.name}' has invalid heightCm`,
+              { opening: opening.name },
+            ),
+          ]
+        : []),
+      ...(!geometry.hasValidSillHeightCm
+        ? [
+            error(
+              "OPENING_INVALID_VERTICAL_GEOMETRY",
+              `Opening '${opening.name}' has invalid sillHeightCm`,
+              { opening: opening.name },
+            ),
+          ]
+        : []),
+      ...(geometry.isDoorWithSillHeightCm
+        ? [
+            error(
+              "OPENING_INVALID_VERTICAL_GEOMETRY",
+              `Door '${opening.name}' cannot have sillHeightCm`,
+              { opening: opening.name },
+            ),
+          ]
+        : []),
+    ];
+    const host = named(storey.walls, opening.wall);
+    if (!host) return ownDiagnostics;
+    const overflow = new WallSegment(host).openingExceedsWallHeight(
+      opening,
+      levelWallHeightCm,
+    );
+    return Option.match(overflow, {
+      onNone: () => ownDiagnostics,
+      onSome: (excess) => [
+        ...ownDiagnostics,
+        error(
+          "OPENING_INVALID_VERTICAL_GEOMETRY",
+          `Opening '${opening.name}' exceeds host wall '${host.name}' height`,
+          { opening: opening.name, wall: host.name },
+          "Keep sillHeightCm + heightCm within the host wall height.",
+          {
+            value: excess.topHeightCm,
+            unit: "cm",
+            limit: excess.hostHeightCm,
+          },
+        ),
+      ],
+    });
+  });
 
 const validateOpeningPlacement = (storey: Storey): readonly Diagnostic[] =>
   storey.openings.flatMap((opening) => {
@@ -563,21 +656,26 @@ export const validate = (plan: HousePlan): readonly Diagnostic[] => {
       upper.stair.id,
     ]),
   );
+  const levelById = new Map(plan.levels.map((level) => [level.id, level]));
   return [
     ...validateLevels(plan),
-    ...plan.storeys.flatMap((storey) => [
-      ...validateStoreyNames(storey),
-      ...storey.walls.flatMap(validateWall),
-      ...validateWallJunctionOvershoots(storey),
-      ...validateRoomSeeds(storey),
-      ...validateRoomAccess(storey, connectingStairIds),
-      ...validateOpeningPlacement(storey),
-      ...validateOpeningCollisions(storey),
-      ...validateObjects(storey),
-      ...validateSites(storey),
-      ...validateDoorSwingCollisions(storey),
-      ...validateDoorStairApproaches(storey),
-    ]),
+    ...plan.storeys.flatMap((storey) => {
+      const levelWallHeightCm = levelById.get(storey.levelId)?.wallHeightCm;
+      return [
+        ...validateStoreyNames(storey),
+        ...storey.walls.flatMap(validateWall),
+        ...validateWallJunctionOvershoots(storey),
+        ...validateRoomSeeds(storey),
+        ...validateRoomAccess(storey, connectingStairIds),
+        ...validateOpeningPlacement(storey),
+        ...validateOpeningVerticalGeometry(storey, levelWallHeightCm),
+        ...validateOpeningCollisions(storey),
+        ...validateObjects(storey),
+        ...validateSites(storey),
+        ...validateDoorSwingCollisions(storey),
+        ...validateDoorStairApproaches(storey),
+      ];
+    }),
     ...validateStairRuns(plan),
     ...validateBuildingReachability(plan, connectingRuns),
   ].toSorted(
