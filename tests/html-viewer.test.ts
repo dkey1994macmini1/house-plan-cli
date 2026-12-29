@@ -1930,7 +1930,7 @@ describe("mobile interactive HTML viewer", () => {
       "max-height:calc(70vh - var(--keyboard-offset,0px))",
     );
     expect(html).toContain(
-      "bottom:calc(72px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px))",
+      "bottom:calc(122px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px))",
     );
     expect(html).toContain("min(360px, 55vw)");
     expect(html).toContain('.inspector[data-detent="half"]{height:55vh}');
@@ -1956,6 +1956,25 @@ describe("mobile interactive HTML viewer", () => {
     expect(html).toContain('id="theme-toggle"');
     expect(html).not.toContain("https://");
     expect(html.match(/<script/g)).toHaveLength(2);
+  });
+
+  it("declares a wrapping, viewport-bounded mobile dock with matching sheet and canvas clearance", () => {
+    const html = renderTwo();
+    const mobileQuery = "@media (max-width: 767px), (max-height: 500px)";
+    const mobileRules = extractMediaRules(html, mobileQuery);
+    const dockRule = mobileRules.find((rule) =>
+      ruleSelectors(rule).includes(".dock"),
+    );
+    expect(dockRule).toBeTruthy();
+    expect(dockRule?.body).toContain("flex-wrap:wrap");
+    expect(dockRule?.body).toContain("max-width:calc(100vw - 20px");
+    expect(dockRule?.body).not.toContain("overflow-x:auto");
+    for (const selector of [".level-view", ".viewer-3d"]) {
+      const rule = mobileRules.find((candidate) =>
+        ruleSelectors(candidate).includes(selector),
+      );
+      expect(rule?.body).toContain("calc(122px + env(safe-area-inset-bottom");
+    }
   });
 
   it("keeps the landscape side sheet full height with pills and places the hint below the title capsule", () => {
@@ -6857,6 +6876,29 @@ describe("3D viewer controls, theming and fallbacks", () => {
     expect(collectText(getElement("drawer-body"))).toContain(
       "Widen island passage",
     );
+  });
+
+  it("hides the 2D gesture hint in 3D mode on mobile and restores it on return to 2D", () => {
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan: twoStoreyPlan(),
+      viewer3dFactory: stub.factory,
+      innerWidth: 390,
+      innerHeight: 844,
+    });
+    const { getElement } = browser;
+    const hint = getElement("gesture-hint");
+    expect(hint.hidden).toBe(false);
+    getElement("view-3d").dispatch("click");
+    expect(hint.hidden).toBe(true);
+    getElement("view-2d").dispatch("click");
+    expect(hint.hidden).toBe(false);
+
+    getElement("gesture-hint-dismiss").dispatch("click");
+    expect(hint.hidden).toBe(true);
+    getElement("view-3d").dispatch("click");
+    getElement("view-2d").dispatch("click");
+    expect(hint.hidden).toBe(true);
   });
 
   it("shows a graceful WebGL fallback notice and still returns to 2D cleanly", () => {

@@ -1203,7 +1203,35 @@ describe("3D scene derivation", () => {
     ).toBe(true);
   });
 
-  it("applies angular hysteresis near 45-degree corners without flickering", async () => {
+  it("cuts both facing exterior walls at every 45-degree corner azimuth while far walls stay full height", async () => {
+    const resolved = await referencePlan();
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const corners = [
+      { azimuth: 45, facing: ["east", "south"], far: ["north", "west"] },
+      { azimuth: 135, facing: ["east", "north"], far: ["south", "west"] },
+      { azimuth: 225, facing: ["west", "north"], far: ["east", "south"] },
+      { azimuth: 315, facing: ["west", "south"], far: ["east", "north"] },
+    ];
+
+    for (const corner of corners) {
+      const cut = evaluateExteriorCutaway(
+        ground.exteriorSegments,
+        cameraDirectionAtAngle(corner.azimuth),
+        null,
+      );
+      expect(cut.stubHeightCm).toBe(35);
+      const cutIds = new Set(cut.cutSegmentIds);
+      expect(cutIds.size).toBe(corner.facing.length);
+      for (const name of corner.facing) {
+        expect(cutIds.has(exteriorSegment(ground, name).id)).toBe(true);
+      }
+      for (const name of corner.far) {
+        expect(cutIds.has(exteriorSegment(ground, name).id)).toBe(false);
+      }
+    }
+  });
+
+  it("applies angular hysteresis across the corner cutaway band without flickering", async () => {
     const resolved = await referencePlan();
     const ground = storey3d(buildPlan3dScene(resolved), "ground");
     const south = exteriorSegment(ground, "south");
@@ -1212,33 +1240,29 @@ describe("3D scene derivation", () => {
       stubHeightCm: 35,
     };
 
-    const at45FromUncut = evaluateExteriorCutaway(
-      [south],
-      cameraDirectionAtAngle(45),
-      null,
-    );
-    const at45FromCut = evaluateExteriorCutaway(
-      [south],
-      cameraDirectionAtAngle(45),
-      previousCut,
-    );
-    expect(at45FromUncut.cutSegmentIds).toEqual([]);
-    expect(at45FromCut.cutSegmentIds).toEqual([south.id]);
-
     expect(
-      evaluateExteriorCutaway([south], cameraDirectionAtAngle(39), null)
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(45), null)
         .cutSegmentIds,
     ).toEqual([south.id]);
     expect(
-      evaluateExteriorCutaway([south], cameraDirectionAtAngle(41), null)
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(45), previousCut)
+        .cutSegmentIds,
+    ).toEqual([south.id]);
+
+    expect(
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(54), null)
+        .cutSegmentIds,
+    ).toEqual([south.id]);
+    expect(
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(56), null)
         .cutSegmentIds,
     ).toEqual([]);
     expect(
-      evaluateExteriorCutaway([south], cameraDirectionAtAngle(49), previousCut)
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(64), previousCut)
         .cutSegmentIds,
     ).toEqual([south.id]);
     expect(
-      evaluateExteriorCutaway([south], cameraDirectionAtAngle(51), previousCut)
+      evaluateExteriorCutaway([south], cameraDirectionAtAngle(66), previousCut)
         .cutSegmentIds,
     ).toEqual([]);
 

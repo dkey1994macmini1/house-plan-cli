@@ -8,9 +8,9 @@ import type {
 /** Height of the remaining exterior wall stub for camera-facing cutaway segments (cm). */
 export const exteriorCutawayStubHeightCm = 35;
 /** Uncut segments start cutting once they face the camera within this angle of their normal. */
-const exteriorCutawayEnterAngleDegrees = 40;
+const exteriorCutawayEnterAngleDegrees = 55;
 /** Cut segments stay cut until the camera passes beyond this angle from their normal. */
-const exteriorCutawayExitAngleDegrees = 50;
+const exteriorCutawayExitAngleDegrees = 65;
 
 const degreesToRadians = (degrees: number): number => (degrees * Math.PI) / 180;
 const enterDotThreshold = Math.cos(
@@ -33,9 +33,10 @@ const normalizedHorizontal = (
  *
  * `cameraDirection` is the horizontal world X/Z vector pointing from the scene toward the camera
  * (`camera.position - orbitTarget`, y dropped). An exterior segment faces the camera when its
- * outward normal aligns with that direction. Near the 45-degree corner the previous cut state is
- * preserved: uncut segments enter the cut only within 40 degrees of the normal, while cut segments
- * stay cut until they pass 50 degrees, leaving a 10-degree hysteresis band. A zero or non-finite
+ * outward normal aligns with that direction. Near a corner the previous cut state is preserved:
+ * uncut segments enter the cut within 55 degrees of the normal, while cut segments stay cut
+ * until they pass 65 degrees, leaving a 10-degree hysteresis band. Both walls meeting at a 45-degree
+ * corner fall inside the enter range, so the default corner view clears the interior sightlines. A zero or non-finite
  * camera direction clears the cut set. Returned ids preserve the input segment order.
  */
 export const evaluateExteriorCutaway = (

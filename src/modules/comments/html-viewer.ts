@@ -290,15 +290,15 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .gesture-hint{display:none}
 @media (max-width: 767px), (max-height: 500px){
 .float-title-anchor{top:calc(10px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
-.level-view{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(82px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
+.level-view{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(122px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
 .stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
-.viewer-3d{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(82px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
+.viewer-3d{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(122px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
 .stage.inspector-closed .viewer-3d{padding-right:calc(12px + env(safe-area-inset-right,0px))}
-.dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));overflow-x:auto;z-index:14}
+.dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;width:max-content;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));flex-wrap:wrap;justify-content:center;row-gap:4px;border-radius:22px;z-index:14}
 .inspector,.popover{background:var(--glass);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border:1px solid var(--line);box-shadow:0 18px 50px rgba(0,0,0,0.18);overscroll-behavior:contain}
 .project-menu{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));max-height:60vh;overflow-y:auto}
 .versions-popover{position:fixed;top:calc(78px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));width:auto;max-width:none;max-height:60vh;overflow-y:auto}
-.inspector{top:auto;left:0;right:0;bottom:calc(72px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px));width:auto;max-width:none;height:55vh;max-height:calc(100vh - 90px - var(--keyboard-offset,0px));border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+.inspector{top:auto;left:0;right:0;bottom:calc(122px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px));width:auto;max-width:none;height:55vh;max-height:calc(100vh - 140px - var(--keyboard-offset,0px));border-radius:22px 22px 0 0;border-bottom:0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
 .inspector[data-detent="half"]{height:55vh}
 .inspector[data-detent="full"]{height:90vh}
 .confirm-card{width:100%;padding:16px calc(16px + env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-right,0px))}
@@ -553,7 +553,7 @@ const viewerCoreScript = `
   function updateGestureHint(){
     var hint = document.getElementById("gesture-hint");
     if (!hint) return;
-    var show = isMobile && !hintDismissed;
+    var show = isMobile && !hintDismissed && app.viewMode !== "3d";
     if (show) { hint.hidden = false; hint.removeAttribute("hidden"); }
     else { hint.hidden = true; hint.setAttribute("hidden", ""); }
   }
@@ -2752,6 +2752,7 @@ const viewer3dScript = (
     }
     app.viewMode = nextMode;
     updateViewModeControls();
+    updateGestureHint();
     var viewer3d = document.getElementById("viewer-3d");
     if (nextMode === "3d") {
       Array.prototype.forEach.call(document.querySelectorAll(".level-view"), function(view){ view.hidden = true; });
