@@ -1,6 +1,6 @@
 {
   "name": "house-plan-cli",
-  "version": "0.9.12",
+  "version": "0.10.0",
   "license": "MIT",
   "description": "Deterministic 2D house-plan geometry and validation CLI for LLM agents.",
   "repository": {
