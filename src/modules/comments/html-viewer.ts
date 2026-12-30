@@ -103,11 +103,11 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .viewer-3d-notice[hidden]{display:none}
 .plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:default}
 .plan-svg [data-kind]{cursor:pointer}
-.plan-svg [data-kind="room"]:hover{stroke:var(--selected);stroke-width:3}
+.plan-svg [data-kind="room"]:hover{stroke:var(--selected);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}
 .plan-svg .opening:hover *{filter:brightness(0.9)}
 .plan-svg .hit-stroke{pointer-events:stroke}
-.plan-svg .area-selection{fill:var(--selection-fill);stroke:var(--selected);stroke-dasharray:8 5;pointer-events:none}
-.plan-svg .area-selection.thread-room-selection{stroke-dasharray:none;stroke-linejoin:round;stroke-linecap:round}
+.plan-svg .area-selection{fill:var(--selection-fill);stroke:var(--selected);stroke-width:2;stroke-dasharray:8 5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;pointer-events:none}
+.plan-svg .area-selection.thread-room-selection{stroke-dasharray:none;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}
 .plan-svg .selection-overlay{pointer-events:none}
 ::selection{background:var(--text-selection);color:var(--ink)}
 .plan-svg #room-labels,.plan-svg #dimensions,.plan-svg #annotations,.plan-svg #header,.plan-svg #notes{pointer-events:none}
@@ -996,6 +996,66 @@ const viewerCoreScript = `
     if (!element || element.kind !== "room" || !thread.target.levelId) return null;
     return { levelId: thread.target.levelId, roomId: element.id };
   }
+  function parseRoomPolygonPoints(points){
+    if (typeof points !== "string") return null;
+    var tokens = points.trim().split(/[\\s,]+/).filter(function(token){ return token.length > 0; });
+    if (tokens.length < 6 || tokens.length % 2 !== 0) return null;
+    var parsed = [];
+    for (var i = 0; i < tokens.length; i += 2) {
+      var x = Number(tokens[i]);
+      var y = Number(tokens[i + 1]);
+      if (!isFinite(x) || !isFinite(y)) return null;
+      var previous = parsed[parsed.length - 1];
+      if (previous && previous.x === x && previous.y === y) continue;
+      parsed.push({ x: x, y: y });
+    }
+    var first = parsed[0];
+    var last = parsed[parsed.length - 1];
+    if (parsed.length > 1 && first.x === last.x && first.y === last.y) parsed.pop();
+    return parsed.length >= 3 ? parsed : null;
+  }
+  function roundedPolygonPath(points, cornerRadius){
+    var count = points.length;
+    if (count < 3) return null;
+    var path = "";
+    for (var i = 0; i < count; i++) {
+      var previous = points[(i - 1 + count) % count];
+      var current = points[i];
+      var next = points[(i + 1) % count];
+      var incomingX = current.x - previous.x;
+      var incomingY = current.y - previous.y;
+      var outgoingX = next.x - current.x;
+      var outgoingY = next.y - current.y;
+      var incomingLength = Math.sqrt(incomingX * incomingX + incomingY * incomingY);
+      var outgoingLength = Math.sqrt(outgoingX * outgoingX + outgoingY * outgoingY);
+      if (incomingLength === 0 || outgoingLength === 0) return null;
+      var radius = Math.min(cornerRadius, 0.35 * Math.min(incomingLength, outgoingLength));
+      var startX = current.x - (incomingX / incomingLength) * radius;
+      var startY = current.y - (incomingY / incomingLength) * radius;
+      var endX = current.x + (outgoingX / outgoingLength) * radius;
+      var endY = current.y + (outgoingY / outgoingLength) * radius;
+      path += (i === 0 ? "M " : " L ") + viewBoxNumber(startX) + " " + viewBoxNumber(startY);
+      path += " Q " + viewBoxNumber(current.x) + " " + viewBoxNumber(current.y) + " " + viewBoxNumber(endX) + " " + viewBoxNumber(endY);
+    }
+    return path + " Z";
+  }
+  function createThreadRoomHighlight(room, st){
+    var strokeWidth = String(Math.max(2, st.box.width / 250) * 1.15);
+    var points = parseRoomPolygonPoints(room.getAttribute("points"));
+    var pathData = points ? roundedPolygonPath(points, 16) : null;
+    if (pathData) {
+      var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", pathData);
+      path.setAttribute("class", "area-selection thread-room-selection");
+      path.setAttribute("stroke-width", strokeWidth);
+      return path;
+    }
+    var highlight = room.cloneNode(false);
+    ["data-kind", "data-id", "data-name", "data-level-id", "data-room-ids", "data-theme-role", "fill"].forEach(function(attribute){ highlight.removeAttribute(attribute); });
+    highlight.setAttribute("class", "area-selection thread-room-selection");
+    highlight.setAttribute("stroke-width", strokeWidth);
+    return highlight;
+  }
   function updateThreadRoomHighlight(){
     clearThreadRoomHighlight();
     var target = activeThreadRoomTarget();
@@ -1005,10 +1065,7 @@ const viewerCoreScript = `
     if (!st || !st.overlay || !svg) return;
     var room = findRoomElement(svg, target.roomId);
     if (!room || typeof room.cloneNode !== "function") return;
-    var highlight = room.cloneNode(false);
-    ["data-kind", "data-id", "data-name", "data-level-id", "data-room-ids", "data-theme-role", "fill"].forEach(function(attribute){ highlight.removeAttribute(attribute); });
-    highlight.setAttribute("class", "area-selection thread-room-selection");
-    highlight.setAttribute("stroke-width", String(Math.max(2, st.box.width / 250) * 1.15));
+    var highlight = createThreadRoomHighlight(room, st);
     st.overlay.appendChild(highlight);
     st.highlight = highlight;
   }
@@ -1120,6 +1177,9 @@ const viewerCoreScript = `
       }
       var bounds = rectangleBetween(start, end);
       Object.keys(bounds).forEach(function(key){ holder.rect.setAttribute(key, String(bounds[key])); });
+      var cornerRadius = Math.min(14, bounds.width * 0.25, bounds.height * 0.25);
+      holder.rect.setAttribute("rx", String(cornerRadius));
+      holder.rect.setAttribute("ry", String(cornerRadius));
     }
     function clearDrag(){
       var finished = drag;

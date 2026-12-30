@@ -1266,6 +1266,8 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(rect?.getAttribute("y")).toBe("100");
     expect(rect?.getAttribute("width")).toBe("20");
     expect(rect?.getAttribute("height")).toBe("30");
+    expect(rect?.getAttribute("rx")).toBe("5");
+    expect(rect?.getAttribute("ry")).toBe("5");
     expect(svg.getAttribute("viewBox")).toBe("0 0 700 500");
 
     svg.dispatch("pointerup", end);
@@ -2736,13 +2738,13 @@ describe("Mist Cream 2D viewer chrome and muted sky-teal selection", () => {
     expect(style).toContain("--selected:#426873");
     expect(style).toContain("--text-selection:rgba(76,116,128,0.24)");
     expect(style).toContain(
-      '.plan-svg [data-kind="room"]:hover{stroke:var(--selected);stroke-width:3}',
+      '.plan-svg [data-kind="room"]:hover{stroke:var(--selected);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}',
     );
     expect(style).toContain(
-      ".plan-svg .area-selection{fill:var(--selection-fill);stroke:var(--selected);stroke-dasharray:8 5;pointer-events:none}",
+      ".plan-svg .area-selection{fill:var(--selection-fill);stroke:var(--selected);stroke-width:2;stroke-dasharray:8 5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;pointer-events:none}",
     );
     expect(style).toContain(
-      ".plan-svg .area-selection.thread-room-selection{stroke-dasharray:none;stroke-linejoin:round;stroke-linecap:round}",
+      ".plan-svg .area-selection.thread-room-selection{stroke-dasharray:none;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}",
     );
     expect(style).toContain(
       "::selection{background:var(--text-selection);color:var(--ink)}",
@@ -2818,8 +2820,11 @@ describe("Mist Cream 2D viewer chrome and muted sky-teal selection", () => {
       );
     expect(highlights()).toHaveLength(1);
     const livingHighlight = highlights()[0];
-    expect(livingHighlight?.tagName).toBe("polygon");
-    expect(livingHighlight?.getAttribute("points")).toBe("0,0 20,0 20,20");
+    expect(livingHighlight?.tagName).toBe("path");
+    expect(livingHighlight?.getAttribute("points")).toBeNull();
+    const livingPath = livingHighlight?.getAttribute("d") ?? "";
+    expect(livingPath).toMatch(/^M .+ Q .+( L .+ Q .+)* Z$/);
+    expect(livingPath.match(/Q/g)).toHaveLength(3);
     expect(livingHighlight?.getAttribute("data-kind")).toBeNull();
     expect(livingHighlight?.getAttribute("data-id")).toBeNull();
     expect(livingHighlight?.getAttribute("data-name")).toBeNull();
@@ -2838,7 +2843,9 @@ describe("Mist Cream 2D viewer chrome and muted sky-teal selection", () => {
       .children.find((child) => child.getAttribute("data-filter") === "history")
       ?.dispatch("click");
     expect(highlights()).toHaveLength(1);
-    expect(highlights()[0]?.getAttribute("points")).toBe("30,0 40,0 40,10");
+    expect(highlights()[0]?.tagName).toBe("path");
+    expect(highlights()[0]?.getAttribute("d")).toContain("Q");
+    expect(highlights()[0]?.getAttribute("points")).toBeNull();
 
     const planThread: CommentThread = {
       ...(fixture.threads[0] as CommentThread),
@@ -2916,7 +2923,44 @@ describe("Mist Cream 2D viewer chrome and muted sky-teal selection", () => {
       .children.find((child) => child.getAttribute("data-filter") === "history")
       ?.dispatch("click");
     expect(highlights()).toHaveLength(1);
-    expect(highlights()[0]?.getAttribute("points")).toBe("0,0 40,0 40,30 0,30");
+    expect(highlights()[0]?.tagName).toBe("path");
+    expect(highlights()[0]?.getAttribute("d")?.match(/Q/g)).toHaveLength(4);
+    expect(highlights()[0]?.getAttribute("points")).toBeNull();
+  });
+
+  it("falls back to the cloned room polygon when the points attribute cannot be parsed", () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const livingId = fixture.entities[fixture.levelId]?.[0]?.id ?? "";
+    const browser = runViewerScript({
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const malformedRoom = new FakeSvgElement("polygon");
+    malformedRoom.setAttribute("data-kind", "room");
+    malformedRoom.setAttribute("data-id", livingId);
+    malformedRoom.setAttribute("data-name", "living");
+    malformedRoom.setAttribute("data-level-id", fixture.levelId);
+    malformedRoom.setAttribute("data-room-ids", livingId);
+    malformedRoom.setAttribute("data-theme-role", "floor-living");
+    malformedRoom.setAttribute("fill", "#e1e5e4");
+    malformedRoom.setAttribute("points", "0,0 nope 20,20");
+    browser.svg.appendChild(malformedRoom);
+    const overlay = browser.svg.children.find((child) =>
+      child.classList.contains("selection-overlay"),
+    );
+    expect(overlay).toBeTruthy();
+    if (!overlay) return;
+    cardFor(browser.getElement("drawer-body"), "thread-1")?.dispatch("click");
+    const highlights = overlay.children.filter((child) =>
+      child.classList.contains("thread-room-selection"),
+    );
+    expect(highlights).toHaveLength(1);
+    expect(highlights[0]?.tagName).toBe("polygon");
+    expect(highlights[0]?.getAttribute("points")).toBe("0,0 nope 20,20");
+    expect(highlights[0]?.getAttribute("data-kind")).toBeNull();
+    expect(highlights[0]?.getAttribute("fill")).toBeNull();
   });
 
   it("applies an unconditional muted sky-teal :focus-visible outline to interactive chrome controls", () => {
