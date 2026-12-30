@@ -948,8 +948,8 @@ describe("3D scene derivation", () => {
     expect(ground.framing.radiusCm).toBeGreaterThan(0);
 
     const upper = storey3d(referenceScene, "upper");
-    expect(upper.hasGeometry).toBe(false);
-    expect(upper.emptyNotice).not.toBeNull();
+    expect(upper.hasGeometry).toBe(true);
+    expect(upper.emptyNotice).toBeNull();
     expect(upper.framing.min.x).toBeLessThanOrEqual(430);
     expect(upper.framing.max.x).toBeGreaterThanOrEqual(520);
     expect(upper.framing.min.z).toBeLessThanOrEqual(-400);
@@ -975,6 +975,42 @@ describe("3D scene derivation", () => {
       emptyStorey.framing.max.z - emptyStorey.framing.min.z,
     ).toBeGreaterThan(0);
     expect(emptyStorey.framing.radiusCm).toBeGreaterThan(0);
+  });
+
+  it("adds floor finishes, net room area labels and authored objects and stairs to the reference diorama", async () => {
+    const plan = await referencePlan();
+    const scene = buildPlan3dScene(plan);
+    const ground = storey3d(scene, "ground");
+    expect(new Set(ground.floors.map((floor) => floor.finish))).toEqual(
+      new Set(["oak", "stone", "terracotta"]),
+    );
+    const living = storeyByName(plan, "ground").rooms.find(
+      (room) => room.name === "living",
+    );
+    expect(living).toBeDefined();
+    expect(ground.roomLabels).toContainEqual(
+      expect.objectContaining({
+        name: "living",
+        areaM2: (living?.netAreaCm2 ?? 0) / 10000,
+      }),
+    );
+    expect(ground.objects).toContainEqual(
+      expect.objectContaining({
+        name: "bed-1",
+        x: 160,
+        z: -680,
+        width: 200,
+        depth: 110,
+        rotation: 0,
+      }),
+    );
+    expect(ground.stairs).toEqual([
+      { x: 430, z: -400, width: 90, depth: 320, direction: "up", riseCm: 280 },
+    ]);
+    expect(storey3d(scene, "upper").stairs[0]).toMatchObject({
+      direction: "down",
+      riseCm: 280,
+    });
   });
 
   it("is deterministic, JSON-serializable, and skips degenerate walls safely", async () => {
@@ -1149,7 +1185,7 @@ describe("3D scene derivation", () => {
     expect(exteriorNormal(ground, "bottom-wall")).toEqual({ x: 0, z: 1 });
   });
 
-  it("cuts only camera-facing exterior segments to the 35 cm stub and leaves interior walls untouched", async () => {
+  it("cuts only camera-facing exterior segments to the 22 cm stub and leaves interior walls untouched", async () => {
     const resolved = await referencePlan();
     const ground = storey3d(buildPlan3dScene(resolved), "ground");
     const south = exteriorSegment(ground, "south");
@@ -1157,13 +1193,13 @@ describe("3D scene derivation", () => {
     const east = exteriorSegment(ground, "east");
     const west = exteriorSegment(ground, "west");
 
-    expect(exteriorCutawayStubHeightCm).toBe(35);
+    expect(exteriorCutawayStubHeightCm).toBe(22);
     const cutSouth = evaluateExteriorCutaway(
       ground.exteriorSegments,
       { x: 0, z: 1 },
       undefined,
     );
-    expect(cutSouth.stubHeightCm).toBe(35);
+    expect(cutSouth.stubHeightCm).toBe(22);
     expect(cutSouth.cutSegmentIds).toEqual([south.id]);
 
     expect(
@@ -1191,7 +1227,7 @@ describe("3D scene derivation", () => {
           cutIds.has(piece.exteriorSegmentId),
       ),
     ).toBe(true);
-    expect(southWallPieces.some((piece) => piece.bounds.max.y > 35)).toBe(true);
+    expect(southWallPieces.some((piece) => piece.bounds.max.y > 22)).toBe(true);
     expect(doorByName(ground, "front-entry").exteriorSegmentId).toBe(south.id);
     expect(windowByName(ground, "porch-front-window").exteriorSegmentId).toBe(
       south.id,
@@ -1219,7 +1255,7 @@ describe("3D scene derivation", () => {
         cameraDirectionAtAngle(corner.azimuth),
         null,
       );
-      expect(cut.stubHeightCm).toBe(35);
+      expect(cut.stubHeightCm).toBe(22);
       const cutIds = new Set(cut.cutSegmentIds);
       expect(cutIds.size).toBe(corner.facing.length);
       for (const name of corner.facing) {
@@ -1237,7 +1273,7 @@ describe("3D scene derivation", () => {
     const south = exteriorSegment(ground, "south");
     const previousCut: CutawayState = {
       cutSegmentIds: [south.id],
-      stubHeightCm: 35,
+      stubHeightCm: 22,
     };
 
     expect(

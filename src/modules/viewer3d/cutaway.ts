@@ -6,7 +6,7 @@ import type {
 } from "./model.js";
 
 /** Height of the remaining exterior wall stub for camera-facing cutaway segments (cm). */
-export const exteriorCutawayStubHeightCm = 35;
+export const exteriorCutawayStubHeightCm = 22;
 /** Uncut segments start cutting once they face the camera within this angle of their normal. */
 const exteriorCutawayEnterAngleDegrees = 55;
 /** Cut segments stay cut until the camera passes beyond this angle from their normal. */

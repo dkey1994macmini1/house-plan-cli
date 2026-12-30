@@ -75,6 +75,36 @@ export type Window3d = Readonly<{
   mullions: readonly AxisAlignedBox3d[];
 }>;
 
+export type FloorFinish = "oak" | "stone" | "terracotta";
+
+export type RoomLabel3d = Readonly<{
+  name: string;
+  areaM2: number;
+  x: number;
+  z: number;
+  width: number;
+}>;
+
+export type Object3d = Readonly<{
+  name: string;
+  label: string;
+  kind?: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  rotation: number;
+}>;
+
+export type Stair3d = Readonly<{
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  direction: "up" | "down";
+  riseCm: number;
+}>;
+
 export type FloorRectangle3d = Readonly<{
   id: string;
   /** Minimum world X of the rectangle (cm). */
@@ -84,6 +114,7 @@ export type FloorRectangle3d = Readonly<{
   width: number;
   depth: number;
   y: number;
+  finish: FloorFinish;
 }>;
 
 export type ExteriorWallSegment3d = Readonly<{
@@ -117,6 +148,10 @@ export type Storey3dScene = Readonly<{
   doors: readonly Door3d[];
   windows: readonly Window3d[];
   floors: readonly FloorRectangle3d[];
+  roomLabels: readonly RoomLabel3d[];
+  objects: readonly Object3d[];
+  stairs: readonly Stair3d[];
+  hasVoids: boolean;
   exteriorSegments: readonly ExteriorWallSegment3d[];
   framing: SceneFraming3d;
   hasGeometry: boolean;

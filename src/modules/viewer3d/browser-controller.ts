@@ -1,11 +1,7 @@
 import {
-  BoxGeometry,
   Color,
-  DirectionalLight,
   Group,
-  HemisphereLight,
-  Mesh,
-  MeshStandardMaterial,
+  PCFShadowMap,
   PerspectiveCamera,
   Scene,
   Vector3,
@@ -16,17 +12,10 @@ import {
   evaluateExteriorCutaway,
   exteriorCutawayStubHeightCm,
 } from "./cutaway.js";
-import type {
-  AxisAlignedBox3d,
-  CutawayState,
-  Door3d,
-  FloorRectangle3d,
-  Storey3dScene,
-  WallPiece3d,
-  Window3d,
-} from "./model.js";
+import { createDiorama, type Viewer3dTheme } from "./diorama.js";
+import type { CutawayState, Storey3dScene } from "./model.js";
 
-export type Viewer3dTheme = "light" | "dark";
+export type WallMode = "cutaway" | "section" | "full";
 
 export type Viewer3dRuntimeOptions = Readonly<{
   container: HTMLElement;
@@ -36,88 +25,10 @@ export type Viewer3dRuntimeOptions = Readonly<{
 export type Viewer3dRuntime = Readonly<{
   setStorey: (storey: Storey3dScene) => void;
   setTheme: (theme: Viewer3dTheme) => void;
-  setCutaway: (enabled: boolean) => void;
+  setWallMode: (mode: WallMode) => void;
+  rotateQuarterTurn: () => void;
   zoomBy: (factor: number) => void;
   resetView: () => void;
-}>;
-
-type Viewer3dPalette = Readonly<{
-  background: number;
-  floor: number;
-  exteriorWall: number;
-  interiorWall: number;
-  door: number;
-  windowFrame: number;
-  glass: number;
-  glassOpacity: number;
-  skyLight: number;
-  groundLight: number;
-  directionalLight: number;
-}>;
-
-const palettes: Readonly<Record<Viewer3dTheme, Viewer3dPalette>> = {
-  light: {
-    background: 0xf7f5f2,
-    floor: 0xe8e2d8,
-    exteriorWall: 0xf5f2ec,
-    interiorWall: 0xe6e1d8,
-    door: 0xb07a4b,
-    windowFrame: 0x4b5560,
-    glass: 0x8fb8d8,
-    glassOpacity: 0.42,
-    skyLight: 0xffffff,
-    groundLight: 0xcfc8bd,
-    directionalLight: 0xffffff,
-  },
-  dark: {
-    background: 0x1b1d21,
-    floor: 0x2b3038,
-    exteriorWall: 0x545b66,
-    interiorWall: 0x3c4148,
-    door: 0x989c9f,
-    windowFrame: 0x4c5055,
-    glass: 0x7c9dac,
-    glassOpacity: 0.5,
-    skyLight: 0xdfe3ea,
-    groundLight: 0x24262b,
-    directionalLight: 0xd8dce4,
-  },
-};
-
-type CuttableMesh = {
-  segmentId: string;
-  mesh: Mesh;
-  xSize: number;
-  zSize: number;
-  centerX: number;
-  centerZ: number;
-  yMin: number;
-  yMax: number;
-};
-
-type Viewer3dMaterials = Readonly<{
-  floor: MeshStandardMaterial;
-  exteriorWall: MeshStandardMaterial;
-  interiorWall: MeshStandardMaterial;
-  door: MeshStandardMaterial;
-  windowFrame: MeshStandardMaterial;
-  glass: MeshStandardMaterial;
-}>;
-
-type Viewer3dLighting = Readonly<{
-  hemisphere: HemisphereLight;
-  directional: DirectionalLight;
-}>;
-
-type StoreyGeometry = Readonly<{
-  rebuild: (storey: Storey3dScene) => void;
-  cutEntries: () => readonly CuttableMesh[];
-}>;
-
-type CutawayController = Readonly<{
-  setEnabled: (enabled: boolean) => void;
-  update: () => void;
-  resetForStorey: () => void;
 }>;
 
 type CameraViewController = Readonly<{
@@ -129,12 +40,11 @@ type CameraViewController = Readonly<{
   handleResize: () => void;
 }>;
 
-const floorSlabThicknessCm = 4;
 const fallbackFramingRadiusCm = 400;
-const fallbackFramingCenter = Object.freeze({ x: 0, y: 135, z: 0 });
+const fallbackFramingCenter = Object.freeze({ x: 0, y: 85, z: 0 });
 const cameraFovDegrees = 45;
 const defaultAzimuthDegrees = 45;
-const defaultElevationDegrees = 38;
+const defaultElevationDegrees = 58;
 // Clamp camera tilt between overhead and a low angle above the floor so orbiting never flips.
 const minPolarAngleRadians = 0.03;
 const maxPolarAngleRadians = (84 * Math.PI) / 180;
@@ -157,7 +67,7 @@ const framingCenterOf = (storey: Storey3dScene | null): Vector3 => {
     Number.isFinite(center.y) &&
     Number.isFinite(center.z)
   ) {
-    return new Vector3(center.x, center.y, center.z);
+    return new Vector3(center.x, center.y * 0.2, center.z);
   }
   return new Vector3(
     fallbackFramingCenter.x,
@@ -181,7 +91,7 @@ const fitDistance = (radiusCm: number, aspect: number): number => {
   const safeAspect = finitePositive(aspect) ? aspect : 1;
   const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * safeAspect);
   const limitingFov = Math.min(verticalFov, horizontalFov);
-  return (radiusCm / Math.sin(limitingFov / 2)) * 1.08;
+  return (radiusCm / Math.sin(limitingFov / 2)) * 1.1;
 };
 
 const webGLContext = (
@@ -189,7 +99,7 @@ const webGLContext = (
 ): WebGL2RenderingContext | WebGLRenderingContext | null => {
   if (typeof canvas.getContext !== "function") return null;
   try {
-    return canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    return canvas.getContext("webgl2", { antialias: true, alpha: false });
   } catch {
     return null;
   }
@@ -210,6 +120,10 @@ const createRenderer = (
 ): WebGLRenderer => {
   const renderer = new WebGLRenderer({ canvas, context, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // Three.js r188 folds soft filtering into PCFShadowMap.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
   return renderer;
 };
 
@@ -224,29 +138,6 @@ const createSceneRig = (): Readonly<{
   const camera = new PerspectiveCamera(cameraFovDegrees, 1, 1, 100000);
   return { scene, backgroundColor, camera };
 };
-
-const createLighting = (scene: Scene): Viewer3dLighting => {
-  const hemisphere = new HemisphereLight(0xffffff, 0x888888, 2.2);
-  const directional = new DirectionalLight(0xffffff, 2.2);
-  directional.position.set(600, 1000, 500);
-  scene.add(hemisphere);
-  scene.add(directional);
-  return { hemisphere, directional };
-};
-
-const createMaterials = (): Viewer3dMaterials => ({
-  floor: new MeshStandardMaterial({ roughness: 0.95, metalness: 0 }),
-  exteriorWall: new MeshStandardMaterial({ roughness: 0.9, metalness: 0 }),
-  interiorWall: new MeshStandardMaterial({ roughness: 0.9, metalness: 0 }),
-  door: new MeshStandardMaterial({ roughness: 0.75, metalness: 0 }),
-  windowFrame: new MeshStandardMaterial({ roughness: 0.8, metalness: 0 }),
-  glass: new MeshStandardMaterial({
-    roughness: 0.15,
-    metalness: 0,
-    transparent: true,
-    opacity: 0.42,
-  }),
-});
 
 const createOrbitControls = (
   camera: PerspectiveCamera,
@@ -268,197 +159,81 @@ const createOrbitControls = (
   return controls;
 };
 
-const createStoreyGeometry = (
-  storeyGroup: Group,
-  unitBox: BoxGeometry,
-  materials: Viewer3dMaterials,
-): StoreyGeometry => {
-  let cutEntries: CuttableMesh[] = [];
+const ease = (progress: number): number => progress ** 2 * (3 - 2 * progress);
 
-  const addBox = (
-    bounds: AxisAlignedBox3d,
-    material: MeshStandardMaterial,
-    segmentId: string | null,
+type Motion = Readonly<{ from: number; to: number; start: number }>;
+
+const motionProgress = (
+  motion: Motion,
+  time: number,
+  duration: number,
+): number =>
+  duration === 0
+    ? 1
+    : Math.max(0, Math.min(1, (time - motion.start) / duration));
+
+const interpolate = (motion: Motion, progress: number): number =>
+  motion.from + (motion.to - motion.from) * ease(progress);
+
+const wallTransitionMs = 200;
+const orbitTransitionMs = 480;
+const sectionHeightCm = 120;
+
+const createWallMotion = () => {
+  const limits = new Map<string | null, Motion>();
+  let previous: CutawayState | null = null;
+
+  const aim = (
+    storey: Storey3dScene,
+    mode: WallMode,
+    offset: Vector3,
+    now: number,
+    duration: number,
+    immediate: boolean,
   ): void => {
-    const width = bounds.max.x - bounds.min.x;
-    const height = bounds.max.y - bounds.min.y;
-    const depth = bounds.max.z - bounds.min.z;
-    if (!(width > 0) || !(height > 0) || !(depth > 0)) return;
-    const centerX = (bounds.min.x + bounds.max.x) / 2;
-    const centerY = (bounds.min.y + bounds.max.y) / 2;
-    const centerZ = (bounds.min.z + bounds.max.z) / 2;
-    const mesh = new Mesh(unitBox, material);
-    mesh.scale.set(width, height, depth);
-    mesh.position.set(centerX, centerY, centerZ);
-    storeyGroup.add(mesh);
-    if (segmentId !== null)
-      cutEntries.push({
-        segmentId,
-        mesh,
-        xSize: width,
-        zSize: depth,
-        centerX,
-        centerZ,
-        yMin: bounds.min.y,
-        yMax: bounds.max.y,
-      });
-  };
-
-  const addFloor = (rect: FloorRectangle3d): void => {
-    if (!(rect.width > 0) || !(rect.depth > 0)) return;
-    const mesh = new Mesh(unitBox, materials.floor);
-    mesh.scale.set(rect.width, floorSlabThicknessCm, rect.depth);
-    mesh.position.set(
-      rect.x + rect.width / 2,
-      rect.y - floorSlabThicknessCm / 2,
-      rect.z + rect.depth / 2,
-    );
-    storeyGroup.add(mesh);
-  };
-
-  const addWallPiece = (piece: WallPiece3d): void => {
-    const material =
-      piece.wallKind === "exterior"
-        ? materials.exteriorWall
-        : materials.interiorWall;
-    addBox(piece.bounds, material, piece.exteriorSegmentId);
-  };
-
-  const addDoor = (door: Door3d): void => {
-    for (const leaf of door.leaves)
-      addBox(leaf.bounds, materials.door, door.exteriorSegmentId);
-  };
-
-  const addWindow = (window: Window3d): void => {
-    for (const frame of window.frame)
-      addBox(frame, materials.windowFrame, window.exteriorSegmentId);
-    addBox(window.pane, materials.glass, window.exteriorSegmentId);
-    for (const mullion of window.mullions)
-      addBox(mullion, materials.windowFrame, window.exteriorSegmentId);
-  };
-
-  const clear = (): void => {
-    while (storeyGroup.children.length > 0) {
-      const child = storeyGroup.children[0];
-      if (child === undefined) break;
-      storeyGroup.remove(child);
+    previous =
+      mode === "cutaway"
+        ? evaluateExteriorCutaway(storey.exteriorSegments, offset, previous)
+        : null;
+    const facing = new Set(previous?.cutSegmentIds);
+    const fullHeight = storey.framing.max.y;
+    const segmentIds = [null, ...storey.exteriorSegments.map(({ id }) => id)];
+    for (const id of segmentIds) {
+      const current = limits.get(id);
+      const target =
+        mode === "section"
+          ? sectionHeightCm
+          : id !== null && facing.has(id)
+            ? exteriorCutawayStubHeightCm
+            : fullHeight;
+      if (!immediate && current?.to === target) continue;
+      const from =
+        immediate || !current
+          ? target
+          : interpolate(current, motionProgress(current, now, duration));
+      limits.set(id, { from, to: target, start: now });
     }
   };
 
-  const rebuild = (storey: Storey3dScene): void => {
-    clear();
-    cutEntries = [];
-    for (const floor of storey.floors) addFloor(floor);
-    for (const piece of storey.wallPieces) addWallPiece(piece);
-    for (const door of storey.doors) addDoor(door);
-    for (const window of storey.windows) addWindow(window);
+  const height = (id: string | null, now: number, duration: number): number => {
+    const motion = limits.get(id) ?? limits.get(null);
+    return motion
+      ? interpolate(motion, motionProgress(motion, now, duration))
+      : Infinity;
   };
 
-  return { rebuild, cutEntries: () => cutEntries };
-};
-
-const createThemeController = (
-  backgroundColor: Color,
-  materials: Viewer3dMaterials,
-  lighting: Viewer3dLighting,
-  renderFrame: () => void,
-): Readonly<{ setTheme: (theme: Viewer3dTheme) => void }> => {
-  const applyTheme = (theme: Viewer3dTheme): void => {
-    const palette = palettes[theme];
-    backgroundColor.setHex(palette.background);
-    materials.floor.color.setHex(palette.floor);
-    materials.exteriorWall.color.setHex(palette.exteriorWall);
-    materials.interiorWall.color.setHex(palette.interiorWall);
-    materials.door.color.setHex(palette.door);
-    materials.windowFrame.color.setHex(palette.windowFrame);
-    materials.glass.color.setHex(palette.glass);
-    materials.glass.opacity = palette.glassOpacity;
-    lighting.hemisphere.color.setHex(palette.skyLight);
-    lighting.hemisphere.groundColor.setHex(palette.groundLight);
-    lighting.directional.color.setHex(palette.directionalLight);
-  };
-
-  const setTheme = (theme: Viewer3dTheme): void => {
-    if (theme !== "light" && theme !== "dark") return;
-    applyTheme(theme);
-    renderFrame();
-  };
-
-  applyTheme("light");
-  return { setTheme };
-};
-
-const setMeshCut = (entry: CuttableMesh, cut: boolean): void => {
-  const top = cut
-    ? Math.min(entry.yMax, exteriorCutawayStubHeightCm)
-    : entry.yMax;
-  const visible = top > entry.yMin;
-  entry.mesh.visible = visible;
-  if (!visible) return;
-  const height = Math.max(0.1, top - entry.yMin);
-  entry.mesh.scale.set(entry.xSize, height, entry.zSize);
-  entry.mesh.position.set(
-    entry.centerX,
-    entry.yMin + height / 2,
-    entry.centerZ,
-  );
-};
-
-const createCutawayController = (
-  getStorey: () => Storey3dScene | null,
-  geometry: StoreyGeometry,
-  camera: PerspectiveCamera,
-  controls: OrbitControls,
-  renderFrame: () => void,
-): CutawayController => {
-  let enabled = false;
-  let previousState: CutawayState | null = null;
-  let currentKey = "";
-
-  const applyCutSet = (cutSegmentIds: readonly string[]): void => {
-    const cut = new Set(cutSegmentIds);
-    for (const entry of geometry.cutEntries())
-      setMeshCut(entry, cut.has(entry.segmentId));
-  };
-
-  const update = (): void => {
-    const storey = getStorey();
-    if (!enabled || storey === null) return;
-    const direction = {
-      x: camera.position.x - controls.target.x,
-      z: camera.position.z - controls.target.z,
-    };
-    const next = evaluateExteriorCutaway(
-      storey.exteriorSegments,
-      direction,
-      previousState,
+  const moving = (now: number, duration: number): boolean =>
+    [...limits.values()].some(
+      (motion) =>
+        motion.from !== motion.to && motionProgress(motion, now, duration) < 1,
     );
-    previousState = next;
-    const key = next.cutSegmentIds.join("|");
-    if (key === currentKey) return;
-    currentKey = key;
-    applyCutSet(next.cutSegmentIds);
+
+  const reset = (): void => {
+    previous = null;
+    limits.clear();
   };
 
-  const resetForStorey = (): void => {
-    previousState = null;
-    currentKey = "";
-  };
-
-  const setEnabled = (nextEnabled: boolean): void => {
-    enabled = nextEnabled === true;
-    if (!enabled) {
-      previousState = null;
-      currentKey = "";
-      applyCutSet([]);
-      renderFrame();
-      return;
-    }
-    update();
-    renderFrame();
-  };
-
-  return { setEnabled, update, resetForStorey };
+  return { aim, height, moving, reset };
 };
 
 const resizeDimension = (canvasSize: number, containerSize: number): number =>
@@ -565,25 +340,76 @@ export const createViewer3dRuntime = (
 
   const renderer = createRenderer(canvas, context);
   const { scene, backgroundColor, camera } = createSceneRig();
-  const lighting = createLighting(scene);
-  const materials = createMaterials();
-  const unitBox = new BoxGeometry(1, 1, 1);
   const storeyGroup = new Group();
   scene.add(storeyGroup);
-  const geometry = createStoreyGeometry(storeyGroup, unitBox, materials);
+  const diorama = createDiorama(scene, storeyGroup, backgroundColor);
   const controls = createOrbitControls(camera, canvas);
-  const renderFrame = (): void => {
-    renderer.render(scene, camera);
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const wallMotion = createWallMotion();
+  const up = new Vector3(0, 1, 0);
+  const offset = new Vector3();
+  let currentStorey: Storey3dScene | null = null;
+  let wallMode: WallMode = "cutaway";
+  let orbit: Motion | null = null;
+  let orbitAngle = 0;
+  let framePending = false;
+  let wallsNeedUpdate = false;
+
+  const durationFor = (duration: number): number =>
+    reducedMotion.matches ? 0 : duration;
+
+  const refreshWallTargets = (now: number, immediate = false): void => {
+    if (!currentStorey) return;
+    offset.copy(camera.position).sub(controls.target);
+    wallMotion.aim(
+      currentStorey,
+      wallMode,
+      offset,
+      now,
+      durationFor(wallTransitionMs),
+      immediate,
+    );
+    diorama.orientLabels(offset.z);
+    wallsNeedUpdate = true;
   };
 
-  let currentStorey: Storey3dScene | null = null;
-  const cutaway = createCutawayController(
-    () => currentStorey,
-    geometry,
-    camera,
-    controls,
-    renderFrame,
-  );
+  const advanceOrbit = (time: number): void => {
+    if (!orbit) return;
+    const progress = motionProgress(
+      orbit,
+      time,
+      durationFor(orbitTransitionMs),
+    );
+    const angle = interpolate(orbit, progress);
+    offset
+      .copy(camera.position)
+      .sub(controls.target)
+      .applyAxisAngle(up, angle - orbitAngle);
+    orbitAngle = angle;
+    camera.position.copy(controls.target).add(offset);
+    controls.update();
+    if (progress === 1) orbit = null;
+  };
+
+  const renderFrame = (time: number): void => {
+    advanceOrbit(time);
+    const duration = durationFor(wallTransitionMs);
+    if (wallsNeedUpdate) {
+      diorama.setWallHeights((id) => wallMotion.height(id, time, duration));
+      renderer.shadowMap.needsUpdate = true;
+      wallsNeedUpdate = wallMotion.moving(time, duration);
+    }
+    renderer.render(scene, camera);
+    framePending = false;
+    if (wallsNeedUpdate || orbit) requestFrame();
+  };
+
+  const requestFrame = (): void => {
+    if (framePending) return;
+    framePending = true;
+    window.requestAnimationFrame(renderFrame);
+  };
+
   const cameraView = createCameraViewController(
     canvas,
     container,
@@ -592,29 +418,40 @@ export const createViewer3dRuntime = (
     controls,
     () => currentStorey,
     options.onZoomChange,
-    renderFrame,
+    requestFrame,
   );
-  const theme = createThemeController(
-    backgroundColor,
-    materials,
-    lighting,
-    renderFrame,
-  );
-
-  const handleCameraChange = (): void => {
+  controls.addEventListener("change", () => {
     clampAboveFloor(camera, controls);
-    cutaway.update();
-    renderFrame();
+    refreshWallTargets(performance.now());
+    requestFrame();
     cameraView.notifyZoom(false);
-  };
-  controls.addEventListener("change", handleCameraChange);
+  });
+  controls.addEventListener("start", () => {
+    orbit = null;
+  });
 
   const setStorey = (storey: Storey3dScene): void => {
+    orbit = null;
     currentStorey = storey;
-    cutaway.resetForStorey();
-    geometry.rebuild(storey);
+    wallMotion.reset();
+    diorama.rebuild(storey);
     cameraView.setHomeView();
-    cutaway.update();
+    refreshWallTargets(performance.now(), true);
+    requestFrame();
+  };
+
+  const setWallMode = (mode: WallMode): void => {
+    if (wallMode === mode) return;
+    wallMode = mode;
+    refreshWallTargets(performance.now());
+    requestFrame();
+  };
+
+  const rotateQuarterTurn = (): void => {
+    const remaining = orbit ? orbit.to - orbitAngle : 0;
+    orbitAngle = 0;
+    orbit = { from: 0, to: remaining - Math.PI / 2, start: performance.now() };
+    requestFrame();
   };
 
   window.addEventListener("resize", cameraView.handleResize);
@@ -626,9 +463,16 @@ export const createViewer3dRuntime = (
 
   return {
     setStorey,
-    setTheme: theme.setTheme,
-    setCutaway: cutaway.setEnabled,
+    setWallMode,
+    rotateQuarterTurn,
+    setTheme(theme) {
+      diorama.setTheme(theme);
+      requestFrame();
+    },
     zoomBy: cameraView.zoomBy,
-    resetView: cameraView.resetView,
+    resetView() {
+      orbit = null;
+      cameraView.resetView();
+    },
   };
 };

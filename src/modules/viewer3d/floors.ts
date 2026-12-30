@@ -8,7 +8,8 @@ import {
   type Void,
 } from "../plan/index.js";
 import { type PlanRect, roundCm } from "./coordinates.js";
-import type { FloorRectangle3d } from "./model.js";
+import { roomFloorFinish } from "./diorama-content.js";
+import type { FloorFinish, FloorRectangle3d } from "./model.js";
 
 type FloorRegion = Data.TaggedEnum<{
   Rooms: {
@@ -199,6 +200,7 @@ const cellIsFloor = (
 const floorRectangleFromCell = (
   index: number,
   cell: GridCell,
+  finish: FloorFinish,
 ): FloorRectangle3d => ({
   id: `floor:${index}`,
   x: roundCm(cell.xMin),
@@ -206,6 +208,7 @@ const floorRectangleFromCell = (
   width: roundCm(cell.xMax - cell.xMin),
   depth: roundCm(cell.yMax - cell.yMin),
   y: 0,
+  finish,
 });
 
 export const deriveFloorRectangles = (
@@ -217,6 +220,11 @@ export const deriveFloorRectangles = (
       const { xs, ys } = gridCoordinates(storey, region);
       return gridCells(xs, ys)
         .filter((cell) => cellIsFloor(region, storey.voids, cell))
-        .map((cell, index) => floorRectangleFromCell(index, cell));
+        .map((cell, index) => {
+          const room = storey.rooms.find((room) =>
+            pointInsideRoom(room, cellCenter(cell)),
+          );
+          return floorRectangleFromCell(index, cell, roomFloorFinish(room));
+        });
     },
   });

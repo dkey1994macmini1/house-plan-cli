@@ -251,7 +251,7 @@ describe("render --format html CLI", () => {
     expect(html.match(/class="level-view"/g)).toHaveLength(2);
     expect(html).toContain('id="view-2d"');
     expect(html).toContain('id="view-3d"');
-    expect(html).toMatch(/id="cutaway-toggle"[^>]*hidden/);
+    expect(html).toMatch(/id="wall-modes"[^>]*hidden/);
     expect(html).toContain('id="viewer-3d"');
     expect(html).toContain('"scene3d"');
     expect(html).toContain('"wallPieces"');

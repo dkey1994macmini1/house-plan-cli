@@ -94,6 +94,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .level-view[hidden]{display:none}
 .stage.inspector-closed .level-view{padding-right:32px}
 .viewer-3d{position:absolute;inset:0;padding:24px calc(var(--inspector-width, 348px) + 42px) 72px 32px}
+.viewer-3d{background:#f4efe4}
 .viewer-3d[hidden]{display:none}
 .stage.inspector-closed .viewer-3d{padding-right:32px}
 .viewer-3d-canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none;cursor:grab}
@@ -136,7 +137,9 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .mode-group{display:flex;gap:2px;background:rgba(29,29,31,0.05);border-radius:999px;padding:2px}
 .mode-btn{padding:4px 10px;font-size:11.5px}
 .mode-btn.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
-.dock-btn[hidden]{display:none}
+.dock-btn[hidden],.mode-group[hidden]{display:none}
+.wall-modes{white-space:nowrap}
+#orbit-quarter{font-size:17px;line-height:1;padding-inline:8px}
 .theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:6px}
 .theme-toggle svg{width:16px;height:16px;display:block}
 .theme-toggle svg[hidden]{display:none}
@@ -350,6 +353,7 @@ const darkChromeRules: readonly string[] = [
   ".level-pills .pill.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
   ".mode-group{background:var(--hover-tint)}",
   ".mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
+  ".viewer-3d{background:#1d222b}",
   ".viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}",
   ".dock{box-shadow:0 8px 30px var(--shadow)}",
   ".inspector{background:var(--glass);box-shadow:0 12px 40px var(--shadow)}",
@@ -463,7 +467,7 @@ const viewerCoreScript = `
     filter: "active",
     viewMode: "2d",
     zoom3dPercent: 100,
-    cutawayEnabled: false,
+    wallMode: "cutaway",
     activeLevelId: state.levels && state.levels.length ? state.levels[0].id : null,
     activeThreadId: null,
     threads: Array.isArray(state.threads) ? state.threads.slice() : [],
@@ -2478,8 +2482,14 @@ const viewerInitScript = `  function updateLevelSummary(){
     var view3d = document.getElementById("view-3d");
     if (view2d) view2d.addEventListener("click", function(){ setViewMode("2d"); });
     if (view3d) view3d.addEventListener("click", function(){ setViewMode("3d"); });
-    var cutawayToggle = document.getElementById("cutaway-toggle");
-    if (cutawayToggle) cutawayToggle.addEventListener("click", toggleCutaway);
+    ["cutaway", "section", "full"].forEach(function(mode){
+      var button = document.getElementById("walls-" + mode);
+      if (button) button.addEventListener("click", function(){ setWallMode(mode); });
+    });
+    var orbitQuarter = document.getElementById("orbit-quarter");
+    if (orbitQuarter) orbitQuarter.addEventListener("click", function(){
+      if (viewer3dRuntime) viewer3dRuntime.rotateQuarterTurn();
+    });
     if (zoomIn) zoomIn.addEventListener("click", function(){
       if (app.viewMode === "3d") { zoomViewer3dBy(0.85); return; }
       zoomBy(0.85);
@@ -2653,10 +2663,10 @@ const viewer3dScript = (
     if (viewer3dRuntime && typeof viewer3dRuntime.resetView === "function") viewer3dRuntime.resetView();
   }
 
-  function toggleCutaway(){
-    app.cutawayEnabled = !app.cutawayEnabled;
+  function setWallMode(mode){
+    app.wallMode = mode;
     updateViewModeControls();
-    if (viewer3dRuntime && typeof viewer3dRuntime.setCutaway === "function") viewer3dRuntime.setCutaway(app.cutawayEnabled === true);
+    if (viewer3dRuntime) viewer3dRuntime.setWallMode(mode);
   }
 
   function applyViewer3dTheme(){
@@ -2666,7 +2676,6 @@ const viewer3dScript = (
   function updateViewModeControls(){
     var view2d = document.getElementById("view-2d");
     var view3d = document.getElementById("view-3d");
-    var cutaway = document.getElementById("cutaway-toggle");
     var is3d = app.viewMode === "3d";
     if (view2d) {
       view2d.setAttribute("aria-pressed", is3d ? "false" : "true");
@@ -2676,10 +2685,15 @@ const viewer3dScript = (
       view3d.setAttribute("aria-pressed", is3d ? "true" : "false");
       if (view3d.classList) view3d.classList.toggle("active", is3d);
     }
-    if (cutaway) {
-      setNodeHidden(cutaway, !is3d);
-      cutaway.setAttribute("aria-pressed", app.cutawayEnabled ? "true" : "false");
-    }
+    setNodeHidden(document.getElementById("wall-modes"), !is3d);
+    setNodeHidden(document.getElementById("orbit-quarter"), !is3d);
+    ["cutaway", "section", "full"].forEach(function(mode){
+      var button = document.getElementById("walls-" + mode);
+      if (!button) return;
+      var active = app.wallMode === mode;
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+      if (button.classList) button.classList.toggle("active", active);
+    });
   }
 
   function loadViewer3dFactory(){
@@ -2733,9 +2747,9 @@ const viewer3dScript = (
       setViewer3dNotice("No 3D scene is available for this level.");
       return;
     }
-    runtime.setStorey(storey);
     runtime.setTheme(resolvedTheme());
-    runtime.setCutaway(app.cutawayEnabled === true);
+    runtime.setWallMode(app.wallMode);
+    runtime.setStorey(storey);
     if (storey.hasGeometry === false || storey.emptyNotice) {
       setViewer3dNotice(storey.emptyNotice || "This storey has no walls or rooms to display in 3D.");
     } else {
@@ -2931,8 +2945,13 @@ ${versionsPopoverMarkup}
 <span id="zoom-readout" class="zoom-val">100%</span>
 <button id="zoom-in" type="button" class="dock-btn" aria-label="Zoom in">+</button>
 <button id="zoom-reset" type="button" class="dock-btn">Reset</button>
+<button id="orbit-quarter" type="button" class="dock-btn" aria-label="Rotate 90 degrees clockwise" title="Rotate 90 degrees clockwise" hidden>↻</button>
 </div>
-<button id="cutaway-toggle" type="button" class="dock-btn" aria-pressed="false" aria-label="Toggle exterior wall cutaway" hidden>Cutaway</button>
+<div id="wall-modes" class="mode-group wall-modes" role="group" aria-label="Wall visibility" hidden>
+<button id="walls-cutaway" type="button" class="dock-btn mode-btn active" aria-pressed="true">Cutaway</button>
+<button id="walls-section" type="button" class="dock-btn mode-btn" aria-pressed="false">Section 120cm</button>
+<button id="walls-full" type="button" class="dock-btn mode-btn" aria-pressed="false">Full</button>
+</div>
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
 <div class="div"></div>

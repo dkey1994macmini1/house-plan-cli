@@ -4,6 +4,11 @@ import {
   type ResolvedStorey,
 } from "../plan/index.js";
 import { roundCm } from "./coordinates.js";
+import {
+  dioramaObjects,
+  dioramaStairs,
+  roomLabels,
+} from "./diorama-content.js";
 import { deriveExteriorSegments } from "./exterior.js";
 import { deriveFloorRectangles } from "./floors.js";
 import type { Plan3dScene, SceneFraming3d, Storey3dScene } from "./model.js";
@@ -14,6 +19,8 @@ const storeyFraming = (
   storey: ResolvedStorey,
   levelWallHeightCm: number | undefined,
   wallPieces: Storey3dScene["wallPieces"],
+  objects: Storey3dScene["objects"],
+  stairs: Storey3dScene["stairs"],
 ): SceneFraming3d => {
   const framingHeightCm =
     levelWallHeightCm !== undefined &&
@@ -37,11 +44,21 @@ const storeyFraming = (
         { x: x + width, y: 0, z: -(y + height) },
       ];
     }),
-    ...storey.stairs.flatMap((stair) => {
-      const { x, y, width, height } = stair.bounds;
+    ...stairs.flatMap((stair) => [
+      { x: stair.x, y: 0, z: stair.z },
+      {
+        x: stair.x + stair.width,
+        y: stair.direction === "up" ? stair.riseCm : 0,
+        z: stair.z + stair.depth,
+      },
+    ]),
+    ...objects.flatMap((object) => {
+      const sideways = object.rotation % 180 !== 0;
+      const halfWidth = (sideways ? object.depth : object.width) / 2;
+      const halfDepth = (sideways ? object.width : object.depth) / 2;
       return [
-        { x, y: 0, z: -y },
-        { x: x + width, y: 0, z: -(y + height) },
+        { x: object.x - halfWidth, y: 0, z: object.z - halfDepth },
+        { x: object.x + halfWidth, y: 0, z: object.z + halfDepth },
       ];
     }),
   ].filter(
@@ -99,12 +116,22 @@ const buildStorey3dScene = (
   );
   const floors = deriveFloorRectangles(storey);
   const exteriorSegments = deriveExteriorSegments(storey);
-  const framing = storeyFraming(storey, levelWallHeightCm, wallPieces);
+  const objects = dioramaObjects(storey);
+  const stairs = dioramaStairs(plan, storey);
+  const framing = storeyFraming(
+    storey,
+    levelWallHeightCm,
+    wallPieces,
+    objects,
+    stairs,
+  );
   const hasGeometry =
     wallPieces.length > 0 ||
     doors.length > 0 ||
     windows.length > 0 ||
-    floors.length > 0;
+    floors.length > 0 ||
+    objects.length > 0 ||
+    stairs.length > 0;
   return {
     storeyId: storey.id,
     levelId: storey.levelId,
@@ -114,6 +141,10 @@ const buildStorey3dScene = (
     doors,
     windows,
     floors,
+    roomLabels: roomLabels(storey),
+    objects,
+    stairs,
+    hasVoids: storey.voids.length > 0,
     exteriorSegments,
     framing,
     hasGeometry,

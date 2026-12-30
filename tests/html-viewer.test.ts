@@ -420,7 +420,11 @@ const runViewerScript = (
     "zoom-reset",
     "view-2d",
     "view-3d",
-    "cutaway-toggle",
+    "wall-modes",
+    "walls-cutaway",
+    "walls-section",
+    "walls-full",
+    "orbit-quarter",
     "viewer-3d",
     "viewer-3d-notice",
     "level-pill",
@@ -497,9 +501,8 @@ const runViewerScript = (
   const view3dElement = elements.get("view-3d");
   view3dElement?.setAttribute("class", "dock-btn mode-btn");
   view3dElement?.setAttribute("aria-pressed", "false");
-  const cutawayElement = elements.get("cutaway-toggle");
-  cutawayElement?.setAttribute("aria-pressed", "false");
-  cutawayElement?.setAttribute("hidden", "");
+  elements.get("wall-modes")?.setAttribute("hidden", "");
+  elements.get("orbit-quarter")?.setAttribute("hidden", "");
   const viewer3dElement = elements.get("viewer-3d");
   viewer3dElement?.setAttribute("hidden", "");
   const viewer3dNoticeElement = elements.get("viewer-3d-notice");
@@ -6449,7 +6452,7 @@ describe("3D viewer HTML shell", () => {
     >;
   };
 
-  it("renders the 2D/3D toggle, hidden cutaway toggle, 3D container and scene3d state", () => {
+  it("renders the 2D/3D toggle, hidden wall modes and orbit button, 3D container and scene3d state", () => {
     const plan = twoStoreyPlan();
     const html = renderHtmlDocument({
       plan,
@@ -6472,9 +6475,11 @@ describe("3D viewer HTML shell", () => {
     expect(dock).toContain(
       'id="view-3d" type="button" class="dock-btn mode-btn" aria-pressed="false"',
     );
-    expect(dock).toContain('id="cutaway-toggle"');
-    expect(dock).toMatch(/id="cutaway-toggle"[^>]*hidden/);
-    expect(dock).toContain('aria-label="Toggle exterior wall cutaway"');
+    expect(dock).toMatch(/id="wall-modes"[^>]*hidden/);
+    expect(dock).toMatch(/id="orbit-quarter"[^>]*hidden/);
+    expect(dock).toMatch(/id="walls-cutaway"[^>]*aria-pressed="true"/);
+    expect(dock).toContain(">Section 120cm</button>");
+    expect(dock).toContain(">Full</button>");
     expect(dock).toContain(">Cutaway</button>");
     expect(html).toContain('id="viewer-3d"');
     expect(html).toMatch(/id="viewer-3d"[^>]*hidden/);
@@ -6561,7 +6566,8 @@ type Viewer3dStubCalls = {
   containers: unknown[];
   setStorey: unknown[];
   setTheme: string[];
-  setCutaway: boolean[];
+  setWallMode: string[];
+  rotateQuarterTurn: number;
   zoomBy: number[];
   resetView: number;
   onZoomChange?: (zoomPercent: number) => void;
@@ -6572,7 +6578,8 @@ const makeViewer3dStub = () => {
     containers: [],
     setStorey: [],
     setTheme: [],
-    setCutaway: [],
+    setWallMode: [],
+    rotateQuarterTurn: 0,
     zoomBy: [],
     resetView: 0,
   };
@@ -6590,8 +6597,11 @@ const makeViewer3dStub = () => {
         setTheme(theme: string) {
           calls.setTheme.push(theme);
         },
-        setCutaway(enabled: boolean) {
-          calls.setCutaway.push(enabled);
+        setWallMode(mode: string) {
+          calls.setWallMode.push(mode);
+        },
+        rotateQuarterTurn() {
+          calls.rotateQuarterTurn += 1;
         },
         zoomBy(factor: number) {
           calls.zoomBy.push(factor);
@@ -6621,13 +6631,13 @@ describe("3D viewer mode interaction", () => {
     const view2d = getElement("view-2d");
     const view3d = getElement("view-3d");
     const viewer3d = getElement("viewer-3d");
-    const cutaway = getElement("cutaway-toggle");
+    const wallModes = getElement("wall-modes");
     const notice = getElement("viewer-3d-notice");
 
     expect(levelViews[0]?.hidden).toBe(false);
     expect(levelViews[1]?.hidden).toBe(true);
     expect(viewer3d.hidden).toBe(true);
-    expect(cutaway.hidden).toBe(true);
+    expect(wallModes.hidden).toBe(true);
     expect(view2d.getAttribute("aria-pressed")).toBe("true");
     expect(view3d.getAttribute("aria-pressed")).toBe("false");
     expect(view2d.classList.contains("active")).toBe(true);
@@ -6645,8 +6655,8 @@ describe("3D viewer mode interaction", () => {
     expect(stub.calls.containers).toEqual([viewer3d]);
     expect(viewer3d.hidden).toBe(false);
     expect(viewer3d.getAttribute("hidden")).toBeNull();
-    expect(cutaway.hidden).toBe(false);
-    expect(cutaway.getAttribute("hidden")).toBeNull();
+    expect(wallModes.hidden).toBe(false);
+    expect(wallModes.getAttribute("hidden")).toBeNull();
     expect(levelViews.every((view) => view.hidden)).toBe(true);
     expect(view2d.getAttribute("aria-pressed")).toBe("false");
     expect(view3d.getAttribute("aria-pressed")).toBe("true");
@@ -6659,7 +6669,7 @@ describe("3D viewer mode interaction", () => {
       hasGeometry: true,
     });
     expect(stub.calls.setTheme).toEqual(["light"]);
-    expect(stub.calls.setCutaway.at(-1)).toBe(false);
+    expect(stub.calls.setWallMode.at(-1)).toBe("cutaway");
     expect(notice.hidden).toBe(true);
     expect(getElement("zoom-readout").textContent).toBe("100%");
 
@@ -6690,7 +6700,7 @@ describe("3D viewer mode interaction", () => {
 
     view2d.dispatch("click");
     expect(viewer3d.hidden).toBe(true);
-    expect(cutaway.hidden).toBe(true);
+    expect(wallModes.hidden).toBe(true);
     expect(levelViews[0]?.hidden).toBe(false);
     expect(levelViews[1]?.hidden).toBe(true);
     expect(view2d.getAttribute("aria-pressed")).toBe("true");
@@ -6782,22 +6792,35 @@ const emptyUpperPlan = (): HousePlan => ({
 });
 
 describe("3D viewer controls, theming and fallbacks", () => {
-  it("toggles cutaway and routes dock zoom, reset and theme changes to the 3D runtime", () => {
+  it("selects wall modes and routes orbit, zoom, reset and theme changes to the 3D runtime", () => {
     const plan = twoStoreyPlan();
     const stub = makeViewer3dStub();
     const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
     const { getElement } = browser;
     getElement("view-3d").dispatch("click");
-    const cutaway = getElement("cutaway-toggle");
-    expect(cutaway.hidden).toBe(false);
+    const cutaway = getElement("walls-cutaway");
+    const section = getElement("walls-section");
+    const full = getElement("walls-full");
+    const orbit = getElement("orbit-quarter");
+    expect(orbit.hidden).toBe(false);
+    expect(cutaway.getAttribute("aria-pressed")).toBe("true");
+    section.dispatch("click");
+    expect(section.getAttribute("aria-pressed")).toBe("true");
     expect(cutaway.getAttribute("aria-pressed")).toBe("false");
-
+    full.dispatch("click");
+    expect(full.getAttribute("aria-pressed")).toBe("true");
+    expect(section.getAttribute("aria-pressed")).toBe("false");
     cutaway.dispatch("click");
     expect(cutaway.getAttribute("aria-pressed")).toBe("true");
-    expect(stub.calls.setCutaway.at(-1)).toBe(true);
-    cutaway.dispatch("click");
-    expect(cutaway.getAttribute("aria-pressed")).toBe("false");
-    expect(stub.calls.setCutaway.at(-1)).toBe(false);
+    expect(full.getAttribute("aria-pressed")).toBe("false");
+    expect(stub.calls.setWallMode).toEqual([
+      "cutaway",
+      "section",
+      "full",
+      "cutaway",
+    ]);
+    orbit.dispatch("click");
+    expect(stub.calls.rotateQuarterTurn).toBe(1);
 
     getElement("zoom-in").dispatch("click");
     expect(stub.calls.zoomBy.at(-1)).toBeCloseTo(0.85);
