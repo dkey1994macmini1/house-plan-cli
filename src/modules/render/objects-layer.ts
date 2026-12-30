@@ -1,4 +1,4 @@
-import type { ObjectBox } from "../plan/index.js";
+import { isBuiltInFurnitureKind, type ObjectBox } from "../plan/index.js";
 import { themeRoleAttr } from "./dark-plan-theme.js";
 import { elementAttrs } from "./plan-graphics.js";
 
@@ -35,6 +35,7 @@ export const renderObjectSymbol = (
   fill = "#ffffff",
 ): string | undefined => {
   if (!object.kind) return undefined;
+  if (!isBuiltInFurnitureKind(object.kind)) return undefined;
   const w = object.width;
   const h = object.depth;
   const x0 = object.center.x - w / 2;
@@ -201,8 +202,98 @@ export const renderObjectSymbol = (
       const innerFlame = `M${cx} ${cy - flameH * 0.1} C${cx + flameW * 0.24} ${cy + flameH * 0.12} ${cx + flameW * 0.22} ${cy + flameH * 0.38} ${cx} ${fyBot - flameH * 0.08} C${cx - flameW * 0.22} ${cy + flameH * 0.38} ${cx - flameW * 0.24} ${cy + flameH * 0.12} ${cx} ${cy - flameH * 0.1} Z`;
       return `<g class="symbol-fireplace"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${x0 + pad}" y="${y0 + pad}" width="${w - 2 * pad}" height="${h - 2 * pad}" rx="2" fill="none" stroke="${stroke}" stroke-width="1.3"/><path d="${outerFlame}" fill="#e86f2c" fill-opacity="0.22" stroke="#d95d1e" stroke-width="1.6" stroke-linejoin="round"/><path d="${innerFlame}" fill="#e86f2c" fill-opacity="0.45" stroke="none"/></g>`;
     }
-    default:
-      return `<rect class="object-fill" x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>`;
+    case "bench": {
+      const insetX = Math.min(4, w * 0.04);
+      const insetY = Math.min(4, h * 0.12);
+      const seatX = x0 + insetX;
+      const seatY = y0 + insetY;
+      const seatW = w - 2 * insetX;
+      const seatH = h - 2 * insetY;
+      const slatGap = seatH / 4;
+      return `<g class="symbol-bench"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><rect x="${seatX}" y="${seatY}" width="${seatW}" height="${seatH}" rx="1.5" fill="none" stroke="${stroke}" stroke-width="1.2"/><line x1="${seatX}" y1="${seatY + slatGap}" x2="${seatX + seatW}" y2="${seatY + slatGap}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.65"/><line x1="${seatX}" y1="${seatY + slatGap * 2}" x2="${seatX + seatW}" y2="${seatY + slatGap * 2}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.65"/><line x1="${seatX}" y1="${seatY + slatGap * 3}" x2="${seatX + seatW}" y2="${seatY + slatGap * 3}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.65"/></g>`;
+    }
+    case "coffee_table": {
+      const inset = Math.min(w, h) * 0.12;
+      return `<g class="symbol-coffee-table"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><rect x="${x0 + inset}" y="${y0 + inset}" width="${w - 2 * inset}" height="${h - 2 * inset}" rx="1.5" fill="none" stroke="${stroke}" stroke-width="1.2" stroke-opacity="0.7"/></g>`;
+    }
+    case "dining_table": {
+      const inset = Math.min(w, h) * 0.09;
+      const chairW = Math.min(w * 0.16, 34);
+      const chairH = Math.min(h * 0.12, 10);
+      const sideChairH = Math.min(h * 0.16, 34);
+      const sideChairW = Math.min(w * 0.1, 10);
+      const chairs = [0.28, 0.72]
+        .map((share) => {
+          const cyPos = y0 + h * share;
+          return `<rect x="${x0 - sideChairW - 3}" y="${cyPos - sideChairH / 2}" width="${sideChairW}" height="${sideChairH}" fill="none" stroke="${stroke}" stroke-width="1" stroke-opacity="0.65"/><rect x="${x0 + w + 3}" y="${cyPos - sideChairH / 2}" width="${sideChairW}" height="${sideChairH}" fill="none" stroke="${stroke}" stroke-width="1" stroke-opacity="0.65"/>`;
+        })
+        .join("");
+      const endChairs = `<rect x="${cx - chairW / 2}" y="${y0 - chairH - 3}" width="${chairW}" height="${chairH}" fill="none" stroke="${stroke}" stroke-width="1" stroke-opacity="0.65"/><rect x="${cx - chairW / 2}" y="${y0 + h + 3}" width="${chairW}" height="${chairH}" fill="none" stroke="${stroke}" stroke-width="1" stroke-opacity="0.65"/>`;
+      return `<g class="symbol-dining-table">${chairs}${endChairs}<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${x0 + inset}" y="${y0 + inset}" width="${w - 2 * inset}" height="${h - 2 * inset}" fill="none" stroke="${stroke}" stroke-width="1.2" stroke-opacity="0.7"/></g>`;
+    }
+    case "dresser": {
+      const frontY = y0 + h - Math.min(5, h * 0.14);
+      const handle = Math.min(w * 0.16, 16);
+      const handleY = frontY - Math.min(4, h * 0.12);
+      return `<g class="symbol-dresser"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${frontY}" x2="${x0 + w}" y2="${frontY}" stroke="${stroke}" stroke-width="1.2"/><line x1="${cx - handle}" y1="${handleY}" x2="${cx + handle}" y2="${handleY}" stroke="${stroke}" stroke-width="1.4"/></g>`;
+    }
+    case "kitchen_base": {
+      const frontY = y0 + h - Math.min(6, h * 0.16);
+      const counterY = y0 + Math.min(4, h * 0.12);
+      const handle = Math.min(w * 0.16, 18);
+      const handleY = frontY - Math.min(4, h * 0.1);
+      return `<g class="symbol-kitchen-base"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0 + 3}" y1="${counterY}" x2="${x0 + w - 3}" y2="${counterY}" stroke="${stroke}" stroke-width="1.2"/><line x1="${x0}" y1="${frontY}" x2="${x0 + w}" y2="${frontY}" stroke="${stroke}" stroke-width="1.3"/><line x1="${cx - handle}" y1="${handleY}" x2="${cx + handle}" y2="${handleY}" stroke="${stroke}" stroke-width="1.4"/></g>`;
+    }
+    case "nightstand": {
+      const frontY = y0 + h - Math.min(5, h * 0.18);
+      const handle = Math.min(w * 0.18, 10);
+      const handleY = frontY - Math.min(4, h * 0.14);
+      return `<g class="symbol-nightstand"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${frontY}" x2="${x0 + w}" y2="${frontY}" stroke="${stroke}" stroke-width="1.2"/><line x1="${cx - handle}" y1="${handleY}" x2="${cx + handle}" y2="${handleY}" stroke="${stroke}" stroke-width="1.4"/></g>`;
+    }
+    case "pantry": {
+      const frontY = y0 + h - Math.min(5, h * 0.1);
+      const doorTop = y0 + Math.min(4, h * 0.06);
+      const doorBottom = frontY - 2;
+      const handle = Math.min(w * 0.08, 8);
+      const handleY = doorBottom - Math.min(10, h * 0.16);
+      return `<g class="symbol-pantry"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${cx}" y1="${doorTop}" x2="${cx}" y2="${doorBottom}" stroke="${stroke}" stroke-width="1.2"/><line x1="${x0}" y1="${frontY}" x2="${x0 + w}" y2="${frontY}" stroke="${stroke}" stroke-width="1.2"/><line x1="${cx - handle}" y1="${handleY}" x2="${cx - handle}" y2="${handleY + 6}" stroke="${stroke}" stroke-width="1.4"/><line x1="${cx + handle}" y1="${handleY}" x2="${cx + handle}" y2="${handleY + 6}" stroke="${stroke}" stroke-width="1.4"/></g>`;
+    }
+    case "shelving": {
+      const ticks = [0.25, 0.5, 0.75]
+        .map(
+          (share) =>
+            `<line x1="${x0 + w * share}" y1="${y0 + 3}" x2="${x0 + w * share}" y2="${y0 + h - 3}" stroke="${stroke}" stroke-width="1.1" stroke-opacity="0.65"/>`,
+        )
+        .join("");
+      return `<g class="symbol-shelving"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/>${ticks}</g>`;
+    }
+    case "sideboard": {
+      const frontY = y0 + h - Math.min(6, h * 0.14);
+      const divisions = [1 / 3, 2 / 3]
+        .map(
+          (share) =>
+            `<line x1="${x0 + w * share}" y1="${y0 + 3}" x2="${x0 + w * share}" y2="${frontY - 2}" stroke="${stroke}" stroke-width="1.1" stroke-opacity="0.65"/>`,
+        )
+        .join("");
+      return `<g class="symbol-sideboard"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${frontY}" x2="${x0 + w}" y2="${frontY}" stroke="${stroke}" stroke-width="1.3"/>${divisions}</g>`;
+    }
+    case "tall_cabinet": {
+      const frontY = y0 + h - Math.min(6, h * 0.1);
+      const doorTop = y0 + Math.min(4, h * 0.05);
+      const doorBottom = frontY - 2;
+      return `<g class="symbol-tall-cabinet"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><line x1="${x0}" y1="${frontY}" x2="${x0 + w}" y2="${frontY}" stroke="${stroke}" stroke-width="1.2"/><line x1="${cx}" y1="${doorTop}" x2="${cx}" y2="${doorBottom}" stroke="${stroke}" stroke-width="1.2"/><line x1="${x0 + w * 0.22}" y1="${y0 + h * 0.18}" x2="${x0 + w * 0.78}" y2="${doorBottom}" stroke="${stroke}" stroke-width="1" stroke-opacity="0.45"/></g>`;
+    }
+    case "tv_unit": {
+      const screenW = w * 0.68;
+      const screenH = Math.max(2, Math.min(h * 0.12, 5));
+      const screenX = cx - screenW / 2;
+      const screenY = y0 + Math.min(h * 0.18, 8);
+      return `<g class="symbol-tv-unit"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/><rect x="${screenX}" y="${screenY}" width="${screenW}" height="${screenH}" fill="none" stroke="${stroke}" stroke-width="2"/><line x1="${cx - screenW * 0.18}" y1="${screenY + screenH + 3}" x2="${cx + screenW * 0.18}" y2="${screenY + screenH + 3}" stroke="${stroke}" stroke-width="1.2"/></g>`;
+    }
+    default: {
+      const exhaustive: never = object.kind;
+      return exhaustive;
+    }
   }
 };
 

@@ -48,7 +48,7 @@ const isPresetField = (field: string): field is PresetField =>
   presetFields.some((candidate) => candidate === field);
 
 class PresetInheritance {
-  private readonly resolved = new Map(
+  private readonly resolved = new Map<string, ResolvedPreset>(
     builtInPresets.map((preset) => [preset.id, preset]),
   );
 

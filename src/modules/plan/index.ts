@@ -1,4 +1,9 @@
 export {
+  type BuiltInFurnitureKind,
+  builtInFurnitureKinds,
+  isBuiltInFurnitureKind,
+} from "../../shared/furniture-kind.js";
+export {
   defaultPreviewWallHeightCm,
   OpeningConfiguration,
   type OpeningVerticalBounds,
