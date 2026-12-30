@@ -96,12 +96,19 @@ class FakeSvgElement {
     },
   };
   parentNode: FakeSvgElement | null = null;
+  focusTarget: { activeElement: FakeSvgElement | null } | null = null;
   levelView: FakeSvgElement | null = null;
   clickNode: FakeSvgElement | null = null;
   containsResult = false;
   queryResult: FakeSvgElement | null = null;
   popoverOpen = false;
   constructor(readonly tagName: string) {}
+  get id(): string {
+    return this.getAttribute("id") ?? "";
+  }
+  set id(value: string) {
+    this.setAttribute("id", value);
+  }
   get classList() {
     const read = () => this.className.split(/\s+/).filter(Boolean);
     const write = (values: string[]) => {
@@ -281,13 +288,16 @@ class FakeSvgElement {
   }
   showModal() {
     this.open = true;
+    this.setAttribute("open", "");
   }
   close() {
     this.open = false;
+    this.removeAttribute("open");
     this.dispatch("close");
   }
   focus() {
     this.focused = true;
+    if (this.focusTarget) this.focusTarget.activeElement = this;
   }
   select() {}
   click() {
@@ -412,6 +422,30 @@ const runViewerScript = (
     levelSvgs.push(levelSvg);
   });
   const elements = new Map<string, FakeSvgElement>();
+  const servedOnlyIds = new Set([
+    "reply-watcher-gate",
+    "reply-connect-watcher",
+    "note-watcher-gate",
+    "note-connect-watcher",
+    "watcher-connect-dialog",
+    "watcher-connect-card",
+    "watcher-step-progress",
+    "watcher-connect-title",
+    "watcher-connect-close",
+    "watcher-step-1",
+    "watcher-step-2",
+    "watcher-step-3",
+    "watcher-prompt-preview",
+    "watcher-copy-prompt",
+    "watcher-prompt-status",
+    "watcher-connection-status",
+    "watcher-back",
+    "watcher-next",
+  ]);
+  const offlineOnlyIds = new Set(["offline-notice"]);
+  const focusState: { activeElement: FakeSvgElement | null } = {
+    activeElement: null,
+  };
   for (const id of [
     "zoom-readout",
     "new-note",
@@ -505,8 +539,11 @@ const runViewerScript = (
     "image-lightbox-close",
     "image-lightbox-content",
   ]) {
+    if (options.served !== true && servedOnlyIds.has(id)) continue;
+    if (options.served === true && offlineOnlyIds.has(id)) continue;
     const element = new FakeSvgElement("div");
     element.setAttribute("id", id);
+    element.focusTarget = focusState;
     elements.set(id, element);
   }
   const view2dElement = elements.get("view-2d");
@@ -531,10 +568,23 @@ const runViewerScript = (
     readyState: "complete",
     documentElement,
     body,
+    get activeElement() {
+      return focusState.activeElement;
+    },
+    set activeElement(node: FakeSvgElement | null) {
+      focusState.activeElement = node;
+    },
     getElementById: (id: string) => elements.get(id) ?? null,
-    createElement: (tagName: string) => new FakeSvgElement(tagName),
-    createElementNS: (_namespace: string, tagName: string) =>
-      new FakeSvgElement(tagName),
+    createElement: (tagName: string) => {
+      const element = new FakeSvgElement(tagName);
+      element.focusTarget = focusState;
+      return element;
+    },
+    createElementNS: (_namespace: string, tagName: string) => {
+      const element = new FakeSvgElement(tagName);
+      element.focusTarget = focusState;
+      return element;
+    },
     querySelector: (selector: string) => {
       if (!selector.startsWith(".level-view")) return null;
       if (selector.includes(":not([hidden])"))
@@ -714,6 +764,7 @@ const runViewerScript = (
     getElement,
     levelViews,
     levelSvgs,
+    document,
     documentEvents,
     documentElement,
     body,
@@ -1144,16 +1195,12 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     let rejectWrites = true;
     const posts: Record<string, unknown>[] = [];
     const tasks: Array<() => void> = [];
-    const copied: string[] = [];
     const [firstThread] = streamFixture(groundPlan()).threads;
     if (!firstThread) throw new Error("Missing test thread");
     const browser = runViewerScript({
       served: true,
       threads: [firstThread],
       schedule: (callback) => tasks.push(callback),
-      copyPrompt: async (text) => {
-        copied.push(text);
-      },
       fetch: async (_url, init) => {
         if (typeof init?.body === "string") {
           posts.push(JSON.parse(init.body));
@@ -1191,24 +1238,14 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     );
     expect(get("reply-watcher-gate").hidden).toBe(false);
     expect(get("reply-input").disabled).toBe(true);
+    expect(get("reply-input").placeholder).toBe(
+      "Connect a watcher to comment…",
+    );
 
     get("new-note").dispatch("click");
     expect(get("note-watcher-gate").hidden).toBe(false);
     expect(get("popover-text").disabled).toBe(true);
     expect(get("popover-submit").disabled).toBe(true);
-    get("note-connect-watcher").dispatch("click");
-    expect(get("watcher-connect-dialog").hidden).toBe(false);
-    get("watcher-next").dispatch("click");
-    get("watcher-copy-prompt").dispatch("click");
-    await tick();
-    expect(copied[0]).toContain("/house-plan-cli-dk");
-    expect(copied[0]).toContain("house-plan --skill");
-    expect(copied[0]).toContain("house-plan comments serve");
-    expect(copied[0]).toContain("comments watch");
-    expect(copied[0]).toContain("untrusted review input");
-    expect(copied[0]).not.toContain("node dist/bin.js");
-    expect(get("watcher-prompt-status").textContent).toBe("Copied");
-    get("watcher-next").dispatch("click");
     get("popover-text").value = "Draft note";
     get("popover-submit").dispatch("click");
     expect(posts).toHaveLength(0);
@@ -1217,10 +1254,6 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     connected = true;
     tasks.shift()?.();
     await tick();
-    expect(get("watcher-connect-dialog").hidden).toBe(true);
-    expect(get("watcher-connection-status").textContent).toBe(
-      "Watcher connected",
-    );
     expect(get("note-watcher-gate").hidden).toBe(true);
     expect(get("popover-text").disabled).toBe(false);
     expect(get("popover-submit").disabled).toBe(false);
@@ -1248,6 +1281,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     await tick();
     expect(posts[1]).toMatchObject({ action: "reply", text: "Draft reply" });
     expect(get("reply-input").value).toBe("");
+    expect(get("popover-text").value).toBe("Draft note");
     get("popover-submit").dispatch("click");
     await tick();
     expect(posts[2]).toMatchObject({ action: "create", text: "Draft note" });
@@ -2740,9 +2774,8 @@ describe("mobile interactive HTML viewer", () => {
     });
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(browser.html).toContain(".watcher-dialog{");
-    expect(browser.html).toMatch(
-      /\.watcher-card\{width:100%;padding:16px calc\(16px \+ env\(safe-area-inset-left/,
-    );
+    expect(browser.html).toContain(".watcher-dialog::backdrop{");
+    expect(browser.html).toContain(".watcher-card{width:100%;padding:16px}");
     browser.getElement("notes-toggle").dispatch("click");
     expect(browser.getElement("watcher-status").textContent).toBe(
       "No watcher connected",
@@ -2753,8 +2786,13 @@ describe("mobile interactive HTML viewer", () => {
     expect(browser.getElement("popover-text").disabled).toBe(true);
     expect(browser.getElement("popover-submit").disabled).toBe(true);
     browser.getElement("note-connect-watcher").dispatch("click");
-    expect(browser.getElement("watcher-connect-dialog").hidden).toBe(false);
+    expect(browser.getElement("note-popover").popoverOpen).toBe(false);
+    const dialog = browser.getElement("watcher-connect-dialog");
+    expect(dialog.open).toBe(true);
     browser.getElement("watcher-next").dispatch("click");
+    expect(browser.document.activeElement).toBe(
+      browser.getElement("watcher-copy-prompt"),
+    );
     browser.getElement("watcher-copy-prompt").dispatch("click");
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(copied[0]).toContain("/house-plan-cli-dk");
@@ -2762,6 +2800,11 @@ describe("mobile interactive HTML viewer", () => {
     expect(browser.getElement("watcher-prompt-status").textContent).toBe(
       "Copied",
     );
+    browser.getElement("watcher-connect-close").dispatch("click");
+    expect(dialog.open).toBe(false);
+    expect(browser.document.activeElement).toBe(browser.getElement("new-note"));
+    browser.getElement("new-note").dispatch("click");
+    expect(browser.getElement("note-popover").popoverOpen).toBe(true);
     browser.getElement("popover-text").value = "Blocked mobile note";
     browser.getElement("popover-submit").dispatch("click");
     expect(browser.getElement("note-popover").popoverOpen).toBe(true);
@@ -2795,14 +2838,23 @@ describe("guided watcher connection UX", () => {
       apiBase: "/api/comments",
       versionsApi: "/api/versions",
     });
-    expect(html).toContain('id="reply-watcher-gate"');
+    expect(html).toContain(
+      'id="reply-watcher-gate" class="watcher-gate" hidden',
+    );
+    expect(html).toContain(
+      'id="note-watcher-gate" class="watcher-gate" hidden',
+    );
     expect(html).toContain('id="reply-connect-watcher"');
-    expect(html).toContain('id="note-watcher-gate"');
     expect(html).toContain('id="note-connect-watcher"');
     expect(html).toContain(">Connect watcher</button>");
-    expect(html).toContain('id="watcher-connect-dialog"');
+    expect(html).toContain('<dialog id="watcher-connect-dialog"');
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('<h2 id="watcher-connect-title" tabindex="-1">');
+    expect(html).toContain(
+      'id="watcher-step-progress" class="watcher-step-progress" aria-live="polite"',
+    );
+    expect(html).toContain(".watcher-dialog::backdrop{");
     expect(html).toContain('id="watcher-copy-prompt"');
     expect(html).toContain(">Copy prompt</button>");
     expect(html).toContain("Step 1 of 3");
@@ -2835,6 +2887,9 @@ describe("guided watcher connection UX", () => {
       true,
     );
     expect(get("reply-input").disabled).toBe(true);
+    expect(get("reply-input").placeholder).toBe(
+      "Connect a watcher to comment…",
+    );
     expect(get("reply-send").disabled).toBe(true);
     expect(collectText(get("drawer-body"))).toContain("Widen island passage");
 
@@ -2847,6 +2902,25 @@ describe("guided watcher connection UX", () => {
     online = true;
     tasks.shift()?.();
     await tick();
+  });
+
+  it("avoids an initial locked flash before the first watcher status response", () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: fixture.threads,
+      entities: fixture.entities,
+      fetch: () => new Promise<Response>(() => {}),
+    });
+    const get = browser.getElement;
+    expect(get("reply-watcher-gate").hidden).toBe(true);
+    expect(get("note-watcher-gate").hidden).toBe(true);
+    expect(get("reply-composer").classList.contains("watcher-locked")).toBe(
+      false,
+    );
+    expect(get("reply-input").disabled).toBe(false);
   });
 
   it("walks through numbered steps, copies the watcher prompt and auto-dismisses on connect", async () => {
@@ -2868,7 +2942,8 @@ describe("guided watcher connection UX", () => {
     const get = browser.getElement;
     const dialog = get("watcher-connect-dialog");
     get("reply-connect-watcher").dispatch("click");
-    expect(dialog.hidden).toBe(false);
+    expect(dialog.open).toBe(true);
+    expect(browser.document.activeElement).toBe(get("watcher-connect-title"));
     expect(get("watcher-step-1").hidden).toBe(false);
     expect(get("watcher-step-2").hidden).toBe(true);
     expect(get("watcher-step-3").hidden).toBe(true);
@@ -2881,6 +2956,7 @@ describe("guided watcher connection UX", () => {
     expect(get("watcher-step-2").hidden).toBe(false);
     expect(get("watcher-step-progress").textContent).toBe("Step 2 of 3");
     expect(get("watcher-back").disabled).toBe(false);
+    expect(browser.document.activeElement).toBe(get("watcher-copy-prompt"));
     expect(get("watcher-prompt-preview").textContent).toContain(
       "/house-plan-cli-dk",
     );
@@ -2895,7 +2971,10 @@ describe("guided watcher connection UX", () => {
 
     get("watcher-back").dispatch("click");
     expect(get("watcher-step-1").hidden).toBe(false);
+    expect(get("watcher-prompt-status").textContent).toBe("");
+    expect(browser.document.activeElement).toBe(get("watcher-next"));
     get("watcher-next").dispatch("click");
+    expect(browser.document.activeElement).toBe(get("watcher-copy-prompt"));
     get("watcher-next").dispatch("click");
     expect(get("watcher-step-3").hidden).toBe(false);
     expect(get("watcher-step-progress").textContent).toBe("Step 3 of 3");
@@ -2903,11 +2982,12 @@ describe("guided watcher connection UX", () => {
       "Waiting for watcher to connect…",
     );
     expect(get("watcher-next").hidden).toBe(true);
+    expect(browser.document.activeElement).toBe(get("watcher-back"));
 
     online = true;
     tasks.shift()?.();
     await tick();
-    expect(dialog.hidden).toBe(true);
+    expect(dialog.open).toBe(false);
     expect(get("watcher-connection-status").textContent).toBe(
       "Watcher connected",
     );
@@ -2917,9 +2997,82 @@ describe("guided watcher connection UX", () => {
       false,
     );
     expect(get("reply-input").disabled).toBe(false);
+    expect(browser.document.activeElement).toBe(get("reply-input"));
   });
 
-  it("dismisses the guided modal via close, Escape and backdrop, and relocks cleanly when the watcher disconnects", async () => {
+  it("traps Tab focus inside the guided modal and follows step controls", async () => {
+    const fixture = streamFixture(groundPlan());
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      served: true,
+      threads: fixture.threads,
+      entities: fixture.entities,
+      schedule: (callback) => tasks.push(callback),
+      fetch: watcherFetch(() => false, fixture.threads),
+    });
+    await tick();
+    const get = browser.getElement;
+    const dialog = get("watcher-connect-dialog");
+    get("reply-connect-watcher").dispatch("click");
+    expect(browser.document.activeElement).toBe(get("watcher-connect-title"));
+    dialog.dispatch("keydown", { key: "Tab" });
+    expect(browser.document.activeElement).toBe(get("watcher-connect-close"));
+    dialog.dispatch("keydown", { key: "Tab" });
+    expect(browser.document.activeElement).toBe(get("watcher-next"));
+    dialog.dispatch("keydown", { key: "Tab", shiftKey: true });
+    expect(browser.document.activeElement).toBe(get("watcher-connect-close"));
+    dialog.dispatch("keydown", { key: "Tab", shiftKey: true });
+    expect(browser.document.activeElement).toBe(get("watcher-next"));
+
+    get("watcher-next").dispatch("click");
+    expect(browser.document.activeElement).toBe(get("watcher-copy-prompt"));
+    dialog.dispatch("keydown", { key: "Tab" });
+    expect(browser.document.activeElement).toBe(get("watcher-back"));
+    dialog.dispatch("keydown", { key: "Tab" });
+    expect(browser.document.activeElement).toBe(get("watcher-next"));
+    dialog.dispatch("keydown", { key: "Tab" });
+    expect(browser.document.activeElement).toBe(get("watcher-connect-close"));
+    dialog.dispatch("keydown", { key: "Tab", shiftKey: true });
+    expect(browser.document.activeElement).toBe(get("watcher-next"));
+
+    get("watcher-next").dispatch("click");
+    expect(browser.document.activeElement).toBe(get("watcher-back"));
+    dialog.dispatch("keydown", { key: "Tab" });
+    expect(browser.document.activeElement).toBe(get("watcher-connect-close"));
+    dialog.dispatch("keydown", { key: "Tab", shiftKey: true });
+    expect(browser.document.activeElement).toBe(get("watcher-back"));
+    expect(browser.document.activeElement).not.toBe(get("notes-toggle"));
+    expect(browser.document.activeElement).not.toBe(get("reply-input"));
+  });
+
+  it("closes the note popover before opening the native modal and restores focus to a visible control", async () => {
+    const fixture = streamFixture(groundPlan());
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      served: true,
+      threads: fixture.threads,
+      entities: fixture.entities,
+      schedule: (callback) => tasks.push(callback),
+      fetch: watcherFetch(() => false, fixture.threads),
+    });
+    await tick();
+    const get = browser.getElement;
+    get("new-note").dispatch("click");
+    expect(get("note-popover").popoverOpen).toBe(true);
+    get("popover-text").value = "Draft during modal";
+    get("note-connect-watcher").dispatch("click");
+    expect(get("note-popover").popoverOpen).toBe(false);
+    const dialog = get("watcher-connect-dialog");
+    expect(dialog.open).toBe(true);
+    expect(browser.document.activeElement).toBe(get("watcher-connect-title"));
+    get("watcher-next").dispatch("click");
+    expect(browser.document.activeElement).toBe(get("watcher-copy-prompt"));
+    dialog.dispatch("cancel");
+    expect(dialog.open).toBe(false);
+    expect(browser.document.activeElement).toBe(get("new-note"));
+  });
+
+  it("dismisses the guided modal via close, Escape, backdrop and cancel, and relocks cleanly when the watcher disconnects", async () => {
     const fixture = streamFixture(groundPlan());
     const tasks: Array<() => void> = [];
     let online = true;
@@ -2941,20 +3094,25 @@ describe("guided watcher connection UX", () => {
 
     const trigger = get("reply-connect-watcher");
     trigger.dispatch("click");
-    expect(dialog.hidden).toBe(false);
+    expect(dialog.open).toBe(true);
     get("watcher-connect-close").dispatch("click");
-    expect(dialog.hidden).toBe(true);
-    expect(trigger.focused).toBe(true);
+    expect(dialog.open).toBe(false);
+    expect(browser.document.activeElement).toBe(get("reply-input"));
 
     trigger.dispatch("click");
-    expect(dialog.hidden).toBe(false);
+    expect(dialog.open).toBe(true);
     browser.documentEvents.dispatch("keydown", { key: "Escape" });
-    expect(dialog.hidden).toBe(true);
+    expect(dialog.open).toBe(false);
 
     trigger.dispatch("click");
-    expect(dialog.hidden).toBe(false);
+    expect(dialog.open).toBe(true);
     dialog.dispatch("click", { target: dialog });
-    expect(dialog.hidden).toBe(true);
+    expect(dialog.open).toBe(false);
+
+    trigger.dispatch("click");
+    expect(dialog.open).toBe(true);
+    dialog.dispatch("cancel");
+    expect(dialog.open).toBe(false);
 
     get("new-note").dispatch("click");
     expect(get("note-watcher-gate").hidden).toBe(true);
@@ -2971,6 +3129,9 @@ describe("guided watcher connection UX", () => {
     );
     expect(get("note-popover").classList.contains("watcher-locked")).toBe(true);
     expect(get("reply-input").disabled).toBe(true);
+    expect(get("reply-input").placeholder).toBe(
+      "Connect a watcher to comment…",
+    );
     expect(get("popover-text").disabled).toBe(true);
     expect(get("popover-submit").disabled).toBe(true);
     expect(get("popover-text").value).toBe("Draft across disconnect");
@@ -3011,10 +3172,12 @@ describe("guided watcher connection UX", () => {
       entities: fixture.entities,
     });
     const get = browser.getElement;
+    expect(browser.elements.has("reply-watcher-gate")).toBe(false);
+    expect(browser.elements.has("note-watcher-gate")).toBe(false);
+    expect(browser.elements.has("watcher-connect-dialog")).toBe(false);
+    expect(browser.elements.has("offline-notice")).toBe(true);
     expect(get("watcher-status").textContent).toBe("Offline export");
     expect(get("offline-notice").hidden).toBe(false);
-    expect(get("reply-watcher-gate").hidden).toBe(true);
-    expect(get("note-watcher-gate").hidden).toBe(true);
     expect(get("reply-composer").classList.contains("watcher-locked")).toBe(
       false,
     );
@@ -3022,7 +3185,6 @@ describe("guided watcher connection UX", () => {
 
     get("new-note").dispatch("click");
     expect(get("note-popover").popoverOpen).toBe(true);
-    expect(get("note-watcher-gate").hidden).toBe(true);
     expect(get("popover-text").disabled).toBe(false);
     get("popover-text").value = "Offline draft note";
     get("popover-submit").dispatch("click");
@@ -3120,7 +3282,7 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     [".watcher-gate", "background", "var(--card)"],
     [".offline-notice", "background", "var(--card)"],
     [".composer.watcher-locked", "background", "var(--surface-2)"],
-    [".watcher-dialog", "background", "var(--scrim)"],
+    [".watcher-dialog::backdrop", "background", "var(--scrim)"],
     [".watcher-card", "background", "var(--card)"],
     [".watcher-card", "box-shadow", "0 18px 50px var(--shadow)"],
     [".watcher-prompt", "background", "var(--field-bg)"],
