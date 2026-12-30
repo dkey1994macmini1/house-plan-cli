@@ -558,6 +558,15 @@ const runViewerScript = (
     "sun-toggle",
     "sun-popover",
     "sun-close",
+    "opening-style-toggle",
+    "opening-style-popover",
+    "opening-style-close",
+    "opening-style-original",
+    "opening-style-farmhouse",
+    "opening-style-japandi",
+    "opening-style-modern-barn",
+    "opening-style-mid-century",
+    "opening-style-soft-classic",
     "sun-mode-studio",
     "sun-mode-sun",
     "sun-location",
@@ -8284,6 +8293,7 @@ type Viewer3dStubCalls = {
   setTheme: string[];
   setWallMode: string[];
   setOpeningsClosed: boolean[];
+  setOpeningStyle: string[];
   setLightingMode: string[];
   setSolarLighting: unknown[];
   setRoofShadowEnabled: boolean[];
@@ -8313,6 +8323,7 @@ const makeViewer3dStub = (
     setTheme: [],
     setWallMode: [],
     setOpeningsClosed: [],
+    setOpeningStyle: [],
     setLightingMode: [],
     setSolarLighting: [],
     setRoofShadowEnabled: [],
@@ -8351,6 +8362,12 @@ const makeViewer3dStub = (
         },
         setOpeningsClosed(closed: boolean) {
           calls.setOpeningsClosed.push(closed);
+        },
+        setOpeningStyle(style: string) {
+          calls.setOpeningStyle.push(style);
+        },
+        currentOpeningStyle() {
+          return calls.setOpeningStyle.at(-1) ?? "original";
         },
         setLightingMode(mode: string) {
           calls.setLightingMode.push(mode);
@@ -8848,6 +8865,144 @@ describe("3D viewer openings toggle", () => {
       "Close all doors and windows",
     );
     expect(toggle.classList.contains("active")).toBe(false);
+  });
+});
+
+describe("3D viewer opening style switcher", () => {
+  it("shows the style switcher only in 3D, switches live without reloading the storey, and persists the choice", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const toggle = getElement("opening-style-toggle");
+    const popover = getElement("opening-style-popover");
+    const original = getElement("opening-style-original");
+    const farmhouse = getElement("opening-style-farmhouse");
+    const softClassic = getElement("opening-style-soft-classic");
+
+    expect(toggle.hidden).toBe(true);
+    expect(popover.hidden).toBe(true);
+    expect(original.getAttribute("aria-pressed")).toBe("true");
+    expect(farmhouse.getAttribute("aria-pressed")).toBe("false");
+
+    getElement("view-3d").dispatch("click");
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(stub.calls.setOpeningStyle).toEqual(["original"]);
+    expect(stub.calls.setStorey).toHaveLength(1);
+
+    toggle.dispatch("click");
+    expect(popover.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.classList.contains("active")).toBe(true);
+
+    const storeysBefore = stub.calls.setStorey.length;
+    farmhouse.dispatch("click");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("farmhouse");
+    expect(stub.calls.setStorey).toHaveLength(storeysBefore);
+    expect(farmhouse.getAttribute("aria-pressed")).toBe("true");
+    expect(farmhouse.classList.contains("active")).toBe(true);
+    expect(original.getAttribute("aria-pressed")).toBe("false");
+    expect(browser.storageValues["house-plan.viewer3d.openingStyle"]).toBe(
+      "farmhouse",
+    );
+
+    softClassic.dispatch("click");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("soft-classic");
+    expect(softClassic.getAttribute("aria-pressed")).toBe("true");
+    expect(farmhouse.getAttribute("aria-pressed")).toBe("false");
+    expect(browser.storageValues["house-plan.viewer3d.openingStyle"]).toBe(
+      "soft-classic",
+    );
+
+    getElement("opening-style-close").dispatch("click");
+    expect(popover.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    toggle.dispatch("click");
+    expect(popover.hidden).toBe(false);
+    getElement("view-2d").dispatch("click");
+    expect(toggle.hidden).toBe(true);
+    expect(popover.hidden).toBe(true);
+
+    getElement("view-3d").dispatch("click");
+    expect(toggle.hidden).toBe(false);
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("soft-classic");
+    expect(softClassic.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("restores the stored style on load and falls back to original when localStorage is blocked or invalid", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const restored = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      storage: {
+        initial: { "house-plan.viewer3d.openingStyle": "mid-century" },
+      },
+    });
+    restored.getElement("view-3d").dispatch("click");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("mid-century");
+    expect(
+      restored
+        .getElement("opening-style-mid-century")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    const invalidStub = makeViewer3dStub();
+    const invalid = runViewerScript({
+      plan,
+      viewer3dFactory: invalidStub.factory,
+      storage: { initial: { "house-plan.viewer3d.openingStyle": "prairie" } },
+    });
+    invalid.getElement("view-3d").dispatch("click");
+    expect(invalidStub.calls.setOpeningStyle.at(-1)).toBe("original");
+    expect(
+      invalid.getElement("opening-style-original").getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    for (const storage of [{ blocked: true }, { unavailable: true }] as const) {
+      const blockedStub = makeViewer3dStub();
+      const blocked = runViewerScript({
+        plan,
+        viewer3dFactory: blockedStub.factory,
+        storage,
+      });
+      blocked.getElement("view-3d").dispatch("click");
+      expect(blockedStub.calls.setOpeningStyle.at(-1)).toBe("original");
+      blocked.getElement("opening-style-toggle").dispatch("click");
+      expect(blocked.getElement("opening-style-popover").hidden).toBe(false);
+      blocked.getElement("opening-style-modern-barn").dispatch("click");
+      expect(blockedStub.calls.setOpeningStyle.at(-1)).toBe("modern-barn");
+      expect(
+        blocked
+          .getElement("opening-style-modern-barn")
+          .getAttribute("aria-pressed"),
+      ).toBe("true");
+    }
+  });
+
+  it("renders the opening style popover markup offline with zero innerHTML", () => {
+    const browser = runViewerScript({ plan: twoStoreyPlan() });
+    const html = browser.html;
+    expect(html).toContain('id="opening-style-toggle"');
+    expect(html).toContain('aria-controls="opening-style-popover"');
+    expect(html).toContain('id="opening-style-popover"');
+    for (const style of [
+      "original",
+      "farmhouse",
+      "japandi",
+      "modern-barn",
+      "mid-century",
+      "soft-classic",
+    ]) {
+      expect(html).toContain(`id="opening-style-${style}"`);
+      expect(html).toContain(`data-opening-style="${style}"`);
+    }
+    expect(html).not.toContain("prairie");
+    expect(html).not.toContain("innerHTML");
+    expect(html).toContain("house-plan.viewer3d.openingStyle");
+    expect(html).toContain(".opening-style-popover{");
   });
 });
 

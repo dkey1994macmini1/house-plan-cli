@@ -90,6 +90,7 @@ export const escapeJsonForScript = (value: unknown): string =>
 const viewerCss = `
 :root{--bg:#F5F3EF;--ink:#2f3c40;--body:#465659;--muted:#6d7a7d;--subtle:#94a0a2;--line:rgba(110,116,112,0.16);--line-soft:rgba(110,116,112,0.10);--line-strong:rgba(110,116,112,0.28);--accent:#4c7480;--accent-hover:#3f626d;--active-ink:#2d4d56;--active-tint:#e7f0f2;--active-soft:#e7f0f2;--active-line:rgba(76,116,128,0.28);--hover-tint:rgba(76,116,128,0.06);--track:rgba(110,116,112,0.08);--scrollbar:rgba(110,116,112,0.24);--on-accent:#fbfdfd;--glass:#fbfaf6;--surface:#fbfaf6;--surface-2:#fcfbf8;--card:#fcfbf8;--field:#f1f0ea;--selection-fill:rgba(76,116,128,0.15);--selected:#426873;--text-selection:rgba(76,116,128,0.24);--focus-ring:rgba(76,116,128,0.18);--shadow:rgba(70,80,82,0.07);--shadow-lg:rgba(70,80,82,0.13);--scrim:rgba(36,44,46,0.24);--wait:#c08d5e;--open:#4c7480;--done:#7f968e;--agent-line:rgba(76,116,128,0.38);--error-bg:#f6eae6;--error-ink:#8c4a38;--error-line:rgba(150,74,54,0.22)}
 :root{--walk-drop-accent:#b77355;--walk-drop-tint:rgba(183,115,85,0.20);--walk-drop-line:rgba(183,115,85,0.46)}
+:root{--opening-swatch-original:linear-gradient(135deg,#8f5e38 0 50%,#b47d4f 50% 100%);--opening-swatch-farmhouse:#2e3236;--opening-swatch-japandi:#d6be9b;--opening-swatch-modern-barn:#2a2e33;--opening-swatch-mid-century:#9b5b36;--opening-swatch-soft-classic:#f4efe5}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px}
 .stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}
@@ -146,8 +147,29 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .sun-footer{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);flex-wrap:wrap}
 .sun-roof-toggle{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);cursor:pointer}
 .sun-roof-toggle input{accent-color:var(--accent)}
-.sun-roof-toggle.disabled{opacity:.55;cursor:default}
-.minimap-room{stroke:none}
+.style-btn{display:inline-flex;align-items:center;gap:5px}
+.style-btn svg{width:16px;height:16px;display:block}
+.style-btn.active,.style-btn[aria-pressed="true"],.style-btn[aria-expanded="true"]{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow)}
+.opening-style-popover{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:25;width:min(304px,calc(100vw - 24px));padding:12px;border-radius:16px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 14px 34px var(--shadow-lg);color:var(--ink);display:flex;flex-direction:column;gap:8px}
+.opening-style-popover[hidden]{display:none}
+.opening-style-head{display:flex;align-items:center;gap:8px}
+.opening-style-head strong{font-size:13px;color:var(--ink);margin-right:auto}
+.opening-style-head .btn{padding:2px 8px;border-radius:8px;font-size:12px}
+.opening-style-list{display:flex;flex-direction:column;gap:2px}
+.opening-style-option{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;color:var(--ink);font:inherit;font-size:12.5px;text-align:left;padding:8px 9px;border-radius:10px;cursor:pointer}
+.opening-style-option:hover{background:var(--hover-tint)}
+.opening-style-option.active,.opening-style-option[aria-pressed="true"]{background:var(--active-tint);color:var(--active-ink);font-weight:600}
+.opening-style-swatch{width:16px;height:16px;border-radius:5px;border:1px solid var(--line-soft);flex:none}
+.opening-style-swatch[data-style="original"]{background:var(--opening-swatch-original)}
+.opening-style-swatch[data-style="farmhouse"]{background:var(--opening-swatch-farmhouse)}
+.opening-style-swatch[data-style="japandi"]{background:var(--opening-swatch-japandi)}
+.opening-style-swatch[data-style="modern-barn"]{background:var(--opening-swatch-modern-barn)}
+.opening-style-swatch[data-style="mid-century"]{background:var(--opening-swatch-mid-century)}
+.opening-style-swatch[data-style="soft-classic"]{background:var(--opening-swatch-soft-classic);border-color:var(--line-strong)}
+.opening-style-name{display:flex;flex-direction:column;gap:1px;min-width:0}
+.opening-style-name small{font-size:10.5px;font-weight:500;color:var(--muted)}
+.opening-style-note{font-size:11px;color:var(--muted)}
+.minimap-room{stroke:none}.minimap-room{stroke:none}
 .minimap-floor-oak{fill:#ead3af}
 .minimap-floor-stone{fill:#dfe2d8}
 .minimap-floor-terracotta{fill:#e6c7b4}
@@ -428,6 +450,7 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .viewer-3d-minimap{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(128px + env(safe-area-inset-bottom,0px));width:min(214px,calc(100vw - 24px))}
 .viewer-3d-compass{top:calc(70px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px))}
 .sun-popover{left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));bottom:calc(122px + env(safe-area-inset-bottom,0px));transform:none;width:auto;max-height:60vh;overflow-y:auto}
+.opening-style-popover{left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));bottom:calc(122px + env(safe-area-inset-bottom,0px));transform:none;width:auto;max-height:60vh;overflow-y:auto}
 .dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;width:max-content;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));flex-wrap:wrap;justify-content:center;row-gap:4px;border-radius:22px;z-index:14}
 .inspector,.popover{background:var(--glass);backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid var(--line);box-shadow:0 18px 48px var(--shadow-lg);overscroll-behavior:contain}
 .project-menu{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));max-height:60vh;overflow-y:auto}
@@ -488,6 +511,7 @@ const darkChromeRules: readonly string[] = [
   ".minimap-person-pin{fill:#d99570;stroke:#241f1a}",
   ".minimap-person-core{fill:#241f1a}",
   ":root{--walk-drop-accent:#d99570;--walk-drop-tint:rgba(217,149,112,0.24);--walk-drop-line:rgba(217,149,112,0.55)}",
+  ":root{--opening-swatch-original:linear-gradient(135deg,#9a6842 0 50%,#c0885a 50% 100%);--opening-swatch-farmhouse:#3a3f44;--opening-swatch-japandi:#c9b08c;--opening-swatch-modern-barn:#383d43;--opening-swatch-mid-century:#ad6a42;--opening-swatch-soft-classic:#e7e1d6}",
 ];
 
 const scopedDarkChromeRule = (rule: string, scope: string): string => {
@@ -527,6 +551,19 @@ const sunPopoverMarkup = `<div id="sun-popover" class="sun-popover" role="dialog
 <svg id="sun-arc" class="sun-arc" viewBox="0 0 260 64" role="img" aria-label="Sun arc"><path id="sun-arc-path" d="" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 4"/><circle id="sun-arc-dot" cx="0" cy="0" r="4" fill="currentColor"/></svg>
 <div class="sun-footer"><span id="sun-day-length">Day 12h 00m</span><span id="sun-az-el">Az 180° · Alt 30°</span></div>
 <div class="sun-footer"><span id="sun-top">Top: N (0°)</span><label class="sun-roof-toggle"><input id="sun-roof-shadow" type="checkbox" checked><span>Roof shadow</span></label></div>
+</div>`;
+
+const openingStylePopoverMarkup = `<div id="opening-style-popover" class="opening-style-popover" role="dialog" aria-label="3D opening style" hidden>
+<div class="opening-style-head"><strong>Opening style</strong><button id="opening-style-close" type="button" class="btn" aria-label="Close opening style panel">×</button></div>
+<div class="opening-style-list" role="group" aria-label="Window and door style">
+<button id="opening-style-original" type="button" class="opening-style-option active" data-opening-style="original" aria-pressed="true"><span class="opening-style-swatch" data-style="original" aria-hidden="true"></span><span class="opening-style-name">Original<small>Default light wood</small></span></button>
+<button id="opening-style-farmhouse" type="button" class="opening-style-option" data-opening-style="farmhouse" aria-pressed="false"><span class="opening-style-swatch" data-style="farmhouse" aria-hidden="true"></span><span class="opening-style-name">Modern Farmhouse<small>Charcoal frames · transom bar</small></span></button>
+<button id="opening-style-japandi" type="button" class="opening-style-option" data-opening-style="japandi" aria-pressed="false"><span class="opening-style-swatch" data-style="japandi" aria-hidden="true"></span><span class="opening-style-name">Japandi<small>Pale ash · clean glass</small></span></button>
+<button id="opening-style-modern-barn" type="button" class="opening-style-option" data-opening-style="modern-barn" aria-pressed="false"><span class="opening-style-swatch" data-style="modern-barn" aria-hidden="true"></span><span class="opening-style-name">Modern Barn<small>Anthracite · panoramic glass</small></span></button>
+<button id="opening-style-mid-century" type="button" class="opening-style-option" data-opening-style="mid-century" aria-pressed="false"><span class="opening-style-swatch" data-style="mid-century" aria-hidden="true"></span><span class="opening-style-name">Mid-Century<small>Teak · clerestory transom</small></span></button>
+<button id="opening-style-soft-classic" type="button" class="opening-style-option" data-opening-style="soft-classic" aria-pressed="false"><span class="opening-style-swatch" data-style="soft-classic" aria-hidden="true"></span><span class="opening-style-name">Soft Classic<small>Cream timber · French doors</small></span></button>
+</div>
+<div class="opening-style-note">Appearance only · saved on this device</div>
 </div>`;
 
 const projectWatcherPrompt = (project: ProjectIdentity): string => {
@@ -3056,6 +3093,7 @@ const viewerInitScript = `  function updateLevelSummary(){
     if (openingsToggle) openingsToggle.addEventListener("click", toggleOpenings);
     wireWalkPersonControl();
     wireSunPanel();
+    wireOpeningStylePanel();
     if (zoomIn) zoomIn.addEventListener("click", function(){
       if (app.viewMode === "3d") { zoomViewer3dBy(0.85); return; }
       zoomBy(0.85);
@@ -3225,6 +3263,89 @@ const viewer3dScript = (
   (state.scene3d && Array.isArray(state.scene3d.storeys) ? state.scene3d.storeys : []).forEach(function(storey){
     if (storey && storey.levelId) storeyScenesByLevel[storey.levelId] = storey;
   });
+  var OPENING_STYLE_STORAGE_KEY = "house-plan.viewer3d.openingStyle";
+  var OPENING_STYLE_DEFAULT = "original";
+  var OPENING_STYLE_IDS = ["original", "farmhouse", "japandi", "modern-barn", "mid-century", "soft-classic"];
+  var openingStylePopoverOpen = false;
+
+  function isOpeningStyleId(value){
+    return typeof value === "string" && OPENING_STYLE_IDS.indexOf(value) !== -1;
+  }
+
+  function readStoredOpeningStyle(){
+    try {
+      var raw = window.localStorage.getItem(OPENING_STYLE_STORAGE_KEY);
+      return isOpeningStyleId(raw) ? raw : OPENING_STYLE_DEFAULT;
+    } catch (error) {
+      warnIgnored("opening style storage read", error);
+      return OPENING_STYLE_DEFAULT;
+    }
+  }
+
+  function writeStoredOpeningStyle(value){
+    try { window.localStorage.setItem(OPENING_STYLE_STORAGE_KEY, value); }
+    catch (error) { warnIgnored("opening style storage write", error); }
+  }
+
+  app.openingStyle = readStoredOpeningStyle();
+
+  function setOpeningStylePopoverOpen(open){
+    openingStylePopoverOpen = !!open;
+    setNodeHidden(document.getElementById("opening-style-popover"), !openingStylePopoverOpen);
+    var toggle = document.getElementById("opening-style-toggle");
+    if (toggle) {
+      toggle.setAttribute("aria-expanded", openingStylePopoverOpen ? "true" : "false");
+      if (toggle.classList) toggle.classList.toggle("active", openingStylePopoverOpen);
+    }
+  }
+
+  function updateOpeningStyleControls(){
+    var activeStyle = isOpeningStyleId(app.openingStyle) ? app.openingStyle : OPENING_STYLE_DEFAULT;
+    OPENING_STYLE_IDS.forEach(function(style){
+      var button = document.getElementById("opening-style-" + style);
+      if (!button) return;
+      var active = style === activeStyle;
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+      if (button.classList) button.classList.toggle("active", active);
+    });
+    var toggle = document.getElementById("opening-style-toggle");
+    if (toggle) {
+      var label = "3D opening style";
+      toggle.setAttribute("aria-label", label);
+      toggle.setAttribute("title", label);
+    }
+  }
+
+  function applyOpeningStyleToRuntime(){
+    if (viewer3dRuntime && typeof viewer3dRuntime.setOpeningStyle === "function") {
+      viewer3dRuntime.setOpeningStyle(app.openingStyle);
+    }
+  }
+
+  function setOpeningStyle(style){
+    var next = isOpeningStyleId(style) ? style : OPENING_STYLE_DEFAULT;
+    app.openingStyle = next;
+    writeStoredOpeningStyle(next);
+    updateOpeningStyleControls();
+    applyOpeningStyleToRuntime();
+  }
+
+  function wireOpeningStylePanel(){
+    var toggle = document.getElementById("opening-style-toggle");
+    if (toggle) toggle.addEventListener("click", function(){ setOpeningStylePopoverOpen(!openingStylePopoverOpen); });
+    var closeButton = document.getElementById("opening-style-close");
+    if (closeButton) closeButton.addEventListener("click", function(){ setOpeningStylePopoverOpen(false); });
+    OPENING_STYLE_IDS.forEach(function(style){
+      var option = document.getElementById("opening-style-" + style);
+      if (!option) return;
+      option.addEventListener("click", function(){ setOpeningStyle(style); });
+    });
+    document.addEventListener("keydown", function(event){
+      if (!openingStylePopoverOpen) return;
+      if (event && event.key === "Escape") setOpeningStylePopoverOpen(false);
+    });
+    updateOpeningStyleControls();
+  }
 
   function storeySceneFor(levelId){
     return storeyScenesByLevel[levelId] || null;
@@ -3449,6 +3570,8 @@ const viewer3dScript = (
     var openingsBtn = document.getElementById("toggle-openings");
     setNodeHidden(openingsBtn, !is3d);
     setNodeHidden(document.getElementById("sun-toggle"), !is3d);
+    setNodeHidden(document.getElementById("opening-style-toggle"), !is3d);
+    if (!is3d) setOpeningStylePopoverOpen(false);
     var openingsClosed = app.openingsClosed === true;
     if (openingsBtn) {
       openingsBtn.setAttribute("aria-pressed", openingsClosed ? "true" : "false");
@@ -3536,6 +3659,7 @@ const viewer3dScript = (
       return;
     }
     runtime.setTheme(resolvedTheme());
+    if (typeof runtime.setOpeningStyle === "function") runtime.setOpeningStyle(app.openingStyle);
     runtime.setWallMode(app.wallMode);
     if (typeof runtime.setOpeningsClosed === "function") runtime.setOpeningsClosed(app.openingsClosed === true);
     runtime.setStorey(storey);
@@ -4177,7 +4301,7 @@ ${versionsPopoverMarkup}
 <button id="walls-full" type="button" class="dock-btn mode-btn" aria-pressed="false">Full</button>
 </div>
 <button id="walk-person" type="button" class="dock-btn walk-btn" aria-label="Walk through in first person" title="Drag onto the 3D floor to place, or click to walk" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4.6" r="2.1"/><path d="M12 8.2v5.2"/><path d="M12 13.4 8.8 19.8"/><path d="M12 13.4 15.2 19.8"/><path d="M8.4 10.2 12 9l3.6 1.2"/></svg></button>
-<button id="toggle-openings" type="button" class="dock-btn openings-btn" aria-label="Close all doors and windows" title="Close all doors and windows" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 21h18"/><path d="M5 21V4h7v17"/><path d="M9.6 12.4v1.2"/><rect x="15" y="6.5" width="5" height="8" rx="0.6"/><path d="M17.5 6.5v8"/></svg></button><button id="sun-toggle" type="button" class="dock-btn sun-btn" aria-label="Sun lighting" title="Sun lighting" aria-haspopup="dialog" aria-expanded="false" aria-controls="sun-popover" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><span>Sun</span></button>
+<button id="toggle-openings" type="button" class="dock-btn openings-btn" aria-label="Close all doors and windows" title="Close all doors and windows" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 21h18"/><path d="M5 21V4h7v17"/><path d="M9.6 12.4v1.2"/><rect x="15" y="6.5" width="5" height="8" rx="0.6"/><path d="M17.5 6.5v8"/></svg></button><button id="sun-toggle" type="button" class="dock-btn sun-btn" aria-label="Sun lighting" title="Sun lighting" aria-haspopup="dialog" aria-expanded="false" aria-controls="sun-popover" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><span>Sun</span></button><button id="opening-style-toggle" type="button" class="dock-btn style-btn" aria-label="3D opening style" title="3D opening style" aria-haspopup="dialog" aria-expanded="false" aria-controls="opening-style-popover" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M12 4v16"/><path d="M3.5 10h17"/></svg><span>Style</span></button>
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
 <div class="div"></div>
@@ -4185,6 +4309,7 @@ ${versionsPopoverMarkup}
 </div>
 <div id="gesture-hint" class="gesture-hint" role="note" hidden><span>Tap: item note · Drag: area note · Two fingers: pan &amp; zoom</span><button id="gesture-hint-dismiss" type="button" class="btn">Got it</button></div>
 ${sunPopoverMarkup}
+${openingStylePopoverMarkup}
 <aside id="notes-drawer" class="inspector" aria-label="Comments">
 <div id="notes-resize-handle" class="inspector-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize comments panel" aria-valuemin="280" aria-valuemax="760" aria-valuenow="348" tabindex="0" title="Drag to resize comments panel (double-click to reset)"></div>
 <div id="notes-handle" class="sheet-handle" role="separator" aria-label="Drag comments sheet"><span></span></div>

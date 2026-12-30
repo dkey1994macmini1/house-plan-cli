@@ -24,16 +24,19 @@ export type WallPiece3d = Readonly<{
   bounds: AxisAlignedBox3d;
 }>;
 
+/** Which end of a leaf face can carry latch hardware; null for overhead leaves. */
+export type LeafLatchSide = "min" | "max" | "center";
+
 export type DoorLeafGeometry3d = Readonly<{
   bounds: AxisAlignedBox3d;
-  /** Panel segments for overhead doors and raised farmhouse panels on solid leaves. */
+  widthAxis: "x" | "z";
+  latchSide: LeafLatchSide | null;
+  /** Horizontal wood panel segments for overhead doors; empty for solid leaves. */
   panels: readonly AxisAlignedBox3d[];
-  /** Painted timber stiles, rails, perimeter frames, transoms and muntin bars. */
+  /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
   frame: readonly AxisAlignedBox3d[];
-  /** Translucent glass panes, including overhead top-panel lites and divided-light glazing. */
+  /** Translucent glass panes, including overhead top-panel lites; empty for solid leaves. */
   glass: readonly AxisAlignedBox3d[];
-  /** Dark bronze lever handles for hinged and sliding leaves. */
-  hardware: readonly AxisAlignedBox3d[];
 }>;
 
 export type DoorLeaf3d = Readonly<{
@@ -45,17 +48,19 @@ export type DoorLeaf3d = Readonly<{
   openEnd: HorizontalPoint | null;
   /** Closed-position endpoint for hinged leaves; null for sliding and overhead leaves. */
   closedEnd: HorizontalPoint | null;
+  /** Latch side on the open leaf face; null for overhead leaves. */
+  latchSide: LeafLatchSide | null;
+  /** Horizontal axis the open leaf spans along in world space. */
+  widthAxis: "x" | "z";
   /** Open-pose geometry (the default scene derivation). */
   bounds: AxisAlignedBox3d;
   thicknessCm: number;
-  /** Panel segments for overhead doors and raised farmhouse panels on solid leaves. */
+  /** Horizontal wood panel segments for overhead doors; empty for solid leaves. */
   panels: readonly AxisAlignedBox3d[];
-  /** Painted timber stiles, rails, perimeter frames, transoms and muntin bars. */
+  /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
   frame: readonly AxisAlignedBox3d[];
-  /** Translucent glass panes, including overhead top-panel lites and divided-light glazing. */
+  /** Translucent glass panes, including overhead top-panel lites; empty for solid leaves. */
   glass: readonly AxisAlignedBox3d[];
-  /** Dark bronze lever handles for hinged and sliding leaves. */
-  hardware: readonly AxisAlignedBox3d[];
   /** Closed-pose geometry flush inside the door opening. */
   closed: DoorLeafGeometry3d;
 }>;
@@ -107,16 +112,14 @@ export type Window3d = Readonly<{
   authored: boolean;
   clamped: boolean;
   mullionCue: MullionCue;
+  /** Horizontal axis the window opening spans along in world space. */
+  widthAxis: "x" | "z";
   openingBounds: AxisAlignedBox3d;
-  /** Painted timber perimeter casing including the sill ledge. */
+  /** Wooden perimeter casing including the sill ledge. */
   frame: readonly AxisAlignedBox3d[];
   pane: AxisAlignedBox3d;
-  /** Heavier vertical structural bay mullions running from sill to head. */
+  /** Vertical or horizontal mullion bars for the default appearance. */
   mullions: readonly AxisAlignedBox3d[];
-  /** Prominent horizontal transom bars on tall windows; empty on shorter windows. */
-  transoms: readonly AxisAlignedBox3d[];
-  /** Slim farmhouse divided-light bars inside window bays. */
-  muntins: readonly AxisAlignedBox3d[];
   /** Openable sash motion; null for fixed windows whose glazing never moves. */
   sashMotion: WindowSashMotion3d | null;
 }>;

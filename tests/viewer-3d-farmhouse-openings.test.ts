@@ -4,7 +4,13 @@ import type { Operation, ResolvedPlan } from "../src/modules/plan/index.js";
 import {
   type AxisAlignedBox3d,
   buildPlan3dScene,
+  type DoorLeaf3d,
+  leafGeometryForStyle,
+  type OpeningStyle,
+  openingStyleColors,
   type Storey3dScene,
+  type Window3d,
+  windowGeometryForStyle,
 } from "../src/modules/viewer3d/index.js";
 
 const appliedPlan = (operations: readonly Operation[]): ResolvedPlan => {
@@ -183,6 +189,45 @@ const doorByName = (source: Storey3dScene, name: string) => {
   return door;
 };
 
+const styledWindowFor = (
+  window: Window3d,
+  style: OpeningStyle,
+): ReturnType<typeof windowGeometryForStyle> =>
+  windowGeometryForStyle(
+    {
+      openingBounds: window.openingBounds,
+      widthAxis: window.widthAxis,
+      widthCm: window.widthCm,
+      heightCm: window.heightCm,
+      mullionCue: window.mullionCue,
+    },
+    style,
+  );
+
+const styledOpenLeafFor = (leaf: DoorLeaf3d, style: OpeningStyle) =>
+  leafGeometryForStyle(
+    {
+      kind: leaf.kind,
+      glazed: leaf.glazed,
+      bounds: leaf.bounds,
+      widthAxis: leaf.widthAxis,
+      latchSide: leaf.latchSide,
+    },
+    style,
+  );
+
+const styledClosedLeafFor = (leaf: DoorLeaf3d, style: OpeningStyle) =>
+  leafGeometryForStyle(
+    {
+      kind: leaf.kind,
+      glazed: leaf.glazed,
+      bounds: leaf.closed.bounds,
+      widthAxis: leaf.closed.widthAxis,
+      latchSide: leaf.closed.latchSide,
+    },
+    style,
+  );
+
 const horizontalExtents = (box: AxisAlignedBox3d) => ({
   x: box.max.x - box.min.x,
   z: box.max.z - box.min.z,
@@ -249,6 +294,63 @@ const glazedLatchStiles = (
   );
 };
 
+const expectHardwareOnLatchStiles = (
+  geometry: Readonly<{
+    bounds: AxisAlignedBox3d;
+    frame: readonly AxisAlignedBox3d[];
+    hardware: readonly AxisAlignedBox3d[];
+  }>,
+): void => {
+  expect(geometry.hardware).toHaveLength(2);
+  const stiles = glazedLatchStiles(geometry);
+  expect(stiles).toHaveLength(2);
+  const widthAxis = widthAxisOf(geometry.bounds);
+  const thicknessAxis = thicknessAxisOf(geometry.bounds);
+  for (const hardware of geometry.hardware) {
+    const mountedStile = stiles.find((stile) => {
+      const overlapsWidth = intervalsOverlapOrTouch(
+        hardware.min[widthAxis],
+        hardware.max[widthAxis],
+        stile.min[widthAxis],
+        stile.max[widthAxis],
+      );
+      const overlapsHeight = intervalsOverlapOrTouch(
+        hardware.min.y,
+        hardware.max.y,
+        stile.min.y,
+        stile.max.y,
+      );
+      const touchesFace = intervalsOverlapOrTouch(
+        hardware.min[thicknessAxis],
+        hardware.max[thicknessAxis],
+        stile.min[thicknessAxis],
+        stile.max[thicknessAxis],
+      );
+      const overlapsWidthPositively =
+        Math.min(hardware.max[widthAxis], stile.max[widthAxis]) -
+          Math.max(hardware.min[widthAxis], stile.min[widthAxis]) >
+        0;
+      const overlapsHeightPositively =
+        Math.min(hardware.max.y, stile.max.y) -
+          Math.max(hardware.min.y, stile.min.y) >
+        0;
+      return (
+        overlapsWidth &&
+        overlapsHeight &&
+        touchesFace &&
+        overlapsWidthPositively &&
+        overlapsHeightPositively
+      );
+    });
+    expect(mountedStile).toBeDefined();
+    if (!mountedStile) continue;
+    expect(centerAlong(hardware, widthAxis)).toBeCloseTo(
+      centerAlong(mountedStile, widthAxis),
+      5,
+    );
+  }
+};
+
 const latchSideFor = (
   geometry: Readonly<{
     bounds: AxisAlignedBox3d;
@@ -274,20 +376,77 @@ const latchSideFor = (
   }
 };
 
-describe("farmhouse 3D window and door geometry", () => {
-  it("gives tall windows a prominent transom bar at ~77% height with aligned upper and lower muntins", () => {
+const styleIdsWithFixedHardware: readonly OpeningStyle[] = [
+  "farmhouse",
+  "japandi",
+  "modern-barn",
+  "mid-century",
+  "soft-classic",
+];
+
+describe("3D opening styles — original default", () => {
+  it("keeps the original warm light wood minimal look with no decorative muntins, transoms or hardware", () => {
+    const ground = storey();
+    const tall = windowByName(ground, "tall-window");
+    const tallStyled = styledWindowFor(tall, "original");
+    expect(tallStyled.transoms).toEqual([]);
+    expect(tallStyled.muntins).toEqual([]);
+    expect(tallStyled.frame).toEqual(tall.frame);
+    expect(tallStyled.pane).toEqual(tall.pane);
+    expect(tallStyled.mullions).toEqual(tall.mullions);
+    expect(tallStyled.mullions).toHaveLength(1);
+    expect(
+      horizontalMinorExtent(tallStyled.mullions[0] ?? tall.pane),
+    ).toBeCloseTo(3, 1);
+
+    const short = windowByName(ground, "short-window");
+    const shortStyled = styledWindowFor(short, "original");
+    expect(shortStyled.mullions).toEqual([]);
+    expect(shortStyled.transoms).toEqual([]);
+    expect(shortStyled.muntins).toEqual([]);
+
+    const tiny = windowByName(ground, "tiny-window");
+    const tinyStyled = styledWindowFor(tiny, "original");
+    expect(tinyStyled.mullions).toEqual([]);
+    expect(tinyStyled.muntins).toEqual([]);
+    expect(tinyStyled.transoms).toEqual([]);
+
+    const glazed = doorByName(ground, "glazed-single").leaves[0];
+    if (!glazed) throw new Error("Expected a glazed door leaf");
+    const glazedOpen = styledOpenLeafFor(glazed, "original");
+    expect(glazedOpen.frame).toEqual(glazed.frame);
+    expect(glazedOpen.glass).toEqual(glazed.glass);
+    expect(glazedOpen.hardware).toEqual([]);
+    expect(glazedOpen.panels).toEqual([]);
+    expect(glazedOpen.frame).toHaveLength(4);
+    const glazedClosed = styledClosedLeafFor(glazed, "original");
+    expect(glazedClosed.frame).toEqual(glazed.closed.frame);
+    expect(glazedClosed.glass).toEqual(glazed.closed.glass);
+    expect(glazedClosed.hardware).toEqual([]);
+
+    const solid = doorByName(ground, "solid-single").leaves[0];
+    if (!solid) throw new Error("Expected a solid door leaf");
+    expect(solid.frame).toEqual([]);
+    expect(solid.panels).toEqual([]);
+    expect(solid.glass).toEqual([]);
+    const solidStyled = styledClosedLeafFor(solid, "original");
+    expect(solidStyled).toEqual({
+      panels: [],
+      frame: [],
+      glass: [],
+      hardware: [],
+    });
+  });
+});
+
+describe("3D opening styles — popular current styles", () => {
+  it("gives farmhouse tall windows a thick transom bar, aligned muntins and heavy bay mullions", () => {
     const ground = storey();
     const window = windowByName(ground, "tall-window");
-    expect(window).toMatchObject({
-      variant: "casement",
-      widthCm: 300,
-      heightCm: 220,
-      sillHeightCm: 70,
-      topHeightCm: 290,
-    });
-    expect(window.transoms).toHaveLength(1);
-    const transom = window.transoms[0];
-    if (!transom) throw new Error("Expected a tall-window transom bar");
+    const styled = styledWindowFor(window, "farmhouse");
+    expect(styled.transoms).toHaveLength(1);
+    const transom = styled.transoms[0];
+    if (!transom) throw new Error("Expected a farmhouse transom bar");
     const transomHeight = verticalExtent(transom);
     expect(transomHeight).toBeGreaterThanOrEqual(7);
     expect(transomHeight).toBeLessThanOrEqual(9);
@@ -297,19 +456,19 @@ describe("farmhouse 3D window and door geometry", () => {
     expect(transomCenterRatio).toBeGreaterThan(0.74);
     expect(transomCenterRatio).toBeLessThan(0.8);
 
-    const frameDepth = horizontalMinorExtent(window.frame[0] ?? transom);
+    const frameDepth = horizontalMinorExtent(styled.frame[0] ?? transom);
     expect(horizontalMinorExtent(transom)).toBeCloseTo(frameDepth, 1);
 
-    const verticalMuntins = window.muntins.filter(
+    const verticalMuntins = styled.muntins.filter(
       (member) =>
         horizontalMajorExtent(member) <= 3 && verticalExtent(member) > 20,
     );
-    const horizontalMuntins = window.muntins.filter(
+    const horizontalMuntins = styled.muntins.filter(
       (member) => verticalExtent(member) <= 3,
     );
     expect(verticalMuntins.length).toBeGreaterThan(0);
     expect(horizontalMuntins.length).toBeGreaterThan(0);
-    for (const member of window.muntins) {
+    for (const member of styled.muntins) {
       const thickness = Math.min(
         horizontalMinorExtent(member),
         verticalExtent(member),
@@ -319,7 +478,6 @@ describe("farmhouse 3D window and door geometry", () => {
     }
     for (const horizontal of horizontalMuntins)
       expect(horizontal.max.y).toBeLessThanOrEqual(transom.min.y);
-
     const lowerMuntins = verticalMuntins.filter(
       (member) => member.max.y <= transom.min.y,
     );
@@ -331,150 +489,229 @@ describe("farmhouse 3D window and door geometry", () => {
     expect(sortedCentersAlong(upperMuntins, "x")).toEqual(
       sortedCentersAlong(lowerMuntins, "x"),
     );
-  });
 
-  it("frames wide windows with heavy continuous vertical bay mullions", () => {
-    const ground = storey();
-    const window = windowByName(ground, "tall-window");
-    expect(window.mullions).toHaveLength(2);
+    expect(styled.mullions).toHaveLength(2);
     const muntinWidth = Math.max(
-      ...window.muntins.map((member) => horizontalMinorExtent(member)),
+      ...styled.muntins.map((member) => horizontalMinorExtent(member)),
     );
-    for (const mullion of window.mullions) {
+    for (const mullion of styled.mullions) {
       expect(horizontalMinorExtent(mullion)).toBeGreaterThanOrEqual(6.9);
       expect(horizontalMinorExtent(mullion)).toBeLessThanOrEqual(7.2);
       expect(horizontalMinorExtent(mullion)).toBeGreaterThan(muntinWidth);
-      expect(mullion.min.y).toBe(76);
-      expect(mullion.max.y).toBe(284);
+      expect(mullion.min.y).toBe(window.sillHeightCm + 4);
+      expect(mullion.max.y).toBe(window.topHeightCm - 4);
     }
   });
 
-  it("omits the heavy transom on shorter windows and keeps tiny windows uncluttered", () => {
+  it("keeps short and tiny farmhouse windows uncluttered", () => {
     const ground = storey();
-    const short = windowByName(ground, "short-window");
-    expect(short.heightCm).toBe(120);
+    const short = styledWindowFor(
+      windowByName(ground, "short-window"),
+      "farmhouse",
+    );
     expect(short.transoms).toEqual([]);
     expect(short.mullions).toHaveLength(1);
     expect(short.muntins.length).toBeGreaterThan(0);
 
-    const tiny = windowByName(ground, "tiny-window");
-    expect(tiny).toMatchObject({ widthCm: 40, heightCm: 40 });
+    const tiny = styledWindowFor(
+      windowByName(ground, "tiny-window"),
+      "farmhouse",
+    );
     expect(tiny.transoms).toEqual([]);
     expect(tiny.muntins).toEqual([]);
+    expect(tiny.mullions).toEqual([]);
   });
 
-  it("builds tall glazed doors with a prominent transom, divided lights and handles", () => {
+  it("derives distinct geometry and fixed colours for all five popular styles", () => {
+    const ground = storey();
+    const tall = windowByName(ground, "tall-window");
+
+    const farmhouse = styledWindowFor(tall, "farmhouse");
+    const softClassic = styledWindowFor(tall, "soft-classic");
+    const midCentury = styledWindowFor(tall, "mid-century");
+    const japandi = styledWindowFor(tall, "japandi");
+    const modernBarn = styledWindowFor(tall, "modern-barn");
+
+    for (const [name, styled, expectedHeight] of [
+      ["farmhouse", farmhouse, 8.5],
+      ["soft-classic", softClassic, 8.5],
+    ] as const) {
+      expect(styled.transoms, name).toHaveLength(1);
+      const transom = styled.transoms[0];
+      if (!transom) throw new Error(`Expected a ${name} transom bar`);
+      expect(verticalExtent(transom)).toBeCloseTo(expectedHeight, 0);
+      expect(styled.muntins.length, name).toBeGreaterThan(0);
+    }
+    expect(
+      farmhouse.muntins.some(
+        (member) => member.max.y <= (farmhouse.transoms[0]?.min.y ?? 0),
+      ),
+    ).toBe(true);
+    const softTransom = softClassic.transoms[0];
+    if (!softTransom) throw new Error("Expected a soft-classic transom");
+    expect(
+      softClassic.muntins.every(
+        (member) =>
+          member.min.y >= softTransom.max.y - 0.01 &&
+          member.max.y <= tall.topHeightCm,
+      ),
+    ).toBe(true);
+
+    expect(midCentury.transoms).toHaveLength(1);
+    const midTransom = midCentury.transoms[0];
+    if (!midTransom)
+      throw new Error("Expected a mid-century clerestory transom");
+    expect(verticalExtent(midTransom)).toBeCloseTo(6, 0);
+    const midRatio =
+      ((midTransom.min.y + midTransom.max.y) / 2 - tall.sillHeightCm) /
+      tall.heightCm;
+    expect(midRatio).toBeGreaterThan(0.78);
+    expect(midRatio).toBeLessThan(0.82);
+    expect(midCentury.muntins).toEqual([]);
+
+    for (const styled of [japandi, modernBarn]) {
+      expect(styled.transoms).toEqual([]);
+      expect(styled.muntins).toEqual([]);
+      expect(styled.mullions).toHaveLength(2);
+    }
+    const japandiSillDepth = horizontalMinorExtent(
+      japandi.frame[1] ?? tall.pane,
+    );
+    const japandiHeadDepth = horizontalMinorExtent(
+      japandi.frame[0] ?? tall.pane,
+    );
+    expect(japandiSillDepth).toBeGreaterThan(japandiHeadDepth + 6);
+
+    const farmhouseFrameFace = verticalExtent(farmhouse.frame[0] ?? tall.pane);
+    expect(farmhouseFrameFace).toBeCloseTo(4, 1);
+    const softClassicFrameFace = verticalExtent(
+      softClassic.frame[0] ?? tall.pane,
+    );
+    expect(softClassicFrameFace).toBeCloseTo(4.5, 1);
+    const midCenturyFrameFace = verticalExtent(
+      midCentury.frame[0] ?? tall.pane,
+    );
+    expect(midCenturyFrameFace).toBeCloseTo(4.5, 1);
+    const japandiFrameFace = verticalExtent(japandi.frame[0] ?? tall.pane);
+    expect(japandiFrameFace).toBeCloseTo(3.5, 1);
+    const modernBarnFrameFace = verticalExtent(
+      modernBarn.frame[0] ?? tall.pane,
+    );
+    expect(modernBarnFrameFace).toBeCloseTo(3.5, 1);
+
+    expect(openingStyleColors.farmhouse.windowFrame).toBe(0x2e3236);
+    expect(openingStyleColors.japandi.windowFrame).toBe(0xd6be9b);
+    expect(openingStyleColors["modern-barn"].windowFrame).toBe(0x2a2e33);
+    expect(openingStyleColors["mid-century"].windowFrame).toBe(0x9b5b36);
+    expect(openingStyleColors["soft-classic"].windowFrame).toBe(0xf4efe5);
+    expect(openingStyleColors["soft-classic"].doorSolidFrame).toBe(0x5d7a72);
+    expect(openingStyleColors["soft-classic"].hardware).toBe(0xb8935a);
+  });
+
+  it("gives glazed doors style-accurate transoms, French grids and stile-flush hardware", () => {
     const ground = storey();
     for (const name of ["glazed-single", "glazed-slider"]) {
       const door = doorByName(ground, name);
       expect(door.glazed).toBe(true);
-      expect(door.leaves.length).toBeGreaterThan(0);
       for (const leaf of door.leaves) {
-        expect(leaf.glazed).toBe(true);
-        expect(leaf.glass).toHaveLength(1);
-        expect(leaf.hardware).toHaveLength(2);
-        const leafWidth = horizontalMajorExtent(leaf.closed.bounds);
-        const leafThickness = horizontalMinorExtent(leaf.closed.bounds);
-        const transomBars = leaf.closed.frame.filter(
-          (member) =>
-            verticalExtent(member) >= 7 &&
-            verticalExtent(member) < 20 &&
-            horizontalMajorExtent(member) >= leafWidth * 0.7,
-        );
-        expect(transomBars).toHaveLength(1);
-        const transom = transomBars[0];
-        if (!transom) throw new Error("Expected a glazed-door transom bar");
-        expect(verticalExtent(transom)).toBeGreaterThanOrEqual(7);
-        expect(verticalExtent(transom)).toBeLessThanOrEqual(9);
-        const transomCenterRatio =
-          ((transom.min.y + transom.max.y) / 2 - leaf.closed.bounds.min.y) /
-          (leaf.closed.bounds.max.y - leaf.closed.bounds.min.y);
-        expect(transomCenterRatio).toBeGreaterThan(0.73);
-        expect(transomCenterRatio).toBeLessThan(0.81);
-        const muntins = leaf.closed.frame.filter(
-          (member) =>
-            horizontalMinorExtent(member) < leafThickness - 0.5 &&
-            verticalExtent(member) < 210,
-        );
-        expect(muntins.length).toBeGreaterThan(0);
-        for (const muntin of muntins) {
-          const thickness = Math.min(
-            horizontalMinorExtent(muntin),
-            verticalExtent(muntin),
-          );
-          expect(thickness).toBeLessThanOrEqual(2.6);
-        }
-        expect(leaf.frame.length).toBe(leaf.closed.frame.length);
-        expect(leaf.panels).toEqual([]);
-      }
-    }
-    const slider = doorByName(ground, "glazed-slider");
-    for (const leaf of slider.leaves) {
-      expect(leaf.closed.bounds).toEqual(leaf.bounds);
-      expect(leaf.frame.length).toBe(leaf.closed.frame.length);
-    }
-  });
-
-  it("mounts glazed-door handles on the solid latch stile in closed and open poses", () => {
-    const ground = storey();
-    for (const name of ["glazed-single", "glazed-slider"]) {
-      const door = doorByName(ground, name);
-      for (const leaf of door.leaves) {
-        for (const geometry of [leaf.closed, leaf]) {
-          expect(geometry.hardware).toHaveLength(2);
-          const stiles = glazedLatchStiles(geometry);
-          expect(stiles).toHaveLength(2);
-          const widthAxis = widthAxisOf(geometry.bounds);
-          const thicknessAxis = thicknessAxisOf(geometry.bounds);
-          for (const hardware of geometry.hardware) {
-            const mountedStile = stiles.find((stile) => {
-              const overlapsWidth = intervalsOverlapOrTouch(
-                hardware.min[widthAxis],
-                hardware.max[widthAxis],
-                stile.min[widthAxis],
-                stile.max[widthAxis],
-              );
-              const overlapsHeight = intervalsOverlapOrTouch(
-                hardware.min.y,
-                hardware.max.y,
-                stile.min.y,
-                stile.max.y,
-              );
-              const touchesFace = intervalsOverlapOrTouch(
-                hardware.min[thicknessAxis],
-                hardware.max[thicknessAxis],
-                stile.min[thicknessAxis],
-                stile.max[thicknessAxis],
-              );
-              const overlapsWidthPositively =
-                Math.min(hardware.max[widthAxis], stile.max[widthAxis]) -
-                  Math.max(hardware.min[widthAxis], stile.min[widthAxis]) >
-                0;
-              const overlapsHeightPositively =
-                Math.min(hardware.max.y, stile.max.y) -
-                  Math.max(hardware.min.y, stile.min.y) >
-                0;
-              return (
-                overlapsWidth &&
-                overlapsHeight &&
-                touchesFace &&
-                overlapsWidthPositively &&
-                overlapsHeightPositively
-              );
-            });
-            expect(mountedStile).toBeDefined();
-            if (!mountedStile) continue;
-            expect(centerAlong(hardware, widthAxis)).toBeCloseTo(
-              centerAlong(mountedStile, widthAxis),
-              5,
+        for (const style of styleIdsWithFixedHardware) {
+          const closed = styledClosedLeafFor(leaf, style);
+          expect(closed.glass, `${name} ${style}`).toHaveLength(1);
+          expect(closed.panels, `${name} ${style}`).toEqual([]);
+          expectHardwareOnLatchStiles({
+            bounds: leaf.closed.bounds,
+            frame: closed.frame,
+            hardware: closed.hardware,
+          });
+          if (style === "farmhouse" || style === "soft-classic") {
+            const transom = closed.frame.find(
+              (member) =>
+                verticalExtent(member) >= 7 &&
+                verticalExtent(member) < 20 &&
+                horizontalMajorExtent(member) >=
+                  horizontalMajorExtent(leaf.closed.bounds) * 0.7,
             );
+            expect(transom, `${name} ${style} transom`).toBeDefined();
+            const thinMuntins = closed.frame.filter(
+              (member) =>
+                horizontalMinorExtent(member) < leaf.thicknessCm - 0.5,
+            );
+            expect(
+              thinMuntins.length,
+              `${name} ${style} muntins`,
+            ).toBeGreaterThan(0);
+          } else {
+            expect(closed.frame, `${name} ${style}`).toHaveLength(4);
           }
         }
+        const original = styledClosedLeafFor(leaf, "original");
+        expect(original.frame).toHaveLength(4);
+        expect(original.hardware).toEqual([]);
       }
     }
   });
 
-  it("places hinged hardware on the latch side in closed and open poses for every wall, hinge and swing", () => {
+  it("styles solid doors as paneled, flush or teak lites with matching hardware", () => {
+    const ground = storey();
+    const solid = doorByName(ground, "solid-single").leaves[0];
+    if (!solid) throw new Error("Expected a solid door leaf");
+    const bounds = solid.closed.bounds;
+
+    for (const style of ["farmhouse", "soft-classic"] as const) {
+      const styled = styledClosedLeafFor(solid, style);
+      expect(styled.panels, style).toHaveLength(2);
+      expect(styled.frame, style).toHaveLength(5);
+      expect(styled.hardware, style).toHaveLength(2);
+      expect(styled.glass, style).toEqual([]);
+      const thickness = horizontalMinorExtent(bounds);
+      for (const panel of styled.panels)
+        expect(horizontalMinorExtent(panel)).toBeGreaterThan(thickness);
+    }
+
+    for (const style of ["japandi", "modern-barn"] as const) {
+      const styled = styledClosedLeafFor(solid, style);
+      expect(styled.panels, style).toEqual([]);
+      expect(styled.frame, style).toEqual([]);
+      expect(styled.glass, style).toEqual([]);
+      expect(styled.hardware, style).toHaveLength(2);
+      const widthAxis = widthAxisOf(bounds);
+      for (const hardware of styled.hardware) {
+        const width = extentAlong(hardware, widthAxis);
+        const height = verticalExtent(hardware);
+        if (style === "modern-barn") {
+          expect(height).toBeGreaterThan(width * 4);
+          expect(height).toBeGreaterThan(30);
+        } else {
+          expect(width).toBeLessThanOrEqual(8);
+          expect(height).toBeLessThan(width);
+        }
+      }
+    }
+
+    const midCentury = styledClosedLeafFor(solid, "mid-century");
+    expect(midCentury.glass).toHaveLength(3);
+    expect(midCentury.frame.length).toBeGreaterThan(4);
+    expect(midCentury.hardware).toHaveLength(2);
+    const lites = [...midCentury.glass].toSorted(
+      (left, right) => left.min.y - right.min.y,
+    );
+    for (const [index, lite] of lites.entries()) {
+      const previous = lites[index - 1];
+      if (previous) expect(lite.min.y).toBeGreaterThan(previous.max.y);
+      expect(lite.min.x).toBeGreaterThanOrEqual(bounds.min.x);
+      expect(lite.max.x).toBeLessThanOrEqual(bounds.max.x);
+      expect(lite.min.y).toBeGreaterThan(bounds.min.y);
+      expect(lite.max.y).toBeLessThan(bounds.max.y);
+    }
+    const centerLite = lites[1];
+    if (!centerLite) throw new Error("Expected a middle mid-century lite");
+    expect(centerAlong(centerLite, "x")).toBeCloseTo(
+      centerAlong(bounds, "x"),
+      1,
+    );
+  });
+
+  it("places hardware on the latch side in open and closed poses for every style (R2)", () => {
     const walls = [
       "shell-south",
       "shell-east",
@@ -515,8 +752,7 @@ describe("farmhouse 3D window and door geometry", () => {
               (candidate) => candidate.levelName === "ground",
             );
             if (!ground) throw new Error("Missing ground storey");
-            const door = doorByName(ground, "probe-door");
-            const leaf = door.leaves[0];
+            const leaf = doorByName(ground, "probe-door").leaves[0];
             if (!leaf) throw new Error("Expected a single hinged leaf");
             if (leaf.hinge === null || leaf.openEnd === null)
               throw new Error(
@@ -524,46 +760,24 @@ describe("farmhouse 3D window and door geometry", () => {
               );
             if (leaf.closedEnd === null)
               throw new Error("Expected a closed endpoint on the hinged leaf");
-            latchSideFor(leaf, leaf.hinge, leaf.openEnd);
-            latchSideFor(leaf.closed, leaf.hinge, leaf.closedEnd);
+            for (const style of styleIdsWithFixedHardware) {
+              const openStyled = styledOpenLeafFor(leaf, style);
+              latchSideFor(
+                { bounds: leaf.bounds, hardware: openStyled.hardware },
+                leaf.hinge,
+                leaf.openEnd,
+              );
+              const closedStyled = styledClosedLeafFor(leaf, style);
+              latchSideFor(
+                { bounds: leaf.closed.bounds, hardware: closedStyled.hardware },
+                leaf.hinge,
+                leaf.closedEnd,
+              );
+            }
+            const originalOpen = styledOpenLeafFor(leaf, "original");
+            expect(originalOpen.hardware).toEqual([]);
+            const originalClosed = styledClosedLeafFor(leaf, "original");
+            expect(originalClosed.hardware).toEqual([]);
           }
-  });
-
-  it("paints solid doors with paneled farmhouse stiles, rails and dark hardware", () => {
-    const ground = storey();
-    const door = doorByName(ground, "solid-single");
-    expect(door.glazed).toBe(false);
-    const leaf = door.leaves[0];
-    if (!leaf) throw new Error("Expected a solid door leaf");
-    expect(leaf.glazed).toBe(false);
-    expect(leaf.glass).toEqual([]);
-    expect(leaf.panels).toHaveLength(2);
-    expect(leaf.frame).toHaveLength(5);
-    expect(leaf.hardware).toHaveLength(2);
-    expect(leaf.closed.panels).toHaveLength(2);
-    expect(leaf.closed.frame).toHaveLength(5);
-    expect(leaf.closed.glass).toEqual([]);
-    expect(leaf.closed.hardware).toHaveLength(2);
-    const leafThickness = horizontalMinorExtent(leaf.closed.bounds);
-    const boundsExtents = horizontalExtents(leaf.closed.bounds);
-    const widthAxis = boundsExtents.x > boundsExtents.z ? "x" : "z";
-    for (const panel of leaf.closed.panels) {
-      expect(horizontalMinorExtent(panel)).toBeGreaterThan(leafThickness);
-      expect(panel.min[widthAxis]).toBeGreaterThan(
-        leaf.closed.bounds.min[widthAxis],
-      );
-      expect(panel.max[widthAxis]).toBeLessThan(
-        leaf.closed.bounds.max[widthAxis],
-      );
-      expect(panel.min.y).toBeGreaterThan(leaf.closed.bounds.min.y);
-      expect(panel.max.y).toBeLessThan(leaf.closed.bounds.max.y);
-    }
-    for (const hardware of leaf.closed.hardware) {
-      expect(horizontalMinorExtent(hardware)).toBeGreaterThanOrEqual(2);
-      expect(verticalExtent(hardware)).toBeGreaterThan(1);
-    }
-    expect(leaf.frame.length).toBe(leaf.closed.frame.length);
-    expect(leaf.panels.length).toBe(leaf.closed.panels.length);
-    expect(leaf.hardware.length).toBe(leaf.closed.hardware.length);
   });
 });

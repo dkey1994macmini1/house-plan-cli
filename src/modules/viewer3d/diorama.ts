@@ -34,6 +34,13 @@ import type {
   Storey3dScene,
   Vec3,
 } from "./model.js";
+import {
+  defaultOpeningStyle,
+  leafGeometryForStyle,
+  type OpeningStyle,
+  openingStyleColors,
+  windowGeometryForStyle,
+} from "./opening-styles.js";
 
 export type Viewer3dTheme = "light" | "dark";
 
@@ -50,8 +57,10 @@ const palettes = {
     cap: 0x4a4137,
     timber: 0xb47d4f,
     frame: 0x8f5e38,
-    trim: 0xf4efe5,
-    panel: 0xe9e2d5,
+    windowFrame: 0x8f5e38,
+    doorGlazedFrame: 0xb47d4f,
+    doorSolidFrame: 0xb47d4f,
+    doorPanel: 0xb47d4f,
     hardware: 0x3b342c,
     glass: 0xb8dce0,
     linen: 0xe9d9be,
@@ -80,8 +89,10 @@ const palettes = {
     cap: 0x342939,
     timber: 0xb47e4c,
     frame: 0xb68552,
-    trim: 0xdcd6ca,
-    panel: 0xcfc8ba,
+    windowFrame: 0xb68552,
+    doorGlazedFrame: 0xb47e4c,
+    doorSolidFrame: 0xb47e4c,
+    doorPanel: 0xb47e4c,
     hardware: 0x2b2622,
     glass: 0x8fbec7,
     linen: 0xceab8d,
@@ -109,8 +120,10 @@ type Finish =
   | "interior"
   | "timber"
   | "frame"
-  | "trim"
-  | "panel"
+  | "windowFrame"
+  | "doorGlazedFrame"
+  | "doorSolidFrame"
+  | "doorPanel"
   | "hardware"
   | "glass"
   | "linen"
@@ -128,8 +141,10 @@ const finishes: readonly Finish[] = [
   "interior",
   "timber",
   "frame",
-  "trim",
-  "panel",
+  "windowFrame",
+  "doorGlazedFrame",
+  "doorSolidFrame",
+  "doorPanel",
   "hardware",
   "glass",
   "linen",
@@ -191,15 +206,7 @@ const createMaterials = (): ReadonlyMap<Finish, MeshStandardMaterial> => {
       finish,
       new MeshStandardMaterial({
         roughness:
-          finish === "glass"
-            ? 0.28
-            : finish === "trim"
-              ? 0.62
-              : finish === "panel"
-                ? 0.68
-                : finish === "hardware"
-                  ? 0.42
-                  : 0.89,
+          finish === "glass" ? 0.28 : finish === "hardware" ? 0.42 : 0.89,
         metalness: finish === "hardware" ? 0.35 : 0,
         transparent: finish === "glass",
         opacity: finish === "glass" ? 0.44 : 1,
@@ -486,6 +493,8 @@ export const createDiorama = (
   let roofShadowMesh: Mesh | null = null;
   let palette: Palette = palettes.light;
   let currentTheme: Viewer3dTheme = "light";
+  let currentOpeningStyle: OpeningStyle = defaultOpeningStyle;
+  let currentStorey: Storey3dScene | null = null;
   let currentFraming: Storey3dScene["framing"] | null = null;
   let lightingMode: DioramaLightingMode = "studio";
   let solarDirection: Vec3 = { x: 0.2, y: 0.9, z: 0.35 };
@@ -565,30 +574,49 @@ export const createDiorama = (
     origin: HorizontalPoint,
     segmentId: string | null,
   ): void => {
+    const styled = leafGeometryForStyle(
+      {
+        kind: leaf.kind,
+        glazed: leaf.glazed,
+        bounds: geometry.bounds,
+        widthAxis: geometry.widthAxis,
+        latchSide: geometry.latchSide,
+      },
+      currentOpeningStyle,
+    );
     if (leaf.kind === "overhead") {
-      for (const panel of geometry.panels)
-        cutBoxIn(parent, panel, "trim", segmentId, origin);
-      for (const member of geometry.frame)
-        cutBoxIn(parent, member, "trim", segmentId, origin);
-      for (const pane of geometry.glass)
+      for (const panel of styled.panels)
+        cutBoxIn(parent, panel, "doorPanel", segmentId, origin);
+      for (const member of styled.frame)
+        cutBoxIn(parent, member, "doorGlazedFrame", segmentId, origin);
+      for (const pane of styled.glass)
         cutBoxIn(parent, pane, "glass", segmentId, origin);
       return;
     }
     if (leaf.glazed) {
-      for (const member of geometry.frame)
-        cutBoxIn(parent, member, "trim", segmentId, origin);
-      for (const pane of geometry.glass)
+      for (const member of styled.frame)
+        cutBoxIn(parent, member, "doorGlazedFrame", segmentId, origin);
+      for (const pane of styled.glass)
         cutBoxIn(parent, pane, "glass", segmentId, origin);
-      for (const hardware of geometry.hardware)
+      for (const hardware of styled.hardware)
         cutBoxIn(parent, hardware, "hardware", segmentId, origin);
       return;
     }
-    cutBoxIn(parent, geometry.bounds, "panel", segmentId, origin);
-    for (const member of geometry.frame)
-      cutBoxIn(parent, member, "trim", segmentId, origin);
-    for (const panel of geometry.panels)
-      cutBoxIn(parent, panel, "trim", segmentId, origin);
-    for (const hardware of geometry.hardware)
+    if (styled.glass.length > 0) {
+      for (const member of styled.frame)
+        cutBoxIn(parent, member, "doorSolidFrame", segmentId, origin);
+      for (const pane of styled.glass)
+        cutBoxIn(parent, pane, "glass", segmentId, origin);
+      for (const hardware of styled.hardware)
+        cutBoxIn(parent, hardware, "hardware", segmentId, origin);
+      return;
+    }
+    cutBoxIn(parent, geometry.bounds, "doorPanel", segmentId, origin);
+    for (const member of styled.frame)
+      cutBoxIn(parent, member, "doorSolidFrame", segmentId, origin);
+    for (const panel of styled.panels)
+      cutBoxIn(parent, panel, "doorSolidFrame", segmentId, origin);
+    for (const hardware of styled.hardware)
       cutBoxIn(parent, hardware, "hardware", segmentId, origin);
   };
 
@@ -778,7 +806,27 @@ export const createDiorama = (
     updateRoofShadowVisibility();
   };
 
-  const rebuild = (storey: Storey3dScene): void => {
+  const applyOpeningStyleColors = (): void => {
+    if (currentOpeningStyle === "original") {
+      materials.get("windowFrame")?.color.setHex(palette.frame);
+      materials.get("doorGlazedFrame")?.color.setHex(palette.timber);
+      materials.get("doorSolidFrame")?.color.setHex(palette.timber);
+      materials.get("doorPanel")?.color.setHex(palette.timber);
+      materials.get("hardware")?.color.setHex(palette.hardware);
+      return;
+    }
+    const colors = openingStyleColors[currentOpeningStyle];
+    materials.get("windowFrame")?.color.setHex(colors.windowFrame);
+    materials.get("doorGlazedFrame")?.color.setHex(colors.doorGlazedFrame);
+    materials.get("doorSolidFrame")?.color.setHex(colors.doorSolidFrame);
+    materials.get("doorPanel")?.color.setHex(colors.doorPanel);
+    materials.get("hardware")?.color.setHex(colors.hardware);
+  };
+
+  const rebuild = (storey: Storey3dScene, preserveOpenings = false): void => {
+    const savedProgress = openingsProgress;
+    const savedMotion = openingsMotion;
+    currentStorey = storey;
     dropMarker.hide();
     group.clear();
     if (roofShadowMesh) {
@@ -787,7 +835,7 @@ export const createDiorama = (
     }
     cuts.length = 0;
     openingAnimators.length = 0;
-    openingsMotion = null;
+    if (!preserveOpenings) openingsMotion = null;
     for (const surface of surfaces.splice(0)) surface.dispose();
     for (const { texture, mesh } of labels.splice(0)) {
       texture.dispose();
@@ -807,17 +855,27 @@ export const createDiorama = (
     for (const door of storey.doors)
       for (const leaf of door.leaves) addDoorLeaf(leaf, door.exteriorSegmentId);
     for (const window of storey.windows) {
+      const styled = windowGeometryForStyle(
+        {
+          openingBounds: window.openingBounds,
+          widthAxis: window.widthAxis,
+          widthCm: window.widthCm,
+          heightCm: window.heightCm,
+          mullionCue: window.mullionCue,
+        },
+        currentOpeningStyle,
+      );
       for (const member of [
-        ...window.frame,
-        ...window.mullions,
-        ...window.transoms,
+        ...styled.frame,
+        ...styled.mullions,
+        ...styled.transoms,
       ])
-        cutBox(member, "trim", window.exteriorSegmentId);
+        cutBox(member, "windowFrame", window.exteriorSegmentId);
       const motion = window.sashMotion;
       if (!motion) {
-        for (const member of window.muntins)
-          cutBox(member, "trim", window.exteriorSegmentId);
-        cutBox(window.pane, "glass", window.exteriorSegmentId);
+        for (const member of styled.muntins)
+          cutBox(member, "windowFrame", window.exteriorSegmentId);
+        cutBox(styled.pane, "glass", window.exteriorSegmentId);
         continue;
       }
       const paneGroup = new Group();
@@ -827,13 +885,19 @@ export const createDiorama = (
       paneGroup.position.set(pivot.x, 0, pivot.z);
       cutBoxIn(
         paneGroup,
-        window.pane,
+        styled.pane,
         "glass",
         window.exteriorSegmentId,
         pivot,
       );
-      for (const muntin of window.muntins)
-        cutBoxIn(paneGroup, muntin, "trim", window.exteriorSegmentId, pivot);
+      for (const muntin of styled.muntins)
+        cutBoxIn(
+          paneGroup,
+          muntin,
+          "windowFrame",
+          window.exteriorSegmentId,
+          pivot,
+        );
       openingAnimators.push({
         apply(progress) {
           const openness = 1 - progress;
@@ -873,7 +937,12 @@ export const createDiorama = (
         group.add(roofShadowMesh);
       }
     }
-    openingsProgress = openingsClosed ? 1 : 0;
+    if (preserveOpenings) {
+      openingsProgress = savedProgress;
+      openingsMotion = savedMotion;
+    } else {
+      openingsProgress = openingsClosed ? 1 : 0;
+    }
     applyOpeningsProgress(openingsProgress);
     applyLighting();
   };
@@ -884,11 +953,19 @@ export const createDiorama = (
     dropMarker.setTheme(theme);
     for (const [finish, material] of materials)
       material.color.setHex(palette[finish]);
+    applyOpeningStyleColors();
     cap.color.setHex(palette.cap);
     ink.color.setHex(palette.ink);
     ink.opacity = palette.inkOpacity;
     applyLighting();
     for (const label of labels) drawLabel(label, palette);
+  };
+
+  const setOpeningStyle = (style: OpeningStyle): void => {
+    if (style === currentOpeningStyle) return;
+    currentOpeningStyle = style;
+    applyOpeningStyleColors();
+    if (currentStorey) rebuild(currentStorey, true);
   };
 
   const setWallHeights = (
@@ -954,6 +1031,7 @@ export const createDiorama = (
   return {
     rebuild,
     setTheme,
+    setOpeningStyle,
     setWallHeights,
     orientLabels,
     setOpeningsClosed,

@@ -15,6 +15,7 @@ import {
 import {
   buildPlan3dScene,
   type Storey3dScene,
+  windowGeometryForStyle,
 } from "../src/modules/viewer3d/index.js";
 import {
   groundOperations,
@@ -1483,41 +1484,171 @@ describe("3D first-person runtime", () => {
     ).toBe(true);
   });
 
-  it("renders farmhouse openings in warm cream painted wood with shadow-casting trim and bronze hardware", () => {
+  const materialColorOf = (mesh: Mesh): number =>
+    (mesh.material as MeshStandardMaterial).color.getHex();
+
+  const cameraSnapshot = (): {
+    position: Vector3;
+    quaternion: import("three").Quaternion;
+  } => {
+    const camera = runtimeHarness.camera;
+    if (!camera) throw new Error("Expected a rendered camera snapshot");
+    return {
+      position: camera.position.clone(),
+      quaternion: camera.quaternion.clone(),
+    };
+  };
+
+  const expectCameraUnchanged = (snapshot: {
+    position: Vector3;
+    quaternion: import("three").Quaternion;
+  }): void => {
+    const current = cameraSnapshot();
+    expect(current.position.distanceTo(snapshot.position)).toBeLessThan(1e-6);
+    expect(
+      Math.abs(current.quaternion.dot(snapshot.quaternion)),
+    ).toBeGreaterThan(0.999999);
+  };
+
+  it("keeps the original light wood look by default and switches styles live without resetting the camera", () => {
     const container = setupDom();
     const runtime = createViewer3dRuntime({
       container: container as unknown as HTMLElement,
     });
-    const trimColor = 0xf4efe5;
-    const panelColor = 0xe9e2d5;
-    const hardwareColor = 0x3b342c;
-    const materialColor = (mesh: Mesh): number =>
-      (mesh.material as MeshStandardMaterial).color.getHex();
+    runtime.setStorey(glazedDoorsStorey());
+    flushFrame(600);
+    const originalColor = 0xb47d4f;
+    const farmhouseColor = 0x2e3236;
+    const farmhouseHardware = 0x6b5233;
+    const softClassicFrame = 0xf4efe5;
+    const softClassicHardware = 0xb8935a;
+    const modernBarnFrame = 0x2a2e33;
+    expect(runtime.currentOpeningStyle()).toBe("original");
+
+    const snapshot = cameraSnapshot();
+    const originalMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
+    const originalFrames = originalMeshes.filter(
+      (mesh) => materialColorOf(mesh) === originalColor,
+    );
+    expect(originalFrames.length).toBeGreaterThan(4);
+    expect(
+      originalMeshes.some(
+        (mesh) => materialColorOf(mesh) === farmhouseHardware,
+      ),
+    ).toBe(false);
+    for (const mesh of originalFrames) expect(mesh.castShadow).toBe(true);
+
+    const shadowUpdatesBefore = runtimeHarness.shadowUpdates.length;
+    runtime.setOpeningStyle("farmhouse");
+    flushFrame(600);
+    expect(runtime.currentOpeningStyle()).toBe("farmhouse");
+    expectCameraUnchanged(snapshot);
+    expect(runtimeHarness.shadowUpdates.length).toBeGreaterThan(
+      shadowUpdatesBefore,
+    );
+    const farmhouseMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
+    const farmhouseFrames = farmhouseMeshes.filter(
+      (mesh) => materialColorOf(mesh) === farmhouseColor,
+    );
+    expect(farmhouseFrames.length).toBeGreaterThan(4);
+    expect(
+      farmhouseMeshes.some(
+        (mesh) => materialColorOf(mesh) === farmhouseHardware,
+      ),
+    ).toBe(true);
+    for (const mesh of farmhouseFrames) expect(mesh.castShadow).toBe(true);
+
+    runtime.setOpeningStyle("soft-classic");
+    flushFrame(600);
+    expectCameraUnchanged(snapshot);
+    const softClassicMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
+    expect(
+      softClassicMeshes.some(
+        (mesh) => materialColorOf(mesh) === softClassicFrame,
+      ),
+    ).toBe(true);
+    expect(
+      softClassicMeshes.some(
+        (mesh) => materialColorOf(mesh) === softClassicHardware,
+      ),
+    ).toBe(true);
+
+    runtime.setOpeningStyle("modern-barn");
+    flushFrame(600);
+    expectCameraUnchanged(snapshot);
+    const modernBarnMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
+    expect(
+      modernBarnMeshes.some(
+        (mesh) => materialColorOf(mesh) === modernBarnFrame,
+      ),
+    ).toBe(true);
+
+    runtime.setOpeningStyle("original");
+    flushFrame(600);
+    expectCameraUnchanged(snapshot);
+    const restoredMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
+    expect(
+      restoredMeshes.filter((mesh) => materialColorOf(mesh) === originalColor)
+        .length,
+    ).toBeGreaterThan(4);
+    expect(
+      restoredMeshes.some((mesh) => materialColorOf(mesh) === farmhouseColor),
+    ).toBe(false);
+  });
+
+  it("preserves the openings closed state while switching opening styles", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(openingsStorey());
+    flushFrame(600);
+    runtime.setOpeningsClosed(true);
+    flushFrame(500);
+    expect(sceneObjectsNamed("door-leaf:")[0]?.rotation.y).toBeCloseTo(0, 5);
+
+    runtime.setOpeningStyle("farmhouse");
+    flushFrame(600);
+    expect(sceneObjectsNamed("door-leaf:")[0]?.rotation.y).toBeCloseTo(0, 5);
+    expect(runtime.areOpeningsClosed()).toBe(true);
+
+    runtime.setOpeningsClosed(false);
+    flushFrame(500);
+    expect(
+      Math.abs(sceneObjectsNamed("door-leaf:")[0]?.rotation.y ?? 0),
+    ).toBeGreaterThan(0.5);
+  });
+
+  it("renders farmhouse paneled solid doors and glazed doors with shadow-casting style meshes", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setOpeningStyle("farmhouse");
+    const frameColor = 0x2e3236;
+    const panelColor = 0x23272b;
+    const hardwareColor = 0x6b5233;
 
     runtime.setStorey(glazedDoorsStorey());
     flushFrame(600);
     const glazedMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
-    const glazedTrim = glazedMeshes.filter(
-      (mesh) => materialColor(mesh) === trimColor,
+    const glazedFrames = glazedMeshes.filter(
+      (mesh) => materialColorOf(mesh) === frameColor,
     );
-    expect(glazedTrim.length).toBeGreaterThan(4);
-    for (const mesh of glazedTrim) expect(mesh.castShadow).toBe(true);
+    expect(glazedFrames.length).toBeGreaterThan(4);
+    for (const mesh of glazedFrames) expect(mesh.castShadow).toBe(true);
     expect(
-      glazedMeshes.some((mesh) => materialColor(mesh) === hardwareColor),
+      glazedMeshes.some((mesh) => materialColorOf(mesh) === hardwareColor),
     ).toBe(true);
 
     runtime.setStorey(openingsStorey());
     flushFrame(600);
     const solidMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
-    const solidColors = solidMeshes.map(materialColor);
-    expect(solidColors).toContain(trimColor);
+    const solidColors = solidMeshes.map(materialColorOf);
+    expect(solidColors).toContain(frameColor);
     expect(solidColors).toContain(panelColor);
     expect(solidColors).toContain(hardwareColor);
     for (const mesh of solidMeshes) expect(mesh.castShadow).toBe(true);
-    const trimMeshes = solidMeshes.filter(
-      (mesh) => materialColor(mesh) === trimColor,
-    );
-    expect(trimMeshes.some((mesh) => mesh.castShadow)).toBe(true);
 
     runtime.setOpeningsClosed(true);
     flushFrame(500);
@@ -1534,28 +1665,41 @@ describe("3D first-person runtime", () => {
     const runtime = createViewer3dRuntime({
       container: container as unknown as HTMLElement,
     });
+    runtime.setOpeningStyle("farmhouse");
     const storey = openingsStorey();
     const casement = storey.windows.find(
       (window) => window.name === "casement-window",
     );
     if (!casement) throw new Error("Expected the casement window");
     expect(casement.sashMotion).not.toBeNull();
-    expect(casement.muntins.length).toBeGreaterThan(0);
+    const styledWindow = windowGeometryForStyle(
+      {
+        openingBounds: casement.openingBounds,
+        widthAxis: casement.widthAxis,
+        widthCm: casement.widthCm,
+        heightCm: casement.heightCm,
+        mullionCue: casement.mullionCue,
+      },
+      "farmhouse",
+    );
+    expect(styledWindow.muntins.length).toBeGreaterThan(0);
     runtime.setStorey(storey);
     flushFrame(600);
     expect(runtime.areOpeningsClosed()).toBe(false);
     const paneGroup = sceneObjectsNamed(`window-pane:${casement.id}`)[0];
     if (!paneGroup) throw new Error("Expected the casement pane group");
     expect(Math.abs(paneGroup.rotation.y)).toBeGreaterThan(0.1);
-    const trimColor = 0xf4efe5;
+    const frameColor = 0x2e3236;
     const muntinMeshes = paneGroup.children.filter(
       (child): child is Mesh =>
-        child instanceof Mesh &&
-        (child.material as MeshStandardMaterial).color.getHex() === trimColor,
+        child instanceof Mesh && materialColorOf(child) === frameColor,
     );
-    expect(muntinMeshes).toHaveLength(casement.muntins.length);
-    expect(paneGroup.children).toHaveLength(casement.muntins.length + 1);
-    for (const muntin of muntinMeshes) expect(muntin.parent).toBe(paneGroup);
+    expect(muntinMeshes).toHaveLength(styledWindow.muntins.length);
+    expect(paneGroup.children).toHaveLength(styledWindow.muntins.length + 1);
+    for (const muntin of muntinMeshes) {
+      expect(muntin.parent).toBe(paneGroup);
+      expect(muntin.castShadow).toBe(true);
+    }
     const worldPositions = (): Vector3[] => {
       runtimeHarness.scene?.updateMatrixWorld(true);
       return muntinMeshes.map((mesh) => mesh.getWorldPosition(new Vector3()));

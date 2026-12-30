@@ -635,23 +635,17 @@ describe("3D scene derivation", () => {
         max: { x: 320, y: 210, z: -1090 },
       },
       pane: {
-        min: { x: 186, y: 96, z: -1101 },
-        max: { x: 314, y: 204, z: -1099 },
+        min: { x: 184, y: 94, z: -1101 },
+        max: { x: 316, y: 206, z: -1099 },
       },
     });
     expect(kitchenWindow.frame).toEqual([
-      { min: { x: 180, y: 204, z: -1104 }, max: { x: 320, y: 210, z: -1096 } },
-      { min: { x: 180, y: 90, z: -1105 }, max: { x: 320, y: 96, z: -1095 } },
-      { min: { x: 180, y: 96, z: -1104 }, max: { x: 186, y: 204, z: -1096 } },
-      { min: { x: 314, y: 96, z: -1104 }, max: { x: 320, y: 204, z: -1096 } },
+      { min: { x: 180, y: 206, z: -1104 }, max: { x: 320, y: 210, z: -1096 } },
+      { min: { x: 180, y: 90, z: -1104 }, max: { x: 320, y: 94, z: -1096 } },
+      { min: { x: 180, y: 94, z: -1104 }, max: { x: 184, y: 206, z: -1096 } },
+      { min: { x: 316, y: 94, z: -1104 }, max: { x: 320, y: 206, z: -1096 } },
     ]);
-    expect(kitchenWindow.mullions).toHaveLength(1);
-    expect(kitchenWindow.mullions[0]).toEqual({
-      min: { x: 246.5, y: 96, z: -1104 },
-      max: { x: 253.5, y: 204, z: -1096 },
-    });
-    expect(kitchenWindow.transoms).toEqual([]);
-    expect(kitchenWindow.muntins.length).toBeGreaterThan(0);
+    expect(kitchenWindow.mullions).toEqual([]);
 
     const casement = windowByName(ground, "living-window");
     expect(casement).toMatchObject({
@@ -668,19 +662,18 @@ describe("3D scene derivation", () => {
         max: { x: 910, y: 210, z: -390 },
       },
       pane: {
-        min: { x: 899, y: 96, z: -544 },
-        max: { x: 901, y: 204, z: -396 },
+        min: { x: 899, y: 94, z: -546 },
+        max: { x: 901, y: 206, z: -394 },
       },
     });
     expect(casement.frame).toHaveLength(4);
     expect(casement.mullions).toHaveLength(1);
     const mullion = casement.mullions[0];
     if (!mullion) throw new Error("Expected a casement mullion");
-    expect(mullion.min.y).toBe(96);
-    expect(mullion.max.y).toBe(204);
+    expect(mullion.min.y).toBe(94);
+    expect(mullion.max.y).toBe(206);
     expect(mullion.min.z).toBeGreaterThanOrEqual(-550);
     expect(mullion.max.z).toBeLessThanOrEqual(-390);
-    expect(casement.transoms).toEqual([]);
 
     const variants = appliedPlan([
       { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
@@ -739,19 +732,14 @@ describe("3D scene derivation", () => {
       Object.fromEntries(
         variantGround.windows.map((window) => [
           window.name,
-          [
-            window.mullionCue,
-            window.mullions.length,
-            window.transoms.length,
-            window.muntins.length,
-          ],
+          [window.mullionCue, window.mullions.length],
         ]),
       ),
     ).toEqual({
-      "fixed-window": ["none", 0, 0, 3],
-      "casement-window": ["vertical", 0, 0, 3],
-      "tilt-window": ["horizontal", 0, 0, 3],
-      "sliding-window": ["vertical", 0, 0, 3],
+      "fixed-window": ["none", 0],
+      "casement-window": ["vertical", 1],
+      "tilt-window": ["horizontal", 1],
+      "sliding-window": ["vertical", 1],
     });
 
     const authored = appliedPlan([
@@ -1568,10 +1556,9 @@ describe("overhead and glazed door derivation", () => {
     expect(glazed.leaves).toHaveLength(2);
     for (const leaf of solid.leaves) {
       expect(leaf).toMatchObject({ kind: "sliding", glazed: false });
-      expect(leaf.frame.length).toBeGreaterThan(0);
+      expect(leaf.frame).toEqual([]);
       expect(leaf.glass).toEqual([]);
-      expect(leaf.panels).toHaveLength(2);
-      expect(leaf.hardware).toHaveLength(2);
+      expect(leaf.panels).toEqual([]);
     }
     const leafSize = (bounds: {
       min: { x: number; y: number; z: number };
@@ -1588,9 +1575,8 @@ describe("overhead and glazed door derivation", () => {
       expect(leafSize(leaf.bounds)).toEqual(leafSize(solidLeaf.bounds));
       expect(leaf.bounds.min.y).toBe(0);
       expect(leaf.bounds.max.y).toBe(210);
-      expect(leaf.frame.length).toBeGreaterThan(4);
+      expect(leaf.frame).toHaveLength(4);
       expect(leaf.glass).toHaveLength(1);
-      expect(leaf.hardware).toHaveLength(2);
       const pane = leaf.glass[0];
       if (!pane) throw new Error("Expected a glazed sliding pane");
       expect(pane.min.y).toBeLessThan(8);
@@ -1611,10 +1597,9 @@ describe("overhead and glazed door derivation", () => {
     if (!solidLeaf || !glazedLeaf)
       throw new Error("Expected single door leaves");
     expect(solidLeaf).toMatchObject({ kind: "hinged", glazed: false });
-    expect(solidLeaf.frame.length).toBeGreaterThan(0);
+    expect(solidLeaf.frame).toEqual([]);
     expect(solidLeaf.glass).toEqual([]);
-    expect(solidLeaf.panels).toHaveLength(2);
-    expect(solidLeaf.hardware).toHaveLength(2);
+    expect(solidLeaf.panels).toEqual([]);
     expect(glazedLeaf).toMatchObject({ kind: "hinged", glazed: true });
     const extent = (
       bounds: Readonly<{
@@ -1627,9 +1612,8 @@ describe("overhead and glazed door derivation", () => {
       z: bounds.max.z - bounds.min.z,
     });
     expect(extent(glazedLeaf.bounds)).toEqual(extent(solidLeaf.bounds));
-    expect(glazedLeaf.frame.length).toBeGreaterThan(4);
+    expect(glazedLeaf.frame).toHaveLength(4);
     expect(glazedLeaf.glass).toHaveLength(1);
-    expect(glazedLeaf.hardware).toHaveLength(2);
     const pane = glazedLeaf.glass[0];
     if (!pane) throw new Error("Expected a glazed hinged pane");
     expect(pane.min.y).toBeGreaterThan(glazedLeaf.bounds.min.y);
@@ -1640,9 +1624,8 @@ describe("overhead and glazed door derivation", () => {
     expect(doubleGlazed.leaves).toHaveLength(2);
     for (const leaf of doubleGlazed.leaves) {
       expect(leaf).toMatchObject({ kind: "hinged", glazed: true });
-      expect(leaf.frame.length).toBeGreaterThan(4);
+      expect(leaf.frame).toHaveLength(4);
       expect(leaf.glass).toHaveLength(1);
-      expect(leaf.hardware).toHaveLength(2);
     }
   });
 });
@@ -1772,10 +1755,9 @@ describe("openings open and closed poses", () => {
       min: { x: 40, y: 0, z: -2 },
       max: { x: 130, y: 210, z: 2 },
     });
-    expect(singleLeaf.closed.panels).toHaveLength(2);
-    expect(singleLeaf.closed.frame.length).toBeGreaterThan(0);
+    expect(singleLeaf.closed.panels).toEqual([]);
+    expect(singleLeaf.closed.frame).toEqual([]);
     expect(singleLeaf.closed.glass).toEqual([]);
-    expect(singleLeaf.closed.hardware).toHaveLength(2);
 
     const doubleDoor = doorByName(ground, "double-solid");
     expect(doubleDoor.leaves).toHaveLength(2);
@@ -1803,7 +1785,7 @@ describe("openings open and closed poses", () => {
       expect(leaf.kind).toBe("sliding");
       expect(leaf.closedEnd).toBeNull();
       expect(leaf.closed.bounds).toEqual(leaf.bounds);
-      expect(leaf.closed.frame.length).toBeGreaterThan(4);
+      expect(leaf.closed.frame).toHaveLength(4);
       expect(leaf.closed.glass).toHaveLength(1);
     }
     const sliderBounds = slider.leaves.map((leaf) => leaf.closed.bounds);
@@ -1828,8 +1810,8 @@ describe("openings open and closed poses", () => {
     const ground = storey3d(buildPlan3dScene(openingsPlan()), "ground");
     const fixed = windowByName(ground, "fixed-window");
     expect(fixed.sashMotion).toBeNull();
-    expect(fixed.pane.min.y).toBe(96);
-    expect(fixed.pane.max.y).toBe(204);
+    expect(fixed.pane.min.y).toBe(94);
+    expect(fixed.pane.max.y).toBe(206);
 
     const casement = windowByName(ground, "casement-window");
     const casementMotion = casement.sashMotion;
