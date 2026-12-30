@@ -163,6 +163,9 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .walk-btn svg{width:17px;height:17px;display:block}
 .walk-btn.active,.walk-btn[aria-pressed="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
 .walk-btn.dragging{cursor:grabbing;opacity:.75}
+.openings-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px}
+.openings-btn svg{width:17px;height:17px;display:block}
+.openings-btn.active,.openings-btn[aria-pressed="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
 #orbit-quarter{font-size:17px;line-height:1;padding-inline:8px}
 .theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:6px}
 .theme-toggle svg{width:16px;height:16px;display:block}
@@ -379,6 +382,7 @@ const darkChromeRules: readonly string[] = [
   ".mode-group{background:var(--hover-tint)}",
   ".mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
   '.walk-btn.active,.walk-btn[aria-pressed="true"]{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}',
+  '.openings-btn.active,.openings-btn[aria-pressed="true"]{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}',
   ".dock-btn:disabled,.mode-btn.locked{opacity:.45;cursor:default}",
   ".viewer-3d{background:#1d222b}",
   ".viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}",
@@ -510,6 +514,7 @@ const viewerCoreScript = `
     zoom3dPercent: 100,
     wallMode: "cutaway",
     walking: false,
+    openingsClosed: false,
     activeLevelId: state.levels && state.levels.length ? state.levels[0].id : null,
     activeThreadId: null,
     threads: Array.isArray(state.threads) ? state.threads.slice() : [],
@@ -2532,6 +2537,8 @@ const viewerInitScript = `  function updateLevelSummary(){
     if (orbitQuarter) orbitQuarter.addEventListener("click", function(){
       if (viewer3dRuntime) viewer3dRuntime.rotateQuarterTurn();
     });
+    var openingsToggle = document.getElementById("toggle-openings");
+    if (openingsToggle) openingsToggle.addEventListener("click", toggleOpenings);
     wireWalkPersonControl();
     if (zoomIn) zoomIn.addEventListener("click", function(){
       if (app.viewMode === "3d") { zoomViewer3dBy(0.85); return; }
@@ -2727,6 +2734,18 @@ const viewer3dScript = (
     updateViewModeControls();
   }
 
+  function setOpeningsClosed(closed){
+    app.openingsClosed = !!closed;
+    updateViewModeControls();
+    if (viewer3dRuntime && typeof viewer3dRuntime.setOpeningsClosed === "function") {
+      viewer3dRuntime.setOpeningsClosed(app.openingsClosed);
+    }
+  }
+
+  function toggleOpenings(){
+    setOpeningsClosed(!app.openingsClosed);
+  }
+
   function toggleWalk(){
     var runtime = viewer3dRuntime || ensureViewer3dRuntime();
     if (!runtime) return;
@@ -2813,6 +2832,16 @@ const viewer3dScript = (
     setNodeHidden(document.getElementById("orbit-quarter"), !is3d);
     var walkBtn = document.getElementById("walk-person");
     setNodeHidden(walkBtn, !is3d);
+    var openingsBtn = document.getElementById("toggle-openings");
+    setNodeHidden(openingsBtn, !is3d);
+    var openingsClosed = app.openingsClosed === true;
+    if (openingsBtn) {
+      openingsBtn.setAttribute("aria-pressed", openingsClosed ? "true" : "false");
+      var openingsLabel = openingsClosed ? "Open all doors and windows" : "Close all doors and windows";
+      openingsBtn.setAttribute("aria-label", openingsLabel);
+      openingsBtn.setAttribute("title", openingsLabel);
+      if (openingsBtn.classList) openingsBtn.classList.toggle("active", openingsClosed);
+    }
     var walking = is3d && app.walking === true;
     if (walkBtn) {
       walkBtn.setAttribute("aria-pressed", walking ? "true" : "false");
@@ -2889,6 +2918,7 @@ const viewer3dScript = (
     }
     runtime.setTheme(resolvedTheme());
     runtime.setWallMode(app.wallMode);
+    if (typeof runtime.setOpeningsClosed === "function") runtime.setOpeningsClosed(app.openingsClosed === true);
     runtime.setStorey(storey);
     if (storey.hasGeometry === false || storey.emptyNotice) {
       setViewer3dNotice(storey.emptyNotice || "This storey has no walls or rooms to display in 3D.");
@@ -3096,6 +3126,7 @@ ${versionsPopoverMarkup}
 <button id="walls-full" type="button" class="dock-btn mode-btn" aria-pressed="false">Full</button>
 </div>
 <button id="walk-person" type="button" class="dock-btn walk-btn" aria-label="Walk through in first person" title="Walk through — drag onto the floor or click" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4.6" r="2.1"/><path d="M12 8.2v5.2"/><path d="M12 13.4 8.8 19.8"/><path d="M12 13.4 15.2 19.8"/><path d="M8.4 10.2 12 9l3.6 1.2"/></svg></button>
+<button id="toggle-openings" type="button" class="dock-btn openings-btn" aria-label="Close all doors and windows" title="Close all doors and windows" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 21h18"/><path d="M5 21V4h7v17"/><path d="M9.6 12.4v1.2"/><rect x="15" y="6.5" width="5" height="8" rx="0.6"/><path d="M17.5 6.5v8"/></svg></button>
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
 <div class="div"></div>

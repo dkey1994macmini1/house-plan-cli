@@ -426,6 +426,7 @@ const runViewerScript = (
     "walls-full",
     "orbit-quarter",
     "walk-person",
+    "toggle-openings",
     "viewer-3d",
     "viewer-3d-notice",
     "level-pill",
@@ -508,6 +509,10 @@ const runViewerScript = (
   walkPersonElement?.setAttribute("class", "dock-btn walk-btn");
   walkPersonElement?.setAttribute("aria-pressed", "false");
   walkPersonElement?.setAttribute("hidden", "");
+  const openingsToggleElement = elements.get("toggle-openings");
+  openingsToggleElement?.setAttribute("class", "dock-btn openings-btn");
+  openingsToggleElement?.setAttribute("aria-pressed", "false");
+  openingsToggleElement?.setAttribute("hidden", "");
   const viewer3dElement = elements.get("viewer-3d");
   viewer3dElement?.setAttribute("hidden", "");
   const viewer3dNoticeElement = elements.get("viewer-3d-notice");
@@ -6491,6 +6496,11 @@ describe("3D viewer HTML shell", () => {
     );
     expect(dock).toContain('id="walk-person"');
     expect(dock).toContain("Walk through");
+    expect(dock).toMatch(
+      /<button id="toggle-openings"[^>]*aria-label="Close all doors and windows"[^>]*title="Close all doors and windows"[^>]*aria-pressed="false"[^>]*hidden/,
+    );
+    expect(dock).toContain('id="toggle-openings"');
+    expect(dock).toContain("Close all doors and windows");
     expect(html).toContain('id="viewer-3d"');
     expect(html).toMatch(/id="viewer-3d"[^>]*hidden/);
     expect(html).toContain('id="viewer-3d-notice"');
@@ -6499,6 +6509,10 @@ describe("3D viewer HTML shell", () => {
     expect(html).toContain(".mode-group{");
     expect(html).toContain(".mode-btn.active{");
     expect(html).toContain(".walk-btn.active,");
+    expect(html).toContain(".openings-btn.active,");
+    expect(html).toContain(
+      ".openings-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px}",
+    );
     expect(html).toContain(
       ".walk-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}",
     );
@@ -6586,6 +6600,7 @@ type Viewer3dStubCalls = {
   setStorey: unknown[];
   setTheme: string[];
   setWallMode: string[];
+  setOpeningsClosed: boolean[];
   rotateQuarterTurn: number;
   zoomBy: number[];
   resetView: number;
@@ -6604,6 +6619,7 @@ const makeViewer3dStub = (
     setStorey: [],
     setTheme: [],
     setWallMode: [],
+    setOpeningsClosed: [],
     rotateQuarterTurn: 0,
     zoomBy: [],
     resetView: 0,
@@ -6630,6 +6646,12 @@ const makeViewer3dStub = (
         },
         setWallMode(mode: string) {
           calls.setWallMode.push(mode);
+        },
+        setOpeningsClosed(closed: boolean) {
+          calls.setOpeningsClosed.push(closed);
+        },
+        areOpeningsClosed() {
+          return calls.setOpeningsClosed.at(-1) ?? false;
         },
         rotateQuarterTurn() {
           calls.rotateQuarterTurn += 1;
@@ -7036,6 +7058,73 @@ describe("3D viewer controls, theming and fallbacks", () => {
       levelId: ground.id,
       hasGeometry: true,
     });
+  });
+});
+
+describe("3D viewer openings toggle", () => {
+  it("shows the doors and windows toggle only in 3D, updates its label/state, and persists across storeys and walk mode", () => {
+    const plan = twoStoreyPlan();
+    const upper = plan.levels.find((level) => level.name === "upper");
+    expect(upper).toBeTruthy();
+    if (!upper) return;
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const toggle = getElement("toggle-openings");
+    expect(toggle.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Close all doors and windows",
+    );
+
+    getElement("view-3d").dispatch("click");
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Close all doors and windows",
+    );
+    expect(toggle.getAttribute("title")).toBe("Close all doors and windows");
+    expect(toggle.classList.contains("active")).toBe(false);
+    expect(stub.calls.setOpeningsClosed).toEqual([false]);
+
+    toggle.dispatch("click");
+    expect(stub.calls.setOpeningsClosed.at(-1)).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Open all doors and windows",
+    );
+    expect(toggle.getAttribute("title")).toBe("Open all doors and windows");
+    expect(toggle.classList.contains("active")).toBe(true);
+
+    stub.calls.onFirstPersonChange?.(true, "full");
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    const pill = getElement("level-pill");
+    const upperPill = pill.children.find(
+      (child) => child.textContent === "upper",
+    );
+    upperPill?.dispatch("click");
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: upper.id,
+      levelName: "upper",
+    });
+    expect(stub.calls.setOpeningsClosed.at(-1)).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    getElement("view-2d").dispatch("click");
+    expect(toggle.hidden).toBe(true);
+    getElement("view-3d").dispatch("click");
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    toggle.dispatch("click");
+    expect(stub.calls.setOpeningsClosed.at(-1)).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Close all doors and windows",
+    );
+    expect(toggle.classList.contains("active")).toBe(false);
   });
 });
 

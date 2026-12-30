@@ -20,6 +20,7 @@ import {
 const runtimeHarness = vi.hoisted(() => ({
   frames: [] as ((time: number) => void)[],
   camera: null as import("three").PerspectiveCamera | null,
+  scene: null as import("three").Scene | null,
   nowMs: 0,
 }));
 
@@ -41,6 +42,7 @@ vi.mock("three", async (importOriginal) => {
       scene.updateMatrixWorld(true);
       camera.updateMatrixWorld(true);
       runtimeHarness.camera = camera.clone();
+      runtimeHarness.scene = scene;
     }
   }
   return { ...actual, WebGLRenderer: StubWebGLRenderer };
@@ -313,6 +315,64 @@ const wideStorey = (): Storey3dScene => {
   const storey = storeysOf(operations)[0];
   if (!storey) throw new Error("Expected a wide storey");
   return storey;
+};
+
+const openingsStorey = (): Storey3dScene => {
+  const operations = [
+    {
+      kind: "level.upsert" as const,
+      name: "openings",
+      elevationCm: 0,
+      order: 0,
+    },
+    ...outerWalls("openings", "openings", 1000, 700),
+    {
+      kind: "room.upsert" as const,
+      level: "openings",
+      entity: {
+        name: "hall",
+        type: "living" as const,
+        seed: { x: 500, y: 350 },
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "openings",
+      entity: {
+        name: "main-door",
+        wall: "openings-south",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 150,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "openings",
+      entity: {
+        name: "casement-window",
+        wall: "openings-east",
+        type: "window" as const,
+        variant: "casement" as const,
+        offset: 200,
+        width: 120,
+      },
+    },
+  ];
+  const storey = storeysOf(operations)[0];
+  if (!storey) throw new Error("Expected an openings storey");
+  return storey;
+};
+
+const sceneObjectsNamed = (prefix: string): import("three").Object3D[] => {
+  const found: import("three").Object3D[] = [];
+  runtimeHarness.scene?.traverse((object) => {
+    if (object.name.startsWith(prefix)) found.push(object);
+  });
+  return found;
 };
 
 describe("3D first-person runtime", () => {
@@ -994,5 +1054,60 @@ describe("3D first-person runtime", () => {
     runtime.exitFirstPerson();
     flushFrame(600);
     expect(zoomChanges.at(-1)).toBe(100);
+  });
+
+  it("animates doors and windows closed and open in orbit and walk modes and keeps the state across storeys", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(openingsStorey());
+    flushFrame(600);
+    expect(runtime.areOpeningsClosed()).toBe(false);
+
+    const openLeaf = sceneObjectsNamed("door-leaf:")[0];
+    if (!openLeaf) throw new Error("Expected a hinged door leaf group");
+    expect(Math.abs(openLeaf.rotation.y)).toBeGreaterThan(0.5);
+    const openPane = sceneObjectsNamed("window-pane:")[0];
+    if (!openPane) throw new Error("Expected a window pane group");
+    expect(Math.abs(openPane.rotation.y)).toBeGreaterThan(0.1);
+
+    runtime.setOpeningsClosed(true);
+    expect(runtime.areOpeningsClosed()).toBe(true);
+    expect(runtimeHarness.frames.length).toBeGreaterThan(0);
+    flushFrame(160);
+    expect(runtimeHarness.frames.length).toBeGreaterThan(0);
+    flushFrame(400);
+    expect(runtimeHarness.frames.length).toBe(0);
+    expect(sceneObjectsNamed("door-leaf:")[0]?.rotation.y).toBeCloseTo(0, 5);
+    expect(sceneObjectsNamed("window-pane:")[0]?.rotation.y).toBeCloseTo(0, 5);
+
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    expect(runtime.areOpeningsClosed()).toBe(true);
+    expect(sceneObjectsNamed("door-leaf:")[0]?.rotation.y).toBeCloseTo(0, 5);
+
+    runtime.setOpeningsClosed(false);
+    flushFrame(500);
+    expect(runtime.areOpeningsClosed()).toBe(false);
+    expect(
+      Math.abs(sceneObjectsNamed("door-leaf:")[0]?.rotation.y ?? 0),
+    ).toBeGreaterThan(0.5);
+
+    runtime.setOpeningsClosed(true);
+    flushFrame(500);
+    runtime.exitFirstPerson();
+    flushFrame(600);
+    runtime.setStorey(wideStorey());
+    flushFrame(600);
+    expect(runtime.areOpeningsClosed()).toBe(true);
+    const persistedLeaves = sceneObjectsNamed("door-leaf:");
+    expect(persistedLeaves).toHaveLength(1);
+    expect(persistedLeaves[0]?.rotation.y).toBeCloseTo(0, 5);
+
+    runtime.setOpeningsClosed(false);
+    flushFrame(600);
+    expect(
+      Math.abs(sceneObjectsNamed("door-leaf:")[0]?.rotation.y ?? 0),
+    ).toBeGreaterThan(0.5);
   });
 });

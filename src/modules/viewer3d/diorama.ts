@@ -23,7 +23,9 @@ import { furnitureParts } from "./furniture.js";
 import type {
   AxisAlignedBox3d,
   DoorLeaf3d,
+  DoorLeafGeometry3d,
   FloorFinish,
+  HorizontalPoint,
   Object3d,
   RoomLabel3d,
   Stair3d,
@@ -346,6 +348,30 @@ type CutEntry = Readonly<{
   max: number;
 }>;
 
+type OpeningAnimator = Readonly<{
+  apply: (closedProgress: number) => void;
+}>;
+
+type OpeningMotion = Readonly<{
+  from: number;
+  to: number;
+  start: number;
+  duration: number;
+}>;
+
+const zeroOrigin: HorizontalPoint = { x: 0, z: 0 };
+
+const centeredHorizontal = (bounds: AxisAlignedBox3d): HorizontalPoint => ({
+  x: (bounds.min.x + bounds.max.x) / 2,
+  z: (bounds.min.z + bounds.max.z) / 2,
+});
+
+const horizontalAngleFromY = (
+  from: HorizontalPoint,
+  to: HorizontalPoint,
+): number =>
+  Math.atan2(from.z * to.x - from.x * to.z, from.x * to.x + from.z * to.z);
+
 export const createDiorama = (
   scene: Scene,
   group: Group,
@@ -363,6 +389,10 @@ export const createDiorama = (
   const shadow = new ShadowMaterial({ color: 0x513a37, opacity: 0.18 });
   const shadowPlane = new PlaneGeometry(1, 1);
   let palette: Palette = palettes.light;
+  let openingsClosed = false;
+  let openingsProgress = 0;
+  let openingsMotion: OpeningMotion | null = null;
+  const openingAnimators: OpeningAnimator[] = [];
 
   const box: Box = (
     parent,
@@ -386,10 +416,12 @@ export const createDiorama = (
     return mesh;
   };
 
-  const cutBox = (
+  const cutBoxIn = (
+    parent: Group,
     bounds: AxisAlignedBox3d,
     finish: Finish,
     segmentId: string | null,
+    origin: HorizontalPoint,
     wall = false,
   ): void => {
     const { min, max } = bounds;
@@ -398,14 +430,14 @@ export const createDiorama = (
     const depth = max.z - min.z;
     if (width <= 0 || height <= 0 || depth <= 0) return;
     const mesh = box(
-      group,
+      parent,
       finish,
       width,
       height,
       depth,
-      (min.x + max.x) / 2,
+      (min.x + max.x) / 2 - origin.x,
       (min.y + max.y) / 2,
-      (min.z + max.z) / 2,
+      (min.z + max.z) / 2 - origin.z,
       finish !== "glass",
     );
     if (wall && !Array.isArray(mesh.material)) {
@@ -415,19 +447,88 @@ export const createDiorama = (
     cuts.push({ mesh, segmentId, min: min.y, max: max.y });
   };
 
-  const addDoorLeaf = (leaf: DoorLeaf3d, segmentId: string | null): void => {
+  const cutBox = (
+    bounds: AxisAlignedBox3d,
+    finish: Finish,
+    segmentId: string | null,
+    wall = false,
+  ): void => {
+    cutBoxIn(group, bounds, finish, segmentId, zeroOrigin, wall);
+  };
+
+  const addLeafPoseBoxes = (
+    parent: Group,
+    leaf: DoorLeaf3d,
+    geometry: DoorLeafGeometry3d,
+    origin: HorizontalPoint,
+    segmentId: string | null,
+  ): void => {
     if (leaf.kind === "overhead") {
-      for (const panel of leaf.panels) cutBox(panel, "timber", segmentId);
-      for (const member of leaf.frame) cutBox(member, "timber", segmentId);
-      for (const pane of leaf.glass) cutBox(pane, "glass", segmentId);
+      for (const panel of geometry.panels)
+        cutBoxIn(parent, panel, "timber", segmentId, origin);
+      for (const member of geometry.frame)
+        cutBoxIn(parent, member, "timber", segmentId, origin);
+      for (const pane of geometry.glass)
+        cutBoxIn(parent, pane, "glass", segmentId, origin);
       return;
     }
     if (leaf.glazed) {
-      for (const member of leaf.frame) cutBox(member, "timber", segmentId);
-      for (const pane of leaf.glass) cutBox(pane, "glass", segmentId);
+      for (const member of geometry.frame)
+        cutBoxIn(parent, member, "timber", segmentId, origin);
+      for (const pane of geometry.glass)
+        cutBoxIn(parent, pane, "glass", segmentId, origin);
       return;
     }
-    cutBox(leaf.bounds, "timber", segmentId);
+    cutBoxIn(parent, geometry.bounds, "timber", segmentId, origin);
+  };
+
+  const addDoorLeaf = (leaf: DoorLeaf3d, segmentId: string | null): void => {
+    const leafGroup = new Group();
+    leafGroup.name = `door-leaf:${leaf.id}`;
+    group.add(leafGroup);
+    if (
+      leaf.kind === "hinged" &&
+      leaf.hinge !== null &&
+      leaf.closedEnd !== null &&
+      leaf.openEnd !== null
+    ) {
+      const pivot = leaf.hinge;
+      const closedEnd = leaf.closedEnd;
+      const openEnd = leaf.openEnd;
+      leafGroup.position.set(pivot.x, 0, pivot.z);
+      addLeafPoseBoxes(leafGroup, leaf, leaf.closed, pivot, segmentId);
+      const openAngle = horizontalAngleFromY(
+        { x: closedEnd.x - pivot.x, z: closedEnd.z - pivot.z },
+        { x: openEnd.x - pivot.x, z: openEnd.z - pivot.z },
+      );
+      openingAnimators.push({
+        apply(progress) {
+          leafGroup.rotation.y = openAngle * (1 - progress);
+        },
+      });
+      return;
+    }
+    const closedOrigin = centeredHorizontal(leaf.closed.bounds);
+    const openOrigin = centeredHorizontal(leaf.bounds);
+    leafGroup.position.set(closedOrigin.x, 0, closedOrigin.z);
+    addLeafPoseBoxes(leafGroup, leaf, leaf.closed, closedOrigin, segmentId);
+    const translateX = openOrigin.x - closedOrigin.x;
+    const translateZ = openOrigin.z - closedOrigin.z;
+    if (translateX === 0 && translateZ === 0) return;
+    openingAnimators.push({
+      apply(progress) {
+        const openness = 1 - progress;
+        leafGroup.position.set(
+          closedOrigin.x + translateX * openness,
+          0,
+          closedOrigin.z + translateZ * openness,
+        );
+      },
+    });
+  };
+
+  const applyOpeningsProgress = (progress: number): void => {
+    for (const animator of openingAnimators) animator.apply(progress);
   };
 
   const surfaceGeometry = (
@@ -483,6 +584,8 @@ export const createDiorama = (
   const rebuild = (storey: Storey3dScene): void => {
     group.clear();
     cuts.length = 0;
+    openingAnimators.length = 0;
+    openingsMotion = null;
     for (const surface of surfaces.splice(0)) surface.dispose();
     for (const { texture, mesh } of labels.splice(0)) {
       texture.dispose();
@@ -500,7 +603,34 @@ export const createDiorama = (
     for (const window of storey.windows) {
       for (const frame of [...window.frame, ...window.mullions])
         cutBox(frame, "frame", window.exteriorSegmentId);
-      cutBox(window.pane, "glass", window.exteriorSegmentId);
+      const motion = window.sashMotion;
+      if (!motion) {
+        cutBox(window.pane, "glass", window.exteriorSegmentId);
+        continue;
+      }
+      const paneGroup = new Group();
+      paneGroup.name = `window-pane:${window.id}`;
+      group.add(paneGroup);
+      const pivot = motion.pivot;
+      paneGroup.position.set(pivot.x, 0, pivot.z);
+      cutBoxIn(
+        paneGroup,
+        window.pane,
+        "glass",
+        window.exteriorSegmentId,
+        pivot,
+      );
+      openingAnimators.push({
+        apply(progress) {
+          const openness = 1 - progress;
+          paneGroup.rotation.y = motion.openRotationYRadians * openness;
+          paneGroup.position.set(
+            pivot.x + motion.openTranslation.x * openness,
+            0,
+            pivot.z + motion.openTranslation.z * openness,
+          );
+        },
+      });
     }
     for (const object of storey.objects) furnish(group, object, box);
     for (const stair of storey.stairs) stairTreads(group, stair, box);
@@ -509,6 +639,8 @@ export const createDiorama = (
       labels.push(label);
       group.add(label.mesh);
     }
+    openingsProgress = openingsClosed ? 1 : 0;
+    applyOpeningsProgress(openingsProgress);
   };
 
   const setTheme = (theme: Viewer3dTheme): void => {
@@ -544,6 +676,50 @@ export const createDiorama = (
     for (const label of labels) label.mesh.rotation.z = angle;
   };
 
+  const setOpeningsClosed = (
+    closed: boolean,
+    now: number,
+    duration: number,
+  ): void => {
+    openingsClosed = closed;
+    const target = closed ? 1 : 0;
+    if (openingsMotion?.to === target) return;
+    if (openingsProgress === target) {
+      openingsMotion = null;
+      return;
+    }
+    openingsMotion = {
+      from: openingsProgress,
+      to: target,
+      start: now,
+      duration,
+    };
+  };
+
+  const advanceOpenings = (now: number): boolean => {
+    const motion = openingsMotion;
+    if (!motion) return false;
+    const elapsed =
+      motion.duration <= 0
+        ? 1
+        : Math.max(0, Math.min(1, (now - motion.start) / motion.duration));
+    const eased = elapsed * elapsed * (3 - 2 * elapsed);
+    openingsProgress = motion.from + (motion.to - motion.from) * eased;
+    applyOpeningsProgress(openingsProgress);
+    if (elapsed < 1) return true;
+    openingsProgress = motion.to;
+    openingsMotion = null;
+    applyOpeningsProgress(openingsProgress);
+    return false;
+  };
+
   setTheme("light");
-  return { rebuild, setTheme, setWallHeights, orientLabels };
+  return {
+    rebuild,
+    setTheme,
+    setWallHeights,
+    orientLabels,
+    setOpeningsClosed,
+    advanceOpenings,
+  };
 };

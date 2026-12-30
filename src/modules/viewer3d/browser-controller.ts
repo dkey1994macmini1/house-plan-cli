@@ -63,6 +63,8 @@ export type Viewer3dRuntime = Readonly<{
   enterFirstPersonAtScreen: (clientX: number, clientY: number) => boolean;
   exitFirstPerson: () => void;
   isFirstPerson: () => boolean;
+  setOpeningsClosed: (closed: boolean) => void;
+  areOpeningsClosed: () => boolean;
 }>;
 
 type CameraViewController = Readonly<{
@@ -297,6 +299,7 @@ const wallTransitionMs = 200;
 const orbitTransitionMs = 480;
 const sectionHeightCm = 120;
 const personGlideMs = 420;
+const openingsTransitionMs = 320;
 const lookClickSlopPx = 6;
 
 const createWallMotion = () => {
@@ -490,6 +493,7 @@ export const createViewer3dRuntime = (
   let orbitView: OrbitViewState | null = null;
   let lastFirstPersonFrame = 0;
   let lookDrag: LookDrag | null = null;
+  let openingsClosed = false;
   let refreshOrbitZoomReadout = (): void => {};
   const walkerWallModes = new FirstPersonWallModeMemory();
   const pressedWalkKeys = new Set<string>();
@@ -657,15 +661,19 @@ export const createViewer3dRuntime = (
         : performance.now();
     advanceOrbit(now);
     const firstPersonAnimating = advanceFirstPerson(now);
+    const openingsAnimating = diorama.advanceOpenings(now);
     const duration = durationFor(wallTransitionMs);
-    if (wallsNeedUpdate) {
+    const wallsChanged = wallsNeedUpdate;
+    if (wallsChanged) {
       diorama.setWallHeights((id) => wallMotion.height(id, now, duration));
-      renderer.shadowMap.needsUpdate = true;
       wallsNeedUpdate = wallMotion.moving(now, duration);
     }
+    if (wallsChanged || openingsAnimating)
+      renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
     framePending = false;
-    if (wallsNeedUpdate || orbit || firstPersonAnimating) requestFrame();
+    if (wallsNeedUpdate || orbit || firstPersonAnimating || openingsAnimating)
+      requestFrame();
   };
 
   const requestFrame = (): void => {
@@ -1046,6 +1054,16 @@ export const createViewer3dRuntime = (
   }
   cameraView.resize();
 
+  const setOpeningsClosed = (closed: boolean): void => {
+    openingsClosed = closed;
+    diorama.setOpeningsClosed(
+      closed,
+      performance.now(),
+      durationFor(openingsTransitionMs),
+    );
+    requestFrame();
+  };
+
   return {
     setStorey,
     setWallMode,
@@ -1054,6 +1072,8 @@ export const createViewer3dRuntime = (
     enterFirstPersonAtScreen,
     exitFirstPerson,
     isFirstPerson: () => firstPerson,
+    setOpeningsClosed,
+    areOpeningsClosed: () => openingsClosed,
     setTheme(theme) {
       diorama.setTheme(theme);
       requestFrame();
