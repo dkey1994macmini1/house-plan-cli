@@ -1,4 +1,4 @@
-import { Vector3 } from "three";
+import { Mesh, Vector3 } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolvePlan } from "../src/modules/plan/index.js";
 import { createViewer3dRuntime } from "../src/modules/viewer3d/browser-controller.js";
@@ -21,6 +21,7 @@ const runtimeHarness = vi.hoisted(() => ({
   frames: [] as ((time: number) => void)[],
   camera: null as import("three").PerspectiveCamera | null,
   scene: null as import("three").Scene | null,
+  shadowUpdates: [] as number[],
   nowMs: 0,
 }));
 
@@ -43,6 +44,10 @@ vi.mock("three", async (importOriginal) => {
       camera.updateMatrixWorld(true);
       runtimeHarness.camera = camera.clone();
       runtimeHarness.scene = scene;
+      if (this.shadowMap.needsUpdate) {
+        runtimeHarness.shadowUpdates.push(runtimeHarness.nowMs);
+        this.shadowMap.needsUpdate = false;
+      }
     }
   }
   return { ...actual, WebGLRenderer: StubWebGLRenderer };
@@ -229,7 +234,7 @@ const flushFrame = (deltaMs = 16): void => {
 const forwardOf = (camera: import("three").PerspectiveCamera): Vector3 =>
   new Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
 
-const setupDom = () => {
+const setupDom = (options?: Readonly<{ reducedMotion?: boolean }>) => {
   const container = new FakeElement("div");
   container.id = "viewer-3d";
   vi.stubGlobal("document", {
@@ -242,7 +247,7 @@ const setupDom = () => {
   vi.stubGlobal("window", {
     devicePixelRatio: 1,
     matchMedia: () => ({
-      matches: false,
+      matches: options?.reducedMotion === true,
       addEventListener() {},
       removeEventListener() {},
     }),
@@ -375,10 +380,66 @@ const sceneObjectsNamed = (prefix: string): import("three").Object3D[] => {
   return found;
 };
 
+const glazedDoorsStorey = (): Storey3dScene => {
+  const operations = [
+    { kind: "level.upsert" as const, name: "glazed", elevationCm: 0, order: 0 },
+    ...outerWalls("glazed", "glazed", 1000, 700),
+    {
+      kind: "room.upsert" as const,
+      level: "glazed",
+      entity: {
+        name: "hall",
+        type: "living" as const,
+        seed: { x: 500, y: 350 },
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "glazed",
+      entity: {
+        name: "glazed-single",
+        wall: "glazed-south",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 150,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+        glazed: true,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "glazed",
+      entity: {
+        name: "glazed-double",
+        wall: "glazed-north",
+        type: "door" as const,
+        variant: "double" as const,
+        offset: 400,
+        width: 140,
+        hinge: "left" as const,
+        swing: "in" as const,
+        glazed: true,
+      },
+    },
+  ];
+  const storey = storeysOf(operations)[0];
+  if (!storey) throw new Error("Expected a glazed doors storey");
+  return storey;
+};
+
+const leafMeshes = (groups: import("three").Object3D[]): Mesh[] =>
+  groups.flatMap((group) =>
+    group.children.filter((child): child is Mesh => child instanceof Mesh),
+  );
+
 describe("3D first-person runtime", () => {
   beforeEach(() => {
     runtimeHarness.frames.length = 0;
     runtimeHarness.camera = null;
+    runtimeHarness.scene = null;
+    runtimeHarness.shadowUpdates.length = 0;
     runtimeHarness.nowMs = 1000;
     windowListeners.clear();
     vi.spyOn(performance, "now").mockImplementation(() => runtimeHarness.nowMs);
@@ -1109,5 +1170,82 @@ describe("3D first-person runtime", () => {
     expect(
       Math.abs(sceneObjectsNamed("door-leaf:")[0]?.rotation.y ?? 0),
     ).toBeGreaterThan(0.5);
+  });
+
+  it("refreshes the shadow map on the final openings frame and immediately under prefers-reduced-motion", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(openingsStorey());
+    flushFrame(600);
+    runtimeHarness.shadowUpdates.length = 0;
+
+    runtime.setOpeningsClosed(true);
+    flushFrame(160);
+    expect(runtimeHarness.shadowUpdates).toHaveLength(1);
+    expect(runtimeHarness.frames).toHaveLength(1);
+    flushFrame(400);
+    expect(runtimeHarness.shadowUpdates).toHaveLength(2);
+    expect(runtimeHarness.shadowUpdates.at(-1)).toBe(runtimeHarness.nowMs);
+    expect(runtimeHarness.frames).toHaveLength(0);
+    expect(sceneObjectsNamed("door-leaf:")[0]?.rotation.y).toBeCloseTo(0, 5);
+
+    const reducedContainer = setupDom({ reducedMotion: true });
+    const reducedRuntime = createViewer3dRuntime({
+      container: reducedContainer as unknown as HTMLElement,
+    });
+    reducedRuntime.setStorey(openingsStorey());
+    flushFrame(16);
+    runtimeHarness.shadowUpdates.length = 0;
+    reducedRuntime.setOpeningsClosed(true);
+    flushFrame(16);
+    expect(reducedRuntime.areOpeningsClosed()).toBe(true);
+    expect(runtimeHarness.shadowUpdates).toEqual([runtimeHarness.nowMs]);
+    expect(runtimeHarness.frames).toHaveLength(0);
+    expect(sceneObjectsNamed("door-leaf:")[0]?.rotation.y).toBeCloseTo(0, 5);
+  });
+
+  it("renders glazed hinged and double leaves under grouped transforms with cutaway clipping while open and closed", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(glazedDoorsStorey());
+    flushFrame(600);
+    const leaves = sceneObjectsNamed("door-leaf:");
+    expect(leaves).toHaveLength(3);
+    for (const leaf of leaves) {
+      expect(leaf.children.length).toBeGreaterThan(1);
+      expect(Math.abs(leaf.rotation.y)).toBeGreaterThan(0.5);
+    }
+    expect(leaves.some((leaf) => leaf.name.endsWith(":leaf:left"))).toBe(true);
+    expect(leaves.some((leaf) => leaf.name.endsWith(":leaf:right"))).toBe(true);
+
+    runtime.setWallMode("section");
+    flushFrame(600);
+    runtime.setWallMode("cutaway");
+    flushFrame(600);
+    for (const leaf of leaves)
+      expect(Math.abs(leaf.rotation.y)).toBeGreaterThan(0.5);
+    const openMeshes = leafMeshes(leaves);
+    expect(openMeshes.length).toBeGreaterThan(0);
+    expect(
+      openMeshes.some((mesh) => !mesh.visible || mesh.scale.y <= 22.5),
+    ).toBe(true);
+
+    runtime.setOpeningsClosed(true);
+    flushFrame(500);
+    for (const leaf of leaves) expect(leaf.rotation.y).toBeCloseTo(0, 5);
+
+    runtime.setWallMode("section");
+    flushFrame(600);
+    runtime.setWallMode("cutaway");
+    flushFrame(600);
+    for (const leaf of leaves) expect(leaf.rotation.y).toBeCloseTo(0, 5);
+    const closedMeshes = leafMeshes(leaves);
+    expect(
+      closedMeshes.some((mesh) => !mesh.visible || mesh.scale.y <= 22.5),
+    ).toBe(true);
   });
 });

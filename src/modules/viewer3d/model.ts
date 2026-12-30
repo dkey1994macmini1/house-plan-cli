@@ -2,8 +2,6 @@
 
 export type WallMode = "cutaway" | "section" | "full";
 
-export type OpeningsState = "open" | "closed";
-
 export type Vec3 = Readonly<{ x: number; y: number; z: number }>;
 export type HorizontalPoint = Readonly<{ x: number; z: number }>;
 export type HorizontalDirection = Readonly<{ x: number; z: number }>;

@@ -661,18 +661,17 @@ export const createViewer3dRuntime = (
         : performance.now();
     advanceOrbit(now);
     const firstPersonAnimating = advanceFirstPerson(now);
-    const openingsAnimating = diorama.advanceOpenings(now);
+    const openings = diorama.advanceOpenings(now);
     const duration = durationFor(wallTransitionMs);
     const wallsChanged = wallsNeedUpdate;
     if (wallsChanged) {
       diorama.setWallHeights((id) => wallMotion.height(id, now, duration));
       wallsNeedUpdate = wallMotion.moving(now, duration);
     }
-    if (wallsChanged || openingsAnimating)
-      renderer.shadowMap.needsUpdate = true;
+    if (wallsChanged || openings.changed) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, camera);
     framePending = false;
-    if (wallsNeedUpdate || orbit || firstPersonAnimating || openingsAnimating)
+    if (wallsNeedUpdate || orbit || firstPersonAnimating || openings.animating)
       requestFrame();
   };
 

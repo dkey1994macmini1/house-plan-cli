@@ -15,7 +15,6 @@ export type {
   HorizontalDirection,
   HorizontalPoint,
   MullionCue,
-  OpeningsState,
   Plan3dScene,
   SceneFraming3d,
   Storey3dScene,

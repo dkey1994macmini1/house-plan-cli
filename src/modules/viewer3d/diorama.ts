@@ -20,6 +20,7 @@ import {
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { furnitureParts } from "./furniture.js";
+import { horizontalAngleFromY } from "./geometry.js";
 import type {
   AxisAlignedBox3d,
   DoorLeaf3d,
@@ -366,12 +367,6 @@ const centeredHorizontal = (bounds: AxisAlignedBox3d): HorizontalPoint => ({
   z: (bounds.min.z + bounds.max.z) / 2,
 });
 
-const horizontalAngleFromY = (
-  from: HorizontalPoint,
-  to: HorizontalPoint,
-): number =>
-  Math.atan2(from.z * to.x - from.x * to.z, from.x * to.x + from.z * to.z);
-
 export const createDiorama = (
   scene: Scene,
   group: Group,
@@ -696,21 +691,26 @@ export const createDiorama = (
     };
   };
 
-  const advanceOpenings = (now: number): boolean => {
+  const advanceOpenings = (
+    now: number,
+  ): Readonly<{ changed: boolean; animating: boolean }> => {
     const motion = openingsMotion;
-    if (!motion) return false;
+    if (!motion) return { changed: false, animating: false };
     const elapsed =
       motion.duration <= 0
         ? 1
         : Math.max(0, Math.min(1, (now - motion.start) / motion.duration));
     const eased = elapsed * elapsed * (3 - 2 * elapsed);
-    openingsProgress = motion.from + (motion.to - motion.from) * eased;
+    const nextProgress =
+      elapsed >= 1
+        ? motion.to
+        : motion.from + (motion.to - motion.from) * eased;
+    if (elapsed >= 1) openingsMotion = null;
+    const animating = openingsMotion !== null;
+    if (nextProgress === openingsProgress) return { changed: false, animating };
+    openingsProgress = nextProgress;
     applyOpeningsProgress(openingsProgress);
-    if (elapsed < 1) return true;
-    openingsProgress = motion.to;
-    openingsMotion = null;
-    applyOpeningsProgress(openingsProgress);
-    return false;
+    return { changed: true, animating };
   };
 
   setTheme("light");

@@ -12,6 +12,7 @@ import {
   roundCm,
   worldPointFromPlan,
 } from "./coordinates.js";
+import { horizontalAngleFromY } from "./geometry.js";
 import type {
   AxisAlignedBox3d,
   Door3d,
@@ -682,9 +683,6 @@ const perpendicularWorldAxis = (axis: HorizontalPoint): HorizontalPoint => ({
   z: axis.x,
 });
 
-const worldAngleFromY = (from: HorizontalPoint, to: HorizontalPoint): number =>
-  Math.atan2(from.z * to.x - from.x * to.z, from.x * to.x + from.z * to.z);
-
 const scaledPoint = (
   point: HorizontalPoint,
   scale: number,
@@ -739,7 +737,7 @@ const windowSashMotionFor = (
       };
   return {
     pivot,
-    openRotationYRadians: worldAngleFromY(axis, normal) * 0.55,
+    openRotationYRadians: horizontalAngleFromY(axis, normal) * 0.55,
     openTranslation: { x: 0, y: 0, z: 0 },
   };
 };
