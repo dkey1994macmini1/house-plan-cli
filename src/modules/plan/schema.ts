@@ -1,6 +1,7 @@
 import * as Either from "effect/Either";
 import * as JSONSchema from "effect/JSONSchema";
 import * as Schema from "effect/Schema";
+import { OpeningConfiguration } from "./domain-objects.js";
 import type { HousePlan } from "./model.js";
 
 const isGridCentimetre = (value: number) => Number.isInteger(value * 10);
@@ -77,24 +78,33 @@ const RoomOperation = Schema.Struct({
     Schema.Struct({ type: Schema.String, seed: Point }),
   ),
 });
+const OpeningEntityFields = Schema.Struct({
+  wall: Schema.String.pipe(Schema.minLength(1)),
+  type: Schema.Literal("door", "window"),
+  variant: Schema.String,
+  offset: GridCentimetre.pipe(Schema.greaterThan(0)),
+  width: GridCentimetre.pipe(Schema.greaterThan(0)),
+  hinge: Schema.optionalWith(Schema.Literal("left", "right"), {
+    exact: true,
+  }),
+  swing: Schema.optionalWith(Schema.Literal("in", "out"), { exact: true }),
+  glazed: Schema.optionalWith(Schema.Boolean, { exact: true }),
+  heightCm: OptionalPositiveHeightCm,
+  sillHeightCm: OptionalSillHeightCm,
+});
+const openingRejectsWindowGlazed = (opening: {
+  readonly type: "door" | "window";
+  readonly name: string;
+  readonly glazed?: boolean;
+}): string | undefined =>
+  opening.type === "window" && opening.glazed !== undefined
+    ? `Window '${opening.name}' cannot set glazed; windows are inherently glazed`
+    : undefined;
 const OpeningOperation = Schema.Struct({
   kind: Schema.Literal("opening.upsert"),
   level: Schema.String.pipe(Schema.minLength(1)),
-  entity: Schema.extend(
-    Named,
-    Schema.Struct({
-      wall: Schema.String.pipe(Schema.minLength(1)),
-      type: Schema.Literal("door", "window"),
-      variant: Schema.String,
-      offset: GridCentimetre.pipe(Schema.greaterThan(0)),
-      width: GridCentimetre.pipe(Schema.greaterThan(0)),
-      hinge: Schema.optionalWith(Schema.Literal("left", "right"), {
-        exact: true,
-      }),
-      swing: Schema.optionalWith(Schema.Literal("in", "out"), { exact: true }),
-      heightCm: OptionalPositiveHeightCm,
-      sillHeightCm: OptionalSillHeightCm,
-    }),
+  entity: Schema.extend(Named, OpeningEntityFields).pipe(
+    Schema.filter(openingRejectsWindowGlazed),
   ),
 });
 export const ObjectDimension = GridCentimetre.pipe(Schema.greaterThan(0));
@@ -260,14 +270,16 @@ export const validateOpeningVariants = (
     const { type, variant, hinge, swing } = operation.entity;
     const validVariant =
       type === "door"
-        ? ["single", "double", "sliding"].includes(variant)
+        ? ["single", "double", "sliding", "overhead"].includes(variant)
         : ["fixed", "casement", "tilt-turn", "sliding"].includes(variant);
     if (!validVariant)
       return `Opening '${operation.entity.name}' has unsupported ${type} variant '${variant}'`;
-    const hinged = type === "door" && variant !== "sliding";
-    if (hinged && (!hinge || !swing))
+    const configuration = new OpeningConfiguration(operation.entity);
+    if (configuration.isWindowWithGlazedFlag)
+      return `Window '${operation.entity.name}' cannot set glazed; windows are inherently glazed`;
+    if (configuration.requiresHingeAndSwing && (!hinge || !swing))
       return `Hinged door '${operation.entity.name}' requires hinge and swing`;
-    if (!hinged && (hinge || swing))
+    if (configuration.forbidsHingeAndSwing && (hinge || swing))
       return `Opening '${operation.entity.name}' cannot have hinge or swing`;
   }
   return undefined;
@@ -311,10 +323,11 @@ const PersistedOpening = Schema.extend(
       exact: true,
     }),
     swing: Schema.optionalWith(Schema.Literal("in", "out"), { exact: true }),
+    glazed: Schema.optionalWith(Schema.Boolean, { exact: true }),
     heightCm: OptionalPositiveHeightCm,
     sillHeightCm: OptionalSillHeightCm,
   }),
-);
+).pipe(Schema.filter(openingRejectsWindowGlazed));
 const PersistedObject = Schema.extend(
   PersistedNamed,
   Schema.Struct({

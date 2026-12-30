@@ -24,12 +24,19 @@ export type WallPiece3d = Readonly<{
 
 export type DoorLeaf3d = Readonly<{
   id: string;
-  kind: "hinged" | "sliding";
+  kind: "hinged" | "sliding" | "overhead";
+  glazed: boolean;
   hingeSide: "left" | "right" | null;
   hinge: HorizontalPoint | null;
   openEnd: HorizontalPoint | null;
   bounds: AxisAlignedBox3d;
   thicknessCm: number;
+  /** Horizontal wood panel segments for overhead doors; empty for hinged and sliding leaves. */
+  panels: readonly AxisAlignedBox3d[];
+  /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
+  frame: readonly AxisAlignedBox3d[];
+  /** Translucent glass panes, including overhead top-panel lites; empty for solid leaves. */
+  glass: readonly AxisAlignedBox3d[];
 }>;
 
 export type Door3d = Readonly<{
@@ -39,6 +46,7 @@ export type Door3d = Readonly<{
   wallId: string;
   wallName: string;
   variant: string;
+  glazed: boolean;
   exteriorSegmentId: string | null;
   offsetCm: number;
   widthCm: number;

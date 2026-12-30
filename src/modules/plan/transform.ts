@@ -1,4 +1,4 @@
-import { WallSegment } from "./domain-objects.js";
+import { OpeningConfiguration, WallSegment } from "./domain-objects.js";
 import { canonicalCentimetre } from "./geometry.js";
 import type {
   Bounds,
@@ -212,7 +212,7 @@ const transformOpening = (
   const distEnd = distanceBetween(newHost.a, mappedEnd);
   const offset = canonicalCentimetre(Math.min(distStart, distEnd));
 
-  if (opening.type !== "door" || opening.variant === "sliding") {
+  if (!new OpeningConfiguration(opening).isHingedDoor) {
     return { ...opening, offset };
   }
 

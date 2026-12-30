@@ -2,6 +2,7 @@ import * as Option from "effect/Option";
 import { StoreyCirculation } from "./circulation.js";
 import {
   LevelWallHeight,
+  OpeningConfiguration,
   OpeningVerticalGeometry,
   PlanObject,
   SiteFeature,
@@ -314,6 +315,32 @@ const openingCrossesWallJunction = (
     .flatMap((wall) => [wall.a, wall.b])
     .some(withinOpening);
 };
+
+const validateOpeningConfiguration = (storey: Storey): readonly Diagnostic[] =>
+  storey.openings.flatMap((opening) => {
+    const configuration = new OpeningConfiguration(opening);
+    const diagnostics: Diagnostic[] = [
+      ...(configuration.forbidsHingeAndSwing && configuration.hasHingeOrSwing
+        ? [
+            error(
+              "OPENING_INVALID_HINGE_SWING",
+              `Opening '${opening.name}' cannot have hinge or swing`,
+              { opening: opening.name },
+            ),
+          ]
+        : []),
+      ...(configuration.isWindowWithGlazedFlag
+        ? [
+            error(
+              "OPENING_INVALID_GLAZED",
+              `Window '${opening.name}' cannot set glazed; windows are inherently glazed`,
+              { opening: opening.name },
+            ),
+          ]
+        : []),
+    ];
+    return diagnostics;
+  });
 
 const validateOpeningVerticalGeometry = (
   storey: Storey,
@@ -668,6 +695,7 @@ export const validate = (plan: HousePlan): readonly Diagnostic[] => {
         ...validateRoomSeeds(storey),
         ...validateRoomAccess(storey, connectingStairIds),
         ...validateOpeningPlacement(storey),
+        ...validateOpeningConfiguration(storey),
         ...validateOpeningVerticalGeometry(storey, levelWallHeightCm),
         ...validateOpeningCollisions(storey),
         ...validateObjects(storey),

@@ -65,6 +65,50 @@ export class OpeningVerticalGeometry {
   }
 }
 
+/** Domain object: owns door/window variant rules such as hinged swing and explicit glazing. */
+export class OpeningConfiguration {
+  constructor(
+    readonly value: Readonly<
+      Pick<Opening, "type" | "variant" | "hinge" | "swing" | "glazed">
+    >,
+  ) {}
+
+  get isDoor(): boolean {
+    return this.value.type === "door";
+  }
+  get isHingedDoor(): boolean {
+    return (
+      this.isDoor &&
+      this.value.variant !== "sliding" &&
+      this.value.variant !== "overhead"
+    );
+  }
+  get isSlidingDoor(): boolean {
+    return this.isDoor && this.value.variant === "sliding";
+  }
+  get isOverheadDoor(): boolean {
+    return this.isDoor && this.value.variant === "overhead";
+  }
+  /** Only explicit `glazed: true` on a door turns its leaves into framed glazing. */
+  get isGlazedDoor(): boolean {
+    return this.isDoor && this.value.glazed === true;
+  }
+  get hasHingeOrSwing(): boolean {
+    return this.value.hinge !== undefined || this.value.swing !== undefined;
+  }
+  /** Hinged doors must carry both hinge and swing; every other opening must omit them. */
+  get requiresHingeAndSwing(): boolean {
+    return this.isHingedDoor;
+  }
+  get forbidsHingeAndSwing(): boolean {
+    return !this.isHingedDoor;
+  }
+  /** Windows are inherently glazed, so an explicit `glazed` flag on any window is invalid. */
+  get isWindowWithGlazedFlag(): boolean {
+    return this.value.type === "window" && this.value.glazed !== undefined;
+  }
+}
+
 export class LevelWallHeight {
   readonly wallHeightCm: Option.Option<number>;
 
@@ -255,8 +299,7 @@ export class WallSegment {
   ):
     | Readonly<{ hinge: Point; closedLeaf: Point; openLeaf: Point }>
     | undefined {
-    if (opening.type !== "door" || opening.variant === "sliding")
-      return undefined;
+    if (!new OpeningConfiguration(opening).isHingedDoor) return undefined;
     const { start, end } = this.openingEndpoints(opening);
     const hinge = opening.hinge === "right" ? end : start;
     const closedLeaf = opening.hinge === "right" ? start : end;

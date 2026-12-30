@@ -1320,3 +1320,245 @@ describe("3D scene derivation", () => {
     expect(JSON.parse(JSON.stringify(first))).toEqual(first);
   });
 });
+
+describe("overhead and glazed door derivation", () => {
+  const doorsPlan = (): ResolvedPlan =>
+    appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 600, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "garage-solid",
+          wall: "shell-south",
+          type: "door",
+          variant: "overhead",
+          offset: 40,
+          width: 200,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "garage-glazed",
+          wall: "shell-north",
+          type: "door",
+          variant: "overhead",
+          offset: 40,
+          width: 200,
+          glazed: true,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "single-solid",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 280,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "single-glazed",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 400,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+          glazed: true,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "slider-solid",
+          wall: "shell-east",
+          type: "door",
+          variant: "sliding",
+          offset: 60,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "slider-glazed",
+          wall: "shell-east",
+          type: "door",
+          variant: "sliding",
+          offset: 220,
+          width: 100,
+          glazed: true,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "double-glazed",
+          wall: "shell-west",
+          type: "door",
+          variant: "double",
+          offset: 80,
+          width: 140,
+          hinge: "left",
+          swing: "in",
+          glazed: true,
+        },
+      },
+    ]);
+
+  it("derives a full-width, full-height segmental overhead door with grooves and top glazed lites", () => {
+    const ground = storey3d(buildPlan3dScene(doorsPlan()), "ground");
+    const solid = doorByName(ground, "garage-solid");
+    expect(solid).toMatchObject({
+      variant: "overhead",
+      glazed: false,
+      widthCm: 200,
+      sillHeightCm: 0,
+      heightCm: 210,
+      topHeightCm: 210,
+    });
+    expect(solid.leaves).toHaveLength(1);
+    const solidLeaf = solid.leaves[0];
+    expect(solidLeaf).toMatchObject({
+      kind: "overhead",
+      glazed: false,
+      hingeSide: null,
+      hinge: null,
+      openEnd: null,
+      bounds: {
+        min: { x: 40, y: 0, z: -2 },
+        max: { x: 240, y: 210, z: 2 },
+      },
+    });
+    expect(solidLeaf?.panels).toHaveLength(4);
+    expect(solidLeaf?.frame).toEqual([]);
+    expect(solidLeaf?.glass).toEqual([]);
+    const solidPanels = solidLeaf?.panels ?? [];
+    expect(solidPanels[0]?.min.y).toBe(0);
+    expect(solidPanels.at(-1)?.max.y).toBe(210);
+    for (const [index, panel] of solidPanels.entries()) {
+      expect(panel.min.x).toBeCloseTo(40);
+      expect(panel.max.x).toBeCloseTo(240);
+      const next = solidPanels[index + 1];
+      if (next) expect(next.min.y).toBeGreaterThan(panel.max.y);
+    }
+
+    const glazed = doorByName(ground, "garage-glazed");
+    expect(glazed).toMatchObject({ variant: "overhead", glazed: true });
+    const glazedLeaf = glazed.leaves[0];
+    expect(glazedLeaf).toMatchObject({ kind: "overhead", glazed: true });
+    expect(glazedLeaf?.panels).toHaveLength(3);
+    expect(glazedLeaf?.frame.length).toBeGreaterThan(0);
+    expect(glazedLeaf?.glass).toHaveLength(3);
+    const lites = [...(glazedLeaf?.glass ?? [])].toSorted(
+      (left, right) => left.min.x - right.min.x,
+    );
+    for (const lite of lites) {
+      expect(lite.min.y).toBeGreaterThan(150);
+      expect(lite.max.y).toBeLessThanOrEqual(210);
+      expect(lite.min.x).toBeGreaterThan(340);
+      expect(lite.max.x).toBeLessThan(560);
+    }
+    expect(lites[1]?.min.x).toBeGreaterThan(lites[0]?.max.x ?? Infinity);
+    expect(lites[2]?.min.x).toBeGreaterThan(lites[1]?.max.x ?? Infinity);
+  });
+
+  it("renders solid and glazed sliding doors with the same leaf geometry but framed glass panes when glazed", () => {
+    const ground = storey3d(buildPlan3dScene(doorsPlan()), "ground");
+    const solid = doorByName(ground, "slider-solid");
+    const glazed = doorByName(ground, "slider-glazed");
+    expect(solid).toMatchObject({ variant: "sliding", glazed: false });
+    expect(glazed).toMatchObject({ variant: "sliding", glazed: true });
+    expect(solid.leaves).toHaveLength(2);
+    expect(glazed.leaves).toHaveLength(2);
+    for (const leaf of solid.leaves) {
+      expect(leaf).toMatchObject({ kind: "sliding", glazed: false });
+      expect(leaf.frame).toEqual([]);
+      expect(leaf.glass).toEqual([]);
+      expect(leaf.panels).toEqual([]);
+    }
+    const leafSize = (bounds: {
+      min: { x: number; y: number; z: number };
+      max: { x: number; y: number; z: number };
+    }) => ({
+      x: bounds.max.x - bounds.min.x,
+      y: bounds.max.y - bounds.min.y,
+      z: bounds.max.z - bounds.min.z,
+    });
+    for (const [index, leaf] of glazed.leaves.entries()) {
+      const solidLeaf = solid.leaves[index];
+      expect(leaf).toMatchObject({ kind: "sliding", glazed: true });
+      if (!solidLeaf) throw new Error("Expected a solid sliding leaf");
+      expect(leafSize(leaf.bounds)).toEqual(leafSize(solidLeaf.bounds));
+      expect(leaf.bounds.min.y).toBe(0);
+      expect(leaf.bounds.max.y).toBe(210);
+      expect(leaf.frame).toHaveLength(4);
+      expect(leaf.glass).toHaveLength(1);
+      const pane = leaf.glass[0];
+      if (!pane) throw new Error("Expected a glazed sliding pane");
+      expect(pane.min.y).toBeLessThan(8);
+      expect(pane.max.y).toBeGreaterThan(202);
+      expect(pane.min.x).toBeGreaterThan(leaf.bounds.min.x);
+      expect(pane.max.x).toBeLessThan(leaf.bounds.max.x);
+    }
+  });
+
+  it("gives glazed hinged single and double doors timber frames with inset glass panes", () => {
+    const ground = storey3d(buildPlan3dScene(doorsPlan()), "ground");
+    const solid = doorByName(ground, "single-solid");
+    const glazed = doorByName(ground, "single-glazed");
+    expect(solid).toMatchObject({ variant: "single", glazed: false });
+    expect(glazed).toMatchObject({ variant: "single", glazed: true });
+    const solidLeaf = solid.leaves[0];
+    const glazedLeaf = glazed.leaves[0];
+    if (!solidLeaf || !glazedLeaf)
+      throw new Error("Expected single door leaves");
+    expect(solidLeaf).toMatchObject({ kind: "hinged", glazed: false });
+    expect(solidLeaf.frame).toEqual([]);
+    expect(solidLeaf.glass).toEqual([]);
+    expect(solidLeaf.panels).toEqual([]);
+    expect(glazedLeaf).toMatchObject({ kind: "hinged", glazed: true });
+    const extent = (
+      bounds: Readonly<{
+        min: { x: number; y: number; z: number };
+        max: { x: number; y: number; z: number };
+      }>,
+    ) => ({
+      x: bounds.max.x - bounds.min.x,
+      y: bounds.max.y - bounds.min.y,
+      z: bounds.max.z - bounds.min.z,
+    });
+    expect(extent(glazedLeaf.bounds)).toEqual(extent(solidLeaf.bounds));
+    expect(glazedLeaf.frame).toHaveLength(4);
+    expect(glazedLeaf.glass).toHaveLength(1);
+    const pane = glazedLeaf.glass[0];
+    if (!pane) throw new Error("Expected a glazed hinged pane");
+    expect(pane.min.y).toBeGreaterThan(glazedLeaf.bounds.min.y);
+    expect(pane.max.y).toBeLessThan(glazedLeaf.bounds.max.y);
+
+    const doubleGlazed = doorByName(ground, "double-glazed");
+    expect(doubleGlazed).toMatchObject({ variant: "double", glazed: true });
+    expect(doubleGlazed.leaves).toHaveLength(2);
+    for (const leaf of doubleGlazed.leaves) {
+      expect(leaf).toMatchObject({ kind: "hinged", glazed: true });
+      expect(leaf.frame).toHaveLength(4);
+      expect(leaf.glass).toHaveLength(1);
+    }
+  });
+});

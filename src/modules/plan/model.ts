@@ -39,6 +39,7 @@ export type Opening = Named &
     width: number;
     hinge?: "left" | "right";
     swing?: "in" | "out";
+    glazed?: boolean;
     heightCm?: number;
     sillHeightCm?: number;
   }>;

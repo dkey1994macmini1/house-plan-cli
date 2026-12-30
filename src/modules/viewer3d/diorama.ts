@@ -21,6 +21,7 @@ import {
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type {
   AxisAlignedBox3d,
+  DoorLeaf3d,
   FloorFinish,
   Object3d,
   RoomLabel3d,
@@ -498,6 +499,21 @@ export const createDiorama = (
     cuts.push({ mesh, segmentId, min: min.y, max: max.y });
   };
 
+  const addDoorLeaf = (leaf: DoorLeaf3d, segmentId: string | null): void => {
+    if (leaf.kind === "overhead") {
+      for (const panel of leaf.panels) cutBox(panel, "timber", segmentId);
+      for (const member of leaf.frame) cutBox(member, "timber", segmentId);
+      for (const pane of leaf.glass) cutBox(pane, "glass", segmentId);
+      return;
+    }
+    if (leaf.glazed) {
+      for (const member of leaf.frame) cutBox(member, "timber", segmentId);
+      for (const pane of leaf.glass) cutBox(pane, "glass", segmentId);
+      return;
+    }
+    cutBox(leaf.bounds, "timber", segmentId);
+  };
+
   const surfaceGeometry = (
     floor: Storey3dScene["floors"][number],
   ): BoxGeometry => {
@@ -564,8 +580,7 @@ export const createDiorama = (
     for (const wall of storey.wallPieces)
       cutBox(wall.bounds, wall.wallKind, wall.exteriorSegmentId, true);
     for (const door of storey.doors)
-      for (const leaf of door.leaves)
-        cutBox(leaf.bounds, "timber", door.exteriorSegmentId);
+      for (const leaf of door.leaves) addDoorLeaf(leaf, door.exteriorSegmentId);
     for (const window of storey.windows) {
       for (const frame of [...window.frame, ...window.mullions])
         cutBox(frame, "frame", window.exteriorSegmentId);

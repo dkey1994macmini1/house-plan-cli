@@ -1304,6 +1304,7 @@ describe("house-plan vertical geometry CLI", () => {
     expect(serialized).toContain('"wallHeightCm"');
     expect(serialized).toContain('"heightCm"');
     expect(serialized).toContain('"sillHeightCm"');
+    expect(serialized).toContain('"glazed"');
   });
 
   it("persists authored vertical dimensions through apply and validates the plan", async () => {
@@ -1525,6 +1526,71 @@ describe("house-plan vertical geometry CLI", () => {
           diagnostics: expect.arrayContaining([
             expect.objectContaining(testCase.expected),
           ]),
+        },
+      });
+      expect(await readFile(planPath, "utf8"), testCase.label).toBe(before);
+    }
+  });
+
+  it("rejects overhead doors with hinge/swing and glazed windows through apply", async () => {
+    const directory = await mkdtemp(
+      join(tmpdir(), "house-plan-overhead-glazed-"),
+    );
+    const planPath = join(directory, "plan.json");
+    const operationsPath = join(directory, "operations.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+    const before = await readFile(planPath, "utf8");
+
+    const cases = [
+      {
+        label: "overhead hinge/swing",
+        operations: [
+          ...shellOperations(),
+          {
+            kind: "opening.upsert",
+            level: "ground",
+            entity: {
+              name: "garage",
+              wall: "south",
+              type: "door",
+              variant: "overhead",
+              offset: 320,
+              width: 60,
+              hinge: "left",
+              swing: "in",
+            },
+          },
+        ],
+        message: "cannot have hinge or swing",
+      },
+      {
+        label: "window glazed flag",
+        operations: shellOperations({ window: { glazed: true } }),
+        message: "cannot set glazed",
+      },
+    ];
+
+    for (const testCase of cases) {
+      await writeFile(
+        operationsPath,
+        JSON.stringify(testCase.operations),
+        "utf8",
+      );
+      const result = await runCli(
+        "apply",
+        "--plan",
+        planPath,
+        "--input",
+        operationsPath,
+        "--expected-revision",
+        "0",
+      );
+      expect(result, testCase.label).toMatchObject({ status: 2, stdout: "" });
+      expect(JSON.parse(result.stderr), testCase.label).toMatchObject({
+        ok: false,
+        error: {
+          type: "invalid_input",
+          message: expect.stringContaining(testCase.message),
         },
       });
       expect(await readFile(planPath, "utf8"), testCase.label).toBe(before);

@@ -256,6 +256,37 @@ const renderSlidingDoor = (
   return `<g class="door-sliding">${panel(start, along(start, end), 1)}${panel(along(end, start), end, -1)}</g>`;
 };
 
+/** Full-width sectional overhead door: solid panel line, panel joints and a dashed track cue. */
+const renderOverheadDoor = (
+  opening: Opening,
+  wall: WallSegment,
+  color: string,
+  interactive: boolean,
+  roles: OpeningThemeRoles,
+): string => {
+  const { start, end } = wall.openingEndpoints(opening);
+  const horizontal = wall.value.a.y === wall.value.b.y;
+  const trackOffset = Math.max(3, wall.value.thickness / 4);
+  const jointHalf = Math.max(2, wall.value.thickness * 0.22);
+  const trackStart = horizontal
+    ? { x: start.x, y: start.y + trackOffset }
+    : { x: start.x + trackOffset, y: start.y };
+  const trackEnd = horizontal
+    ? { x: end.x, y: end.y + trackOffset }
+    : { x: end.x + trackOffset, y: end.y };
+  const joint = (share: number): string => {
+    const point = {
+      x: start.x + (end.x - start.x) * share,
+      y: start.y + (end.y - start.y) * share,
+    };
+    return horizontal
+      ? `<line class="door-overhead-joint" x1="${point.x}" y1="${svgY(point.y - jointHalf)}" x2="${point.x}" y2="${svgY(point.y + jointHalf)}" stroke="${color}" stroke-width="1.5"${themeRoleAttr(interactive, roles.doorStroke)}/>`
+      : `<line class="door-overhead-joint" x1="${point.x - jointHalf}" y1="${svgY(point.y)}" x2="${point.x + jointHalf}" y2="${svgY(point.y)}" stroke="${color}" stroke-width="1.5"${themeRoleAttr(interactive, roles.doorStroke)}/>`;
+  };
+  const strokeRole = themeRoleAttr(interactive, roles.doorStroke);
+  return `<g class="door-overhead"><line class="door-overhead-panel" x1="${start.x}" y1="${svgY(start.y)}" x2="${end.x}" y2="${svgY(end.y)}" stroke="${color}" stroke-width="4"${strokeRole}/><line class="door-overhead-track" x1="${trackStart.x}" y1="${svgY(trackStart.y)}" x2="${trackEnd.x}" y2="${svgY(trackEnd.y)}" stroke="${color}" stroke-width="1.5" stroke-dasharray="7 5"${strokeRole}/>${joint(1 / 3)}${joint(2 / 3)}</g>`;
+};
+
 type DoorSwingGeometry = Readonly<{
   hinge: Point;
   openLeaf: Point;
@@ -289,6 +320,8 @@ export const renderDoor = (
   interactive = false,
   roles: OpeningThemeRoles = technicalOpeningRoles,
 ): string => {
+  if (opening.variant === "overhead")
+    return renderOverheadDoor(opening, wall, color, interactive, roles);
   if (opening.variant === "sliding")
     return renderSlidingDoor(opening, wall, color, interactive, roles);
   const swing = doorSwing(opening, wall);

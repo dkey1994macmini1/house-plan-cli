@@ -1,5 +1,11 @@
 import * as Option from "effect/Option";
-import type { Opening, Point, Wall, WallSegment } from "../plan/index.js";
+import {
+  type Opening,
+  OpeningConfiguration,
+  type Point,
+  type Wall,
+  type WallSegment,
+} from "../plan/index.js";
 import {
   type PlanRect,
   planRectToBox3d,
@@ -10,6 +16,7 @@ import type {
   AxisAlignedBox3d,
   Door3d,
   DoorLeaf3d,
+  HorizontalPoint,
   MullionCue,
   Window3d,
 } from "./model.js";
@@ -39,25 +46,341 @@ const leafPlanRect = (from: Point, to: Point, thickness: number): PlanRect => {
   };
 };
 
+type LeafDetails = Readonly<{
+  panels: readonly AxisAlignedBox3d[];
+  frame: readonly AxisAlignedBox3d[];
+  glass: readonly AxisAlignedBox3d[];
+}>;
+
+const emptyLeafDetails = (): LeafDetails => ({
+  panels: [],
+  frame: [],
+  glass: [],
+});
+
+type LeafFace = Readonly<{
+  axis: "x" | "z";
+  wMin: number;
+  wMax: number;
+  tMin: number;
+  tMax: number;
+  yMin: number;
+  yMax: number;
+}>;
+
+const leafFaceOf = (bounds: AxisAlignedBox3d): LeafFace => {
+  const horizontalX =
+    bounds.max.x - bounds.min.x >= bounds.max.z - bounds.min.z;
+  return horizontalX
+    ? {
+        axis: "x",
+        wMin: bounds.min.x,
+        wMax: bounds.max.x,
+        tMin: bounds.min.z,
+        tMax: bounds.max.z,
+        yMin: bounds.min.y,
+        yMax: bounds.max.y,
+      }
+    : {
+        axis: "z",
+        wMin: bounds.min.z,
+        wMax: bounds.max.z,
+        tMin: bounds.min.x,
+        tMax: bounds.max.x,
+        yMin: bounds.min.y,
+        yMax: bounds.max.y,
+      };
+};
+
+const orientedBox = (
+  axis: "x" | "z",
+  wMin: number,
+  wMax: number,
+  yMin: number,
+  yMax: number,
+  tMin: number,
+  tMax: number,
+): AxisAlignedBox3d =>
+  axis === "x"
+    ? {
+        min: { x: roundCm(wMin), y: roundCm(yMin), z: roundCm(tMin) },
+        max: { x: roundCm(wMax), y: roundCm(yMax), z: roundCm(tMax) },
+      }
+    : {
+        min: { x: roundCm(tMin), y: roundCm(yMin), z: roundCm(wMin) },
+        max: { x: roundCm(tMax), y: roundCm(yMax), z: roundCm(wMax) },
+      };
+
+const glazedLeafDetails = (bounds: AxisAlignedBox3d): LeafDetails => {
+  const face = leafFaceOf(bounds);
+  const width = face.wMax - face.wMin;
+  const height = face.yMax - face.yMin;
+  const bar = Math.min(5, width * 0.12, height * 0.12);
+  const paneThickness = Math.min(1.5, (face.tMax - face.tMin) / 3);
+  if (!(bar > 0) || !(paneThickness > 0)) return emptyLeafDetails();
+  const tMid = (face.tMin + face.tMax) / 2;
+  const frame = [
+    orientedBox(
+      face.axis,
+      face.wMin,
+      face.wMax,
+      face.yMax - bar,
+      face.yMax,
+      face.tMin,
+      face.tMax,
+    ),
+    orientedBox(
+      face.axis,
+      face.wMin,
+      face.wMax,
+      face.yMin,
+      face.yMin + bar,
+      face.tMin,
+      face.tMax,
+    ),
+    orientedBox(
+      face.axis,
+      face.wMin,
+      face.wMin + bar,
+      face.yMin + bar,
+      face.yMax - bar,
+      face.tMin,
+      face.tMax,
+    ),
+    orientedBox(
+      face.axis,
+      face.wMax - bar,
+      face.wMax,
+      face.yMin + bar,
+      face.yMax - bar,
+      face.tMin,
+      face.tMax,
+    ),
+  ];
+  const paneWMin = face.wMin + bar;
+  const paneWMax = face.wMax - bar;
+  const paneYMin = face.yMin + bar;
+  const paneYMax = face.yMax - bar;
+  const glass =
+    paneWMax > paneWMin && paneYMax > paneYMin
+      ? [
+          orientedBox(
+            face.axis,
+            paneWMin,
+            paneWMax,
+            paneYMin,
+            paneYMax,
+            tMid - paneThickness / 2,
+            tMid + paneThickness / 2,
+          ),
+        ]
+      : [];
+  return { panels: [], frame, glass };
+};
+
+type OverheadSlice = Readonly<{ min: number; max: number }>;
+
+const overheadPanelSlices = (
+  yMin: number,
+  yMax: number,
+): readonly OverheadSlice[] => {
+  const height = yMax - yMin;
+  const count = height >= 100 ? 4 : height >= 48 ? 2 : 1;
+  const gap = count > 1 && height >= 20 ? 1.5 : 0;
+  const panelHeight = (height - gap * (count - 1)) / count;
+  if (!(panelHeight > 0)) return [{ min: yMin, max: yMax }];
+  return Array.from({ length: count }, (_, index) => {
+    const start = yMin + index * (panelHeight + gap);
+    return { min: start, max: start + panelHeight };
+  });
+};
+
+const overheadPanelBox = (
+  face: LeafFace,
+  slice: OverheadSlice,
+): AxisAlignedBox3d =>
+  orientedBox(
+    face.axis,
+    face.wMin,
+    face.wMax,
+    slice.min,
+    slice.max,
+    face.tMin,
+    face.tMax,
+  );
+
+const overheadGlazedTopDetails = (
+  face: LeafFace,
+  top: OverheadSlice,
+): LeafDetails => {
+  const width = face.wMax - face.wMin;
+  const panelHeight = top.max - top.min;
+  const bar = Math.min(4, panelHeight * 0.22, width * 0.06);
+  const paneThickness = Math.min(1.5, (face.tMax - face.tMin) / 3);
+  if (!(bar > 0) || !(paneThickness > 0))
+    return { panels: [], frame: [], glass: [] };
+  const tMid = (face.tMin + face.tMax) / 2;
+  const mullion = Math.max(1, bar * 0.7);
+  const innerWMin = face.wMin + bar;
+  const innerWMax = face.wMax - bar;
+  const innerYMin = top.min + bar;
+  const innerYMax = top.max - bar;
+  const liteWidth = (innerWMax - innerWMin - 2 * mullion) / 3;
+  if (!(liteWidth > 0) || !(innerYMax > innerYMin))
+    return { panels: [], frame: [], glass: [] };
+  const frame: AxisAlignedBox3d[] = [
+    orientedBox(
+      face.axis,
+      face.wMin,
+      face.wMax,
+      top.max - bar,
+      top.max,
+      face.tMin,
+      face.tMax,
+    ),
+    orientedBox(
+      face.axis,
+      face.wMin,
+      face.wMax,
+      top.min,
+      top.min + bar,
+      face.tMin,
+      face.tMax,
+    ),
+    orientedBox(
+      face.axis,
+      face.wMin,
+      face.wMin + bar,
+      innerYMin,
+      innerYMax,
+      face.tMin,
+      face.tMax,
+    ),
+    orientedBox(
+      face.axis,
+      face.wMax - bar,
+      face.wMax,
+      innerYMin,
+      innerYMax,
+      face.tMin,
+      face.tMax,
+    ),
+  ];
+  const glass: AxisAlignedBox3d[] = [];
+  for (let index = 0; index < 3; index += 1) {
+    const liteMin = innerWMin + index * (liteWidth + mullion);
+    const liteMax = liteMin + liteWidth;
+    glass.push(
+      orientedBox(
+        face.axis,
+        liteMin,
+        liteMax,
+        innerYMin,
+        innerYMax,
+        tMid - paneThickness / 2,
+        tMid + paneThickness / 2,
+      ),
+    );
+    if (index < 2)
+      frame.push(
+        orientedBox(
+          face.axis,
+          liteMax,
+          liteMax + mullion,
+          innerYMin,
+          innerYMax,
+          face.tMin,
+          face.tMax,
+        ),
+      );
+  }
+  return { panels: [], frame, glass };
+};
+
+const overheadLeafDetails = (
+  bounds: AxisAlignedBox3d,
+  glazed: boolean,
+): LeafDetails => {
+  const face = leafFaceOf(bounds);
+  const slices = overheadPanelSlices(face.yMin, face.yMax);
+  if (!glazed)
+    return {
+      panels: slices.map((slice) => overheadPanelBox(face, slice)),
+      frame: [],
+      glass: [],
+    };
+  const top = slices.at(-1);
+  if (!top) return emptyLeafDetails();
+  const panels = slices
+    .slice(0, -1)
+    .map((slice) => overheadPanelBox(face, slice));
+  const topDetails = overheadGlazedTopDetails(face, top);
+  if (topDetails.glass.length === 0)
+    return {
+      panels: [...panels, overheadPanelBox(face, top)],
+      frame: [],
+      glass: [],
+    };
+  return {
+    panels,
+    frame: topDetails.frame,
+    glass: topDetails.glass,
+  };
+};
+
+const leafDetailsFor = (
+  kind: DoorLeaf3d["kind"],
+  glazed: boolean,
+  bounds: AxisAlignedBox3d,
+): LeafDetails => {
+  if (kind === "overhead") return overheadLeafDetails(bounds, glazed);
+  if (glazed) return glazedLeafDetails(bounds);
+  return emptyLeafDetails();
+};
+
+const doorLeaf = (
+  id: string,
+  kind: DoorLeaf3d["kind"],
+  glazed: boolean,
+  bounds: AxisAlignedBox3d,
+  placement: Readonly<{
+    hingeSide: "left" | "right" | null;
+    hinge: HorizontalPoint | null;
+    openEnd: HorizontalPoint | null;
+  }>,
+): DoorLeaf3d => ({
+  id,
+  kind,
+  glazed,
+  ...placement,
+  bounds,
+  thicknessCm: doorLeafThicknessCm,
+  ...leafDetailsFor(kind, glazed, bounds),
+});
+
 const hingedLeaf = (
   id: string,
   hingeSide: "left" | "right",
   hinge: Point,
   openEnd: Point,
   heightCm: number,
-): DoorLeaf3d => ({
-  id,
-  kind: "hinged",
-  hingeSide,
-  hinge: worldPointFromPlan(hinge),
-  openEnd: worldPointFromPlan(openEnd),
-  bounds: planRectToBox3d(
-    leafPlanRect(hinge, openEnd, doorLeafThicknessCm),
-    0,
-    heightCm,
-  ),
-  thicknessCm: doorLeafThicknessCm,
-});
+  glazed: boolean,
+): DoorLeaf3d =>
+  doorLeaf(
+    id,
+    "hinged",
+    glazed,
+    planRectToBox3d(
+      leafPlanRect(hinge, openEnd, doorLeafThicknessCm),
+      0,
+      heightCm,
+    ),
+    {
+      hingeSide,
+      hinge: worldPointFromPlan(hinge),
+      openEnd: worldPointFromPlan(openEnd),
+    },
+  );
 
 const pointAlong = (from: Point, to: Point, share: number): Point => ({
   x: from.x + (to.x - from.x) * share,
@@ -79,6 +402,7 @@ const slidingLeaves = (
   segment: WallSegment,
   opening: Opening,
   heightCm: number,
+  glazed: boolean,
 ): readonly DoorLeaf3d[] => {
   const { start, end } = segment.openingEndpoints(opening);
   const offset = wall.thickness / 4;
@@ -102,19 +426,31 @@ const slidingLeaves = (
       shiftedOffWall(wall, end, -1, offset),
     ],
   ];
-  return panels.map(([from, to], index) => ({
-    id: `${opening.id}:leaf:${index + 1}`,
-    kind: "sliding",
-    hingeSide: null,
-    hinge: null,
-    openEnd: null,
-    bounds: planRectToBox3d(
-      leafPlanRect(from, to, doorLeafThicknessCm),
-      0,
-      heightCm,
+  return panels.map(([from, to], index) =>
+    doorLeaf(
+      `${opening.id}:leaf:${index + 1}`,
+      "sliding",
+      glazed,
+      planRectToBox3d(leafPlanRect(from, to, doorLeafThicknessCm), 0, heightCm),
+      { hingeSide: null, hinge: null, openEnd: null },
     ),
-    thicknessCm: doorLeafThicknessCm,
-  }));
+  );
+};
+
+const overheadLeaf = (
+  segment: WallSegment,
+  opening: Opening,
+  heightCm: number,
+  glazed: boolean,
+): DoorLeaf3d => {
+  const { start, end } = segment.openingEndpoints(opening);
+  return doorLeaf(
+    `${opening.id}:leaf`,
+    "overhead",
+    glazed,
+    planRectToBox3d(leafPlanRect(start, end, doorLeafThicknessCm), 0, heightCm),
+    { hingeSide: null, hinge: null, openEnd: null },
+  );
 };
 
 const doubleHingedLeaves = (
@@ -122,6 +458,7 @@ const doubleHingedLeaves = (
   opening: Opening,
   geometry: Readonly<{ hinge: Point; openLeaf: Point }>,
   heightCm: number,
+  glazed: boolean,
 ): readonly DoorLeaf3d[] => {
   const { start, end } = segment.openingEndpoints(opening);
   const openDirection = {
@@ -138,13 +475,21 @@ const doubleHingedLeaves = (
     y: end.y + openDirection.y * halfWidth,
   };
   return [
-    hingedLeaf(`${opening.id}:leaf:left`, "left", start, leftOpenEnd, heightCm),
+    hingedLeaf(
+      `${opening.id}:leaf:left`,
+      "left",
+      start,
+      leftOpenEnd,
+      heightCm,
+      glazed,
+    ),
     hingedLeaf(
       `${opening.id}:leaf:right`,
       "right",
       end,
       rightOpenEnd,
       heightCm,
+      glazed,
     ),
   ];
 };
@@ -155,12 +500,16 @@ const doorLeavesFor = (
   opening: Opening,
   heightCm: number,
 ): readonly DoorLeaf3d[] => {
-  if (opening.variant === "sliding")
-    return slidingLeaves(wall, segment, opening, heightCm);
+  const configuration = new OpeningConfiguration(opening);
+  const glazed = configuration.isGlazedDoor;
+  if (configuration.isOverheadDoor)
+    return [overheadLeaf(segment, opening, heightCm, glazed)];
+  if (configuration.isSlidingDoor)
+    return slidingLeaves(wall, segment, opening, heightCm, glazed);
   const geometry = segment.doorGeometry(opening);
   if (!geometry) return [];
   if (opening.variant === "double")
-    return doubleHingedLeaves(segment, opening, geometry, heightCm);
+    return doubleHingedLeaves(segment, opening, geometry, heightCm, glazed);
   const hingeSide = opening.hinge === "right" ? "right" : "left";
   return [
     hingedLeaf(
@@ -169,6 +518,7 @@ const doorLeavesFor = (
       geometry.hinge,
       geometry.openLeaf,
       heightCm,
+      glazed,
     ),
   ];
 };
@@ -312,6 +662,7 @@ const deriveDoorForOpening = (
     wallId: wall.id,
     wallName: wall.name,
     variant: opening.variant,
+    glazed: new OpeningConfiguration(opening).isGlazedDoor,
     exteriorSegmentId: wall.kind === "exterior" ? wall.id : null,
     offsetCm: roundCm(opening.offset),
     widthCm: roundCm(opening.width),

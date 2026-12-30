@@ -1,5 +1,6 @@
 export {
   defaultPreviewWallHeightCm,
+  OpeningConfiguration,
   type OpeningVerticalBounds,
   PlanObject,
   RoomSeed,
