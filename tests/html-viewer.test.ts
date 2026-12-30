@@ -490,11 +490,25 @@ const runViewerScript = (
     served: options.served ?? false,
     assetsBase: options.assetsBase ?? "./",
     ...(options.apiBase !== undefined ? { apiBase: options.apiBase } : {}),
-    levels: renderedLevels.map((level) => ({
-      id: level.id,
-      name: level.name,
-      order: level.order,
-    })),
+    levels: renderedLevels.map((level) => {
+      const embeddedLevels = Array.isArray(embeddedState.levels)
+        ? (embeddedState.levels as Array<{
+            id?: string;
+            legend?: unknown;
+          }>)
+        : [];
+      const embeddedLevel = embeddedLevels.find(
+        (candidate) => candidate.id === level.id,
+      );
+      return {
+        id: level.id,
+        name: level.name,
+        order: level.order,
+        ...(embeddedLevel?.legend !== undefined
+          ? { legend: embeddedLevel.legend }
+          : {}),
+      };
+    }),
     entities: options.entities ?? {},
     threads: options.threads ?? [],
     eventSeq: 0,
@@ -557,6 +571,8 @@ const runViewerScript = (
     "sun-mode-studio",
     "sun-mode-sun",
     "opening-style-close",
+    "legend-toggle",
+    "legend-close",
   ]);
   for (const id of [
     "zoom-readout",
@@ -614,6 +630,13 @@ const runViewerScript = (
     "sun-top",
     "sun-roof-shadow",
     "level-pill",
+    "legend-toggle",
+    "legend-count",
+    "legend-panel",
+    "legend-head",
+    "legend-panel-count",
+    "legend-close",
+    "legend-body",
     "notes-toggle",
     "theme-toggle",
     "theme-icon-moon",
@@ -720,6 +743,15 @@ const runViewerScript = (
   openingsToggleElement?.setAttribute("class", "dock-btn openings-btn");
   openingsToggleElement?.setAttribute("aria-pressed", "false");
   openingsToggleElement?.setAttribute("hidden", "");
+  const legendToggleElement = elements.get("legend-toggle");
+  legendToggleElement?.setAttribute("class", "dock-btn legend-toggle");
+  legendToggleElement?.setAttribute("aria-expanded", "false");
+  legendToggleElement?.setAttribute("hidden", "");
+  const legendPanelElement = elements.get("legend-panel");
+  legendPanelElement?.setAttribute("class", "legend-panel");
+  legendPanelElement?.setAttribute("hidden", "");
+  const legendBodyElement = elements.get("legend-body");
+  legendBodyElement?.setAttribute("class", "legend-body");
   const viewer3dElement = elements.get("viewer-3d");
   viewer3dElement?.setAttribute("hidden", "");
   const viewer3dNoticeElement = elements.get("viewer-3d-notice");
@@ -10139,5 +10171,447 @@ describe("floating 3D popover dragging", () => {
     });
     expect(popover.style.left).toBe(leftBefore);
     expect(popover.style.top).toBe(topBefore);
+  });
+});
+
+const legendObject = (
+  id: string,
+  name: string,
+  label: string,
+  x: number,
+  y: number,
+) => ({
+  id,
+  name,
+  label,
+  center: { x, y },
+  width: 55,
+  depth: 45,
+  rotation: 0 as const,
+});
+
+const legendGroundPlan = (): HousePlan => {
+  const base = groundPlan();
+  const levelId = base.levels[0]?.id ?? "";
+  return {
+    ...base,
+    storeys: base.storeys.map((storey) =>
+      storey.levelId === levelId
+        ? {
+            ...storey,
+            objects: [
+              legendObject(
+                "ob-basin",
+                "basin",
+                "Umywalka o bardzo długim opisie 55×45 / front S",
+                300,
+                200,
+              ),
+            ],
+            annotations: [
+              {
+                id: "an-ground",
+                name: "note-ground",
+                text: "Uwaga: zachować wentylację",
+                at: { x: 30, y: 30 },
+              },
+            ],
+            dimensions: [
+              {
+                id: "dim-ground",
+                name: "dim",
+                a: { x: 0, y: 0 },
+                b: { x: 600, y: 0 },
+                offset: -120,
+              },
+            ],
+          }
+        : storey,
+    ),
+  };
+};
+
+const groundLegendTwoStoreyPlan = (): HousePlan => {
+  const base = twoStoreyPlan();
+  const ground = base.levels.find((level) => level.name === "ground");
+  if (!ground) return base;
+  return {
+    ...base,
+    storeys: base.storeys.map((storey) =>
+      storey.levelId === ground.id
+        ? {
+            ...storey,
+            objects: [
+              legendObject("ob-g1", "basin", "Umywalka parter", 300, 200),
+            ],
+            annotations: [
+              {
+                id: "an-g",
+                name: "note-g",
+                text: "Uwaga parter",
+                at: { x: 30, y: 30 },
+              },
+            ],
+          }
+        : storey,
+    ),
+  };
+};
+
+const legendTwoLevelPlan = (): HousePlan => {
+  const base = groundLegendTwoStoreyPlan();
+  const ground = base.levels.find((level) => level.name === "ground");
+  const upper = base.levels.find((level) => level.name === "upper");
+  if (!ground || !upper) return base;
+  return {
+    ...base,
+    storeys: base.storeys.map((storey) => {
+      if (storey.levelId === ground.id)
+        return {
+          ...storey,
+          objects: [
+            legendObject("ob-g1", "basin", "Umywalka parter", 300, 200),
+            legendObject("ob-g2", "tap", "Bateria parter", 360, 200),
+          ],
+          annotations: [
+            {
+              id: "an-g",
+              name: "note-g",
+              text: "Uwaga parter",
+              at: { x: 30, y: 30 },
+            },
+          ],
+        };
+      if (storey.levelId === upper.id)
+        return {
+          ...storey,
+          objects: [legendObject("ob-u1", "bed", "Łóżko piętro", 300, 200)],
+          annotations: [
+            {
+              id: "an-u",
+              name: "note-u",
+              text: "Uwaga piętro",
+              at: { x: 30, y: 30 },
+            },
+          ],
+        };
+      return storey;
+    }),
+  };
+};
+
+describe("collapsible 2D legend", () => {
+  it("renders legend markup in offline and served documents and stays hidden when empty", () => {
+    const plan = groundPlan();
+    for (const served of [false, true]) {
+      const html = renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served,
+        assetsBase: served ? "/api/assets/" : "./",
+        ...(served
+          ? {
+              apiBase: "/api/comments",
+              versionsApi: "/api/versions",
+            }
+          : {}),
+      });
+      expect(html).toContain('id="legend-toggle"');
+      expect(html).toContain('id="legend-count"');
+      expect(html).toContain('id="legend-panel"');
+      expect(html).toContain('id="legend-panel-count"');
+      expect(html).toContain('id="legend-body"');
+      expect(html).toContain('id="legend-close"');
+      expect(html).toMatch(/id="legend-toggle"[^>]* hidden/);
+      expect(html).not.toContain("innerHTML");
+    }
+    const browser = runViewerScript({ plan });
+    expect(browser.getElement("legend-toggle").hidden).toBe(true);
+    expect(browser.getElement("legend-panel").hidden).toBe(true);
+    expect(browser.getElement("legend-count").textContent).toBe("0");
+  });
+
+  it("shows the item count, toggles the side panel, renders sections and closes on Escape or close button", () => {
+    const plan = legendGroundPlan();
+    const html = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    expect(html).not.toMatch(/id="legend-toggle"[^>]* hidden/);
+    expect(html).toContain(
+      '>Legend <span id="legend-count" class="count">3</span>',
+    );
+
+    const browser = runViewerScript({ plan });
+    const toggle = browser.getElement("legend-toggle");
+    const panel = browser.getElement("legend-panel");
+    expect(toggle.hidden).toBe(false);
+    expect(browser.getElement("legend-count").textContent).toBe("3");
+    expect(panel.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    toggle.dispatch("click");
+    expect(panel.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(browser.getElement("legend-panel-count").textContent).toBe("3");
+    const body = browser.getElement("legend-body");
+    expect(findAllClass(body, "legend-row")).toHaveLength(1);
+    expect(findClass(body, "legend-key")?.textContent).toBe("O1");
+    expect(collectText(body)).toContain(
+      "Umywalka o bardzo długim opisie 55×45 / front S",
+    );
+    expect(collectText(body)).toContain("Uwaga: zachować wentylację");
+    expect(collectText(body)).toContain("dim: 600 cm");
+    expect(
+      findAllClass(body, "legend-section-title").map((node) =>
+        (node.textContent ?? "").trim(),
+      ),
+    ).toEqual(["Objects", "Notes", "Dimensions"]);
+
+    toggle.dispatch("click");
+    expect(panel.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    toggle.dispatch("click");
+    browser.getElement("legend-close").dispatch("click");
+    expect(panel.hidden).toBe(true);
+
+    toggle.dispatch("click");
+    expect(panel.hidden).toBe(false);
+    browser.documentEvents.dispatch("keydown", { key: "Escape" });
+    expect(panel.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(browser.document.activeElement).toBe(toggle);
+    expect(browser.html).not.toContain("innerHTML");
+  });
+
+  it("renders hostile legend labels and annotations via textContent without creating markup", () => {
+    const base = legendGroundPlan();
+    const hostileLabel = '<img src=x onerror="window.__legendXss=1">';
+    const hostileNote = "</span><script>window.__legendXss=2</script>";
+    const plan: HousePlan = {
+      ...base,
+      storeys: base.storeys.map((storey) => ({
+        ...storey,
+        objects: storey.objects.map((object) => ({
+          ...object,
+          label: hostileLabel,
+        })),
+        annotations: storey.annotations.map((annotation) => ({
+          ...annotation,
+          text: hostileNote,
+        })),
+      })),
+    };
+    const browser = runViewerScript({ plan });
+    browser.getElement("legend-toggle").dispatch("click");
+    const body = browser.getElement("legend-body");
+    expect(collectText(body)).toContain(hostileLabel);
+    expect(collectText(body)).toContain(hostileNote);
+    expect(findAllTags(body, "img")).toHaveLength(0);
+    expect(findAllTags(body, "script")).toHaveLength(0);
+    expect(browser.html).not.toContain(hostileLabel);
+    expect(browser.html).not.toContain("innerHTML");
+  });
+
+  it("updates the legend count and contents on level switch and hides it on an empty level", () => {
+    const browser = runViewerScript({ plan: legendTwoLevelPlan() });
+    const toggle = browser.getElement("legend-toggle");
+    const panel = browser.getElement("legend-panel");
+    expect(toggle.hidden).toBe(false);
+    expect(browser.getElement("legend-count").textContent).toBe("3");
+    toggle.dispatch("click");
+    const body = browser.getElement("legend-body");
+    expect(collectText(body)).toContain("Uwaga parter");
+    expect(collectText(body)).toContain("Umywalka parter");
+    expect(findAllClass(body, "legend-row")).toHaveLength(2);
+
+    const upperPill = browser
+      .getElement("level-pill")
+      .children.find((child) => child.textContent === "upper");
+    expect(upperPill).toBeTruthy();
+    upperPill?.dispatch("click");
+    expect(browser.getElement("legend-count").textContent).toBe("2");
+    expect(toggle.hidden).toBe(false);
+    expect(panel.hidden).toBe(false);
+    expect(collectText(body)).toContain("Uwaga piętro");
+    expect(collectText(body)).not.toContain("Uwaga parter");
+    expect(findAllClass(body, "legend-row")).toHaveLength(1);
+
+    const emptyBrowser = runViewerScript({ plan: groundLegendTwoStoreyPlan() });
+    expect(emptyBrowser.getElement("legend-toggle").hidden).toBe(false);
+    emptyBrowser.getElement("legend-toggle").dispatch("click");
+    expect(emptyBrowser.getElement("legend-panel").hidden).toBe(false);
+    const emptyUpper = emptyBrowser
+      .getElement("level-pill")
+      .children.find((child) => child.textContent === "upper");
+    emptyUpper?.dispatch("click");
+    expect(emptyBrowser.getElement("legend-toggle").hidden).toBe(true);
+    expect(emptyBrowser.getElement("legend-panel").hidden).toBe(true);
+  });
+
+  it("hides the legend toggle and panel in 3D mode and restores them in 2D", () => {
+    const browser = runViewerScript({
+      plan: legendGroundPlan(),
+      viewer3dFactory: {
+        createViewer3dRuntime() {
+          throw new Error("WebGL is unavailable in this browser.");
+        },
+      },
+    });
+    const toggle = browser.getElement("legend-toggle");
+    const panel = browser.getElement("legend-panel");
+    toggle.dispatch("click");
+    expect(panel.hidden).toBe(false);
+    browser.getElement("view-3d").dispatch("click");
+    expect(toggle.hidden).toBe(true);
+    expect(panel.hidden).toBe(true);
+    browser.getElement("view-2d").dispatch("click");
+    expect(toggle.hidden).toBe(false);
+    expect(panel.hidden).toBe(false);
+  });
+
+  it("highlights matching 2D object nodes on legend row hover, focus and click", () => {
+    const plan = legendGroundPlan();
+    const objectId = plan.storeys[0]?.objects[0]?.id ?? "";
+    const browser = runViewerScript({ plan });
+    browser.getElement("legend-toggle").dispatch("click");
+    const row = findAllClass(
+      browser.getElement("legend-body"),
+      "legend-row",
+    ).find(
+      (candidate) => candidate.getAttribute("data-object-id") === objectId,
+    );
+    expect(row).toBeTruthy();
+    const nodes: FakeSvgElement[] = [];
+    for (let index = 0; index < 2; index += 1) {
+      const node = new FakeSvgElement("g");
+      node.setAttribute("data-kind", "object");
+      node.setAttribute("data-id", objectId);
+      browser.svg.appendChild(node);
+      nodes.push(node);
+    }
+    const unrelated = new FakeSvgElement("g");
+    unrelated.setAttribute("data-kind", "object");
+    unrelated.setAttribute("data-id", "other-object");
+    browser.svg.appendChild(unrelated);
+
+    row?.dispatch("mouseenter");
+    for (const node of nodes)
+      expect(node.classList.contains("legend-highlight")).toBe(true);
+    expect(unrelated.classList.contains("legend-highlight")).toBe(false);
+    row?.dispatch("mouseleave");
+    for (const node of nodes)
+      expect(node.classList.contains("legend-highlight")).toBe(false);
+    row?.dispatch("focus");
+    for (const node of nodes)
+      expect(node.classList.contains("legend-highlight")).toBe(true);
+    row?.dispatch("blur");
+    for (const node of nodes)
+      expect(node.classList.contains("legend-highlight")).toBe(false);
+    row?.dispatch("click");
+    for (const node of nodes)
+      expect(node.classList.contains("legend-highlight")).toBe(true);
+    browser.getElement("legend-close").dispatch("click");
+    for (const node of nodes)
+      expect(node.classList.contains("legend-highlight")).toBe(false);
+  });
+
+  it("updates legend data in place on live 2D refresh while preserving open or closed state", async () => {
+    const plan = legendGroundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    let revision = plan.revision + 1;
+    let legend = {
+      objects: [
+        {
+          key: "O1",
+          objectId: "ob-new",
+          name: "lamp",
+          label: "Nowa lampa",
+        },
+      ],
+      annotations: ["Nowa notatka"],
+      deferredDimensions: [],
+    };
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (url) => {
+        if (String(url) === "/api/plan") {
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: {
+              planRevision: revision,
+              levels: [
+                {
+                  id: levelId,
+                  name: "ground",
+                  order: 0,
+                  svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${revision}"></svg>`,
+                  legend,
+                },
+              ],
+              entities: {},
+              scene3d: { units: "cm", storeys: [] },
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: revision,
+            eventSeq: revision,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    const flush = async () => {
+      for (let index = 0; index < 8; index += 1)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    browser.getElement("legend-toggle").dispatch("click");
+    expect(browser.getElement("legend-panel").hidden).toBe(false);
+    await flush();
+    expect(browser.getElement("legend-panel").hidden).toBe(false);
+    expect(browser.getElement("legend-count").textContent).toBe("2");
+    const body = browser.getElement("legend-body");
+    expect(collectText(body)).toContain("Nowa lampa");
+    expect(collectText(body)).toContain("Nowa notatka");
+    expect(collectText(body)).not.toContain("Uwaga: zachować wentylację");
+
+    browser.getElement("legend-close").dispatch("click");
+    expect(browser.getElement("legend-panel").hidden).toBe(true);
+    revision = plan.revision + 2;
+    legend = {
+      objects: [
+        {
+          key: "O1",
+          objectId: "ob-new",
+          name: "lamp",
+          label: "Nowa lampa",
+        },
+        { key: "O2", objectId: "ob-chair", name: "chair", label: "Krzesło" },
+      ],
+      annotations: [],
+      deferredDimensions: [],
+    };
+    const pending = tasks.splice(0);
+    for (const callback of pending) callback();
+    await flush();
+    expect(browser.getElement("legend-panel").hidden).toBe(true);
+    expect(browser.getElement("legend-toggle").hidden).toBe(false);
+    expect(browser.getElement("legend-count").textContent).toBe("2");
+    expect(collectText(body)).toContain("Krzesło");
+    expect(collectText(body)).not.toContain("Nowa notatka");
   });
 });

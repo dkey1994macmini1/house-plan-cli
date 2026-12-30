@@ -6,6 +6,7 @@ import {
   type Operation,
   type Storey,
 } from "../src/house-plan.js";
+import { extractLevelLegend } from "../src/modules/render/level-legend.js";
 import { renderSvg } from "../src/modules/render/svg-renderer.js";
 
 const rectangle = (
@@ -494,6 +495,118 @@ describe("presentation SVG rendering", () => {
     expect(svg).toContain('class="furniture-key"');
     expect(svg).toContain("O1:");
     expect(svg).toContain("Umywalka o bardzo długim opisie");
+  });
+
+  it("keeps the notes panel in static exports but omits it and its height from interactive SVGs", () => {
+    const plan = presentationPlan([
+      ...shell("legend-notes", 400, 300),
+      room("bathroom", "bathroom", 200, 150),
+      hingedDoor("entry", "legend-notes-south", "left", "in", 40),
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "basin",
+          label: "Umywalka o bardzo długim opisie 55×45 / front S",
+          center: { x: 300, y: 200 },
+          width: 55,
+          depth: 45,
+          rotation: 0,
+        },
+      },
+      {
+        kind: "annotation.upsert",
+        level: "ground",
+        entity: {
+          name: "note",
+          text: "Uwaga techniczna",
+          at: { x: 30, y: 30 },
+        },
+      },
+      {
+        kind: "dimension.upsert",
+        level: "ground",
+        entity: {
+          name: "dim",
+          a: { x: 0, y: 0 },
+          b: { x: 400, y: 0 },
+          offset: -120,
+        },
+      },
+    ]);
+    const storey = groundStorey(plan);
+    const staticSvg = renderSvg(plan, storey, "presentation", "axis", {
+      interactive: false,
+    });
+    const interactiveSvg = renderSvg(plan, storey, "presentation", "axis", {
+      interactive: true,
+    });
+
+    expect(staticSvg).toContain('<g id="notes">');
+    expect(staticSvg).toContain("Uwaga techniczna");
+    expect(staticSvg).toContain("Wymiary wykraczające poza rzut");
+    expect(staticSvg).toContain("O1:");
+    expect(interactiveSvg).not.toContain('<g id="notes">');
+
+    const viewBoxHeight = (svg: string): number =>
+      Number(svg.match(/viewBox="[^"]+ [^"]+ [^"]+ ([^"]+)"/)?.[1]);
+    expect(viewBoxHeight(interactiveSvg)).toBeLessThan(
+      viewBoxHeight(staticSvg),
+    );
+  });
+
+  it("extracts structured legend data using the same furniture keys and dimension fit", () => {
+    const plan = presentationPlan([
+      ...shell("legend-data", 400, 300),
+      room("bathroom", "bathroom", 200, 150),
+      hingedDoor("entry", "legend-data-south", "left", "in", 40),
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "basin",
+          label: "Umywalka o bardzo długim opisie 55×45 / front S",
+          center: { x: 300, y: 200 },
+          width: 55,
+          depth: 45,
+          rotation: 0,
+        },
+      },
+      {
+        kind: "annotation.upsert",
+        level: "ground",
+        entity: {
+          name: "note",
+          text: "Uwaga techniczna",
+          at: { x: 30, y: 30 },
+        },
+      },
+      {
+        kind: "dimension.upsert",
+        level: "ground",
+        entity: {
+          name: "dim",
+          a: { x: 0, y: 0 },
+          b: { x: 400, y: 0 },
+          offset: -120,
+        },
+      },
+    ]);
+    const storey = groundStorey(plan);
+    const object = storey.objects[0];
+    expect(object).toBeDefined();
+    expect(extractLevelLegend(plan, storey)).toEqual({
+      objects: [
+        {
+          key: "O1",
+          objectId: object?.id ?? "",
+          name: "basin",
+          label: "Umywalka o bardzo długim opisie 55×45 / front S",
+        },
+      ],
+      annotations: ["Uwaga techniczna"],
+      deferredDimensions: ["dim: 400 cm"],
+    });
   });
 
   it("visibly marks an invalid presentation draft, not only its JSON diagnostics", () => {
