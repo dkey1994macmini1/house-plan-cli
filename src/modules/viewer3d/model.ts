@@ -24,9 +24,14 @@ export type WallPiece3d = Readonly<{
   bounds: AxisAlignedBox3d;
 }>;
 
+/** Which end of a leaf face can carry latch hardware; null for overhead leaves. */
+export type LeafLatchSide = "min" | "max" | "center";
+
 export type DoorLeafGeometry3d = Readonly<{
   bounds: AxisAlignedBox3d;
-  /** Horizontal wood panel segments for overhead doors; empty for hinged and sliding leaves. */
+  widthAxis: "x" | "z";
+  latchSide: LeafLatchSide | null;
+  /** Horizontal wood panel segments for overhead doors; empty for solid leaves. */
   panels: readonly AxisAlignedBox3d[];
   /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
   frame: readonly AxisAlignedBox3d[];
@@ -43,10 +48,14 @@ export type DoorLeaf3d = Readonly<{
   openEnd: HorizontalPoint | null;
   /** Closed-position endpoint for hinged leaves; null for sliding and overhead leaves. */
   closedEnd: HorizontalPoint | null;
+  /** Latch side on the open leaf face; null for overhead leaves. */
+  latchSide: LeafLatchSide | null;
+  /** Horizontal axis the open leaf spans along in world space. */
+  widthAxis: "x" | "z";
   /** Open-pose geometry (the default scene derivation). */
   bounds: AxisAlignedBox3d;
   thicknessCm: number;
-  /** Horizontal wood panel segments for overhead doors; empty for hinged and sliding leaves. */
+  /** Horizontal wood panel segments for overhead doors; empty for solid leaves. */
   panels: readonly AxisAlignedBox3d[];
   /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
   frame: readonly AxisAlignedBox3d[];
@@ -103,9 +112,13 @@ export type Window3d = Readonly<{
   authored: boolean;
   clamped: boolean;
   mullionCue: MullionCue;
+  /** Horizontal axis the window opening spans along in world space. */
+  widthAxis: "x" | "z";
   openingBounds: AxisAlignedBox3d;
+  /** Wooden perimeter casing including the sill ledge. */
   frame: readonly AxisAlignedBox3d[];
   pane: AxisAlignedBox3d;
+  /** Vertical or horizontal mullion bars for the default appearance. */
   mullions: readonly AxisAlignedBox3d[];
   /** Openable sash motion; null for fixed windows whose glazing never moves. */
   sashMotion: WindowSashMotion3d | null;

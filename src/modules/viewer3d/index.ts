@@ -14,6 +14,7 @@ export type {
   FloorRectangle3d,
   HorizontalDirection,
   HorizontalPoint,
+  LeafLatchSide,
   MullionCue,
   Plan3dScene,
   RoofShadowPanel3d,
@@ -27,6 +28,21 @@ export type {
   Window3d,
   WindowSashMotion3d,
 } from "./model.js";
+export {
+  defaultOpeningStyle,
+  isOpeningStyle,
+  type LeafGeometry,
+  type LeafStyleInput,
+  leafGeometryForStyle,
+  type OpeningStyle,
+  type OpeningStyleColors,
+  openingStyleColors,
+  openingStyleLabels,
+  openingStyles,
+  type WindowGeometry,
+  type WindowStyleInput,
+  windowGeometryForStyle,
+} from "./opening-styles.js";
 export { buildPlan3dScene } from "./scene.js";
 export type {
   SolarDaySummary,

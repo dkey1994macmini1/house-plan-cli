@@ -48,8 +48,9 @@ import type {
   Vec3,
   WallMode,
 } from "./model.js";
+import { defaultOpeningStyle, type OpeningStyle } from "./opening-styles.js";
 
-export type { WallMode };
+export type { OpeningStyle, WallMode };
 
 export type Viewer3dRuntimeOptions = Readonly<{
   container: HTMLElement;
@@ -73,6 +74,8 @@ export type Viewer3dRuntime = Readonly<{
   isFirstPerson: () => boolean;
   setOpeningsClosed: (closed: boolean) => void;
   areOpeningsClosed: () => boolean;
+  setOpeningStyle: (style: OpeningStyle) => void;
+  currentOpeningStyle: () => OpeningStyle;
   setLightingMode: (mode: DioramaLightingMode) => void;
   setSolarLighting: (input: {
     readonly sunDirection: Vec3;
@@ -510,6 +513,7 @@ export const createViewer3dRuntime = (
   let lookDrag: LookDrag | null = null;
   let dropPreviewShown = false;
   let openingsClosed = false;
+  let openingStyle: OpeningStyle = defaultOpeningStyle;
   let refreshOrbitZoomReadout = (): void => {};
   let topAzimuthDeg = 0;
   let lastCompassHeadingDeg = Number.NaN;
@@ -1146,6 +1150,14 @@ export const createViewer3dRuntime = (
     requestFrame();
   };
 
+  const setOpeningStyle = (style: OpeningStyle): void => {
+    if (style === openingStyle) return;
+    openingStyle = style;
+    diorama.setOpeningStyle(style);
+    renderer.shadowMap.needsUpdate = true;
+    requestFrame();
+  };
+
   return {
     setStorey,
     setWallMode,
@@ -1158,6 +1170,8 @@ export const createViewer3dRuntime = (
     isFirstPerson: () => firstPerson,
     setOpeningsClosed,
     areOpeningsClosed: () => openingsClosed,
+    setOpeningStyle,
+    currentOpeningStyle: () => openingStyle,
     setLightingMode(mode) {
       diorama.setLightingMode(mode);
       renderer.shadowMap.needsUpdate = true;
