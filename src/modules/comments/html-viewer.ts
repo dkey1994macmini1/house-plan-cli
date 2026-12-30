@@ -122,11 +122,12 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .sun-btn{display:inline-flex;align-items:center;gap:5px}
 .sun-btn svg{width:16px;height:16px;display:block}
 .sun-btn.active,.sun-btn[aria-pressed="true"],.sun-btn[aria-expanded="true"]{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow)}
-.sun-popover{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:25;width:min(316px,calc(100vw - 24px));padding:12px;border-radius:16px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 14px 34px var(--shadow-lg);color:var(--ink);display:flex;flex-direction:column;gap:9px}
+.sun-popover{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:25;width:min(316px,calc(100vw - 24px));max-width:calc(100vw - 16px);padding:12px;border-radius:16px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 14px 34px var(--shadow-lg);color:var(--ink);display:flex;flex-direction:column;gap:9px}
 .sun-popover[hidden]{display:none}
-.sun-head{display:flex;align-items:center;gap:8px}
+.sun-head{display:flex;align-items:center;gap:8px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
+.sun-head.dragging{cursor:grabbing}
 .sun-head strong{font-size:13px;color:var(--ink);margin-right:auto}
-.sun-head .btn{padding:2px 8px;border-radius:8px;font-size:12px}
+.sun-head .btn{padding:2px 8px;border-radius:8px;font-size:12px;cursor:pointer}
 .sun-modes{display:flex;gap:2px;background:var(--track);border-radius:12px;padding:2px}
 .sun-seg{flex:1;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;font-weight:500;padding:5px 10px;border-radius:10px;cursor:pointer}
 .sun-seg.active{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow);font-weight:600}
@@ -150,11 +151,12 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .style-btn{display:inline-flex;align-items:center;gap:5px}
 .style-btn svg{width:16px;height:16px;display:block}
 .style-btn.active,.style-btn[aria-pressed="true"],.style-btn[aria-expanded="true"]{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow)}
-.opening-style-popover{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:25;width:min(304px,calc(100vw - 24px));padding:12px;border-radius:16px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 14px 34px var(--shadow-lg);color:var(--ink);display:flex;flex-direction:column;gap:8px}
+.opening-style-popover{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:25;width:min(304px,calc(100vw - 24px));max-width:calc(100vw - 16px);padding:12px;border-radius:16px;border:1px solid var(--line);background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 14px 34px var(--shadow-lg);color:var(--ink);display:flex;flex-direction:column;gap:8px}
 .opening-style-popover[hidden]{display:none}
-.opening-style-head{display:flex;align-items:center;gap:8px}
+.opening-style-head{display:flex;align-items:center;gap:8px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
+.opening-style-head.dragging{cursor:grabbing}
 .opening-style-head strong{font-size:13px;color:var(--ink);margin-right:auto}
-.opening-style-head .btn{padding:2px 8px;border-radius:8px;font-size:12px}
+.opening-style-head .btn{padding:2px 8px;border-radius:8px;font-size:12px;cursor:pointer}
 .opening-style-list{display:flex;flex-direction:column;gap:2px}
 .opening-style-option{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;color:var(--ink);font:inherit;font-size:12.5px;text-align:left;padding:8px 9px;border-radius:10px;cursor:pointer}
 .opening-style-option:hover{background:var(--hover-tint)}
@@ -539,7 +541,7 @@ const watcherPrompt = [
 ].join("\n");
 
 const sunPopoverMarkup = `<div id="sun-popover" class="sun-popover" role="dialog" aria-label="Sun lighting" hidden>
-<div class="sun-head"><strong>Sun</strong><button id="sun-close" type="button" class="btn" aria-label="Close sun panel">×</button></div>
+<div id="sun-head" class="sun-head"><strong>Sun</strong><button id="sun-close" type="button" class="btn" aria-label="Close sun panel">×</button></div>
 <div class="sun-modes" role="group" aria-label="Lighting mode"><button id="sun-mode-studio" type="button" class="sun-seg active" aria-pressed="true">Studio</button><button id="sun-mode-sun" type="button" class="sun-seg" aria-pressed="false">Sun</button></div>
 <div id="sun-location" class="sun-location">Default · 52.0°N 19.5°E (set via CLI)</div>
 <label class="sun-date-row"><span>Date</span><input id="sun-date" type="date" value=""></label>
@@ -553,7 +555,7 @@ const sunPopoverMarkup = `<div id="sun-popover" class="sun-popover" role="dialog
 </div>`;
 
 const openingStylePopoverMarkup = `<div id="opening-style-popover" class="opening-style-popover" role="dialog" aria-label="3D opening style" hidden>
-<div class="opening-style-head"><strong>Opening style</strong><button id="opening-style-close" type="button" class="btn" aria-label="Close opening style panel">×</button></div>
+<div id="opening-style-head" class="opening-style-head"><strong>Opening style</strong><button id="opening-style-close" type="button" class="btn" aria-label="Close opening style panel">×</button></div>
 <div class="opening-style-list" role="group" aria-label="Window and door style">
 <button id="opening-style-original" type="button" class="opening-style-option active" data-opening-style="original" aria-pressed="true"><span class="opening-style-swatch" data-style="original" aria-hidden="true"></span><span class="opening-style-name">Original<small>Default light wood</small></span></button>
 <button id="opening-style-farmhouse" type="button" class="opening-style-option" data-opening-style="farmhouse" aria-pressed="false"><span class="opening-style-swatch" data-style="farmhouse" aria-hidden="true"></span><span class="opening-style-name">Modern Farmhouse<small>Warm cream · linen plaster & oak</small></span></button>
@@ -630,6 +632,8 @@ const viewerCoreScript = `
   var popoverCustomPosition = false;
   var suppressClickUntil = 0;
   var responsiveCancelers = [];
+  var floatingPopoverDragControllers = [];
+  var FLOATING_POPOVER_MARGIN = 8;
   var THEME_STORAGE_KEY = "house-plan-theme";
   var DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
   var themePreference = null;
@@ -664,6 +668,175 @@ const viewerCoreScript = `
   function releasePointer(target, pointerId){
     if (!target) return;
     try { target.releasePointerCapture(pointerId); } catch (error) { warnIgnored("pointer release", error); }
+  }
+  function viewportDimensions(){
+    var vw = Number(window.innerWidth);
+    var vh = Number(window.innerHeight);
+    var root = document.documentElement;
+    if ((!isFinite(vw) || vw <= 0) && root) vw = Number(root.clientWidth) || 0;
+    if ((!isFinite(vh) || vh <= 0) && root) vh = Number(root.clientHeight) || 0;
+    return {
+      width: isFinite(vw) && vw > 0 ? vw : 1280,
+      height: isFinite(vh) && vh > 0 ? vh : 800
+    };
+  }
+  function isInteractiveDragTarget(target, head){
+    var node = target;
+    while (node && node !== head) {
+      var tag = String(node.tagName || node.nodeName || node.localName || "").toLowerCase();
+      if (tag === "button" || tag === "input" || tag === "select" || tag === "a" || tag === "textarea") return true;
+      if (node.getAttribute && node.getAttribute("role") === "button") return true;
+      node = node.parentNode;
+    }
+    return false;
+  }
+  function floatingPopoverSize(popover){
+    if (!popover || typeof popover.getBoundingClientRect !== "function") return { left: NaN, top: NaN, width: 0, height: 0 };
+    try {
+      var rect = popover.getBoundingClientRect();
+      if (!rect) return { left: NaN, top: NaN, width: 0, height: 0 };
+      return {
+        left: typeof rect.left === "number" && isFinite(rect.left) ? rect.left : NaN,
+        top: typeof rect.top === "number" && isFinite(rect.top) ? rect.top : NaN,
+        width: typeof rect.width === "number" && isFinite(rect.width) && rect.width > 0 ? rect.width : 0,
+        height: typeof rect.height === "number" && isFinite(rect.height) && rect.height > 0 ? rect.height : 0
+      };
+    } catch (error) {
+      warnIgnored("popover measure", error);
+      return { left: NaN, top: NaN, width: 0, height: 0 };
+    }
+  }
+  function setupFloatingPopoverDrag(popover, head, options){
+    if (!popover || !head) return null;
+    var opts = options || {};
+    var fallbackWidth = opts.width || 316;
+    var position = null;
+    var preferredWidth = 0;
+    var measuredHeight = 0;
+    var drag = null;
+    var windowListenersAttached = false;
+    function clampToViewport(left, top, width, height){
+      var vp = viewportDimensions();
+      var maxWidth = Math.max(0, vp.width - FLOATING_POPOVER_MARGIN * 2);
+      var maxHeight = Math.max(0, vp.height - FLOATING_POPOVER_MARGIN * 2);
+      var clampedWidth = Math.max(0, Math.min(width > 0 ? width : maxWidth, maxWidth));
+      var clampedHeight = height > 0 ? Math.min(height, maxHeight) : 0;
+      var maxLeft = Math.max(FLOATING_POPOVER_MARGIN, vp.width - clampedWidth - FLOATING_POPOVER_MARGIN);
+      var maxTop = Math.max(FLOATING_POPOVER_MARGIN, vp.height - clampedHeight - FLOATING_POPOVER_MARGIN);
+      var nextLeft = Math.min(Math.max(FLOATING_POPOVER_MARGIN, left), maxLeft);
+      var nextTop = Math.min(Math.max(FLOATING_POPOVER_MARGIN, top), maxTop);
+      return { left: Math.round(nextLeft), top: Math.round(nextTop), width: Math.round(clampedWidth) };
+    }
+    function applyPosition(left, top){
+      var size = floatingPopoverSize(popover);
+      if (!preferredWidth) preferredWidth = size.width || opts.width || fallbackWidth;
+      var vp = viewportDimensions();
+      var maxWidth = Math.max(0, vp.width - FLOATING_POPOVER_MARGIN * 2);
+      var width = preferredWidth > 0 ? Math.min(preferredWidth, maxWidth) : (size.width > 0 ? Math.min(size.width, maxWidth) : fallbackWidth);
+      popover.style.width = Math.round(width) + "px";
+      var remeasured = floatingPopoverSize(popover);
+      var height = remeasured.height > 0 ? remeasured.height : (size.height > 0 ? size.height : measuredHeight);
+      if (height > 0) measuredHeight = height;
+      var clamped = clampToViewport(left, top, width, height);
+      popover.style.left = clamped.left + "px";
+      popover.style.top = clamped.top + "px";
+      popover.style.right = "auto";
+      popover.style.bottom = "auto";
+      popover.style.transform = "none";
+      position = { left: clamped.left, top: clamped.top };
+      return clamped;
+    }
+    function startPositionFromCurrentState(){
+      var size = floatingPopoverSize(popover);
+      if (!preferredWidth) preferredWidth = size.width || opts.width || fallbackWidth;
+      if (!measuredHeight && size.height > 0) measuredHeight = size.height;
+      var inlineLeft = parseFloat(popover.style && popover.style.left);
+      var inlineTop = parseFloat(popover.style && popover.style.top);
+      if (isFinite(inlineLeft) && isFinite(inlineTop)) return { left: inlineLeft, top: inlineTop };
+      return {
+        left: isFinite(size.left) ? size.left : FLOATING_POPOVER_MARGIN,
+        top: isFinite(size.top) ? size.top : FLOATING_POPOVER_MARGIN
+      };
+    }
+    function activeDragFor(event){
+      if (!drag) return null;
+      var pointerId = event && event.pointerId !== undefined ? event.pointerId : 1;
+      return pointerId === drag.pointerId ? drag : null;
+    }
+    function onPointerMove(event){
+      var current = activeDragFor(event);
+      if (!current) return;
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      cancelEvent(event);
+      if (event && current.lastMoveEvent === event) return;
+      current.lastMoveEvent = event;
+      var clientX = event && typeof event.clientX === "number" ? event.clientX : current.startX;
+      var clientY = event && typeof event.clientY === "number" ? event.clientY : current.startY;
+      applyPosition(current.startLeft + (clientX - current.startX), current.startTop + (clientY - current.startY));
+    }
+    function attachWindowDragListeners(){
+      if (windowListenersAttached || typeof window.addEventListener !== "function") return;
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", finishDrag);
+      window.addEventListener("pointercancel", finishDrag);
+      windowListenersAttached = true;
+    }
+    function detachWindowDragListeners(){
+      if (!windowListenersAttached) return;
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", finishDrag);
+        window.removeEventListener("pointercancel", finishDrag);
+      }
+      windowListenersAttached = false;
+    }
+    function finishDrag(event){
+      if (!drag) return;
+      var pointerId = event && event.pointerId !== undefined ? event.pointerId : 1;
+      if (pointerId !== drag.pointerId) return;
+      var finished = drag;
+      drag = null;
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      if (finished.captured) releasePointer(head, finished.pointerId);
+      if (head.classList) head.classList.remove("dragging");
+      detachWindowDragListeners();
+    }
+    function beginDrag(event){
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      if (isInteractiveDragTarget(event && event.target, head)) return;
+      if (event && event.button !== undefined && event.button !== 0) return;
+      if (drag) return;
+      cancelEvent(event);
+      var pointerId = event && event.pointerId !== undefined ? event.pointerId : 1;
+      var startX = event && typeof event.clientX === "number" ? event.clientX : 0;
+      var startY = event && typeof event.clientY === "number" ? event.clientY : 0;
+      var start = position ? { left: position.left, top: position.top } : startPositionFromCurrentState();
+      var captured = capturePointer(head, pointerId);
+      drag = { pointerId: pointerId, startX: startX, startY: startY, startLeft: start.left, startTop: start.top, captured: captured, lastMoveEvent: null };
+      if (head.classList) head.classList.add("dragging");
+      attachWindowDragListeners();
+    }
+    function restorePosition(){
+      if (!position) return null;
+      return applyPosition(position.left, position.top);
+    }
+    head.addEventListener("pointerdown", beginDrag);
+    head.addEventListener("pointermove", onPointerMove);
+    head.addEventListener("pointerup", finishDrag);
+    head.addEventListener("pointercancel", finishDrag);
+    head.addEventListener("lostpointercapture", finishDrag);
+    var controller = {
+      restore: restorePosition,
+      reclamp: restorePosition,
+      isDragging: function(){ return !!drag; }
+    };
+    floatingPopoverDragControllers.push(controller);
+    return controller;
+  }
+  function reclampFloatingPopovers(){
+    floatingPopoverDragControllers.forEach(function(controller){
+      try { controller.reclamp(); } catch (error) { warnIgnored("popover clamp", error); }
+    });
   }
   function isTouchPointer(event){ return !!event && event.pointerType === "touch"; }
   function mobileMediaQuery(){
@@ -957,6 +1130,7 @@ const viewerCoreScript = `
     updateGestureHint();
     repositionPopover();
     applyVisualViewport();
+    reclampFloatingPopovers();
   }
   function wireResponsive(){
     mobileQuery = mobileMediaQuery();
@@ -969,7 +1143,7 @@ const viewerCoreScript = `
       vv.addEventListener("scroll", applyVisualViewport);
     }
     if (typeof window.addEventListener === "function") {
-      window.addEventListener("resize", function(){ applyInspectorWidth(inspectorWidth, false); });
+      window.addEventListener("resize", function(){ applyInspectorWidth(inspectorWidth, false); reclampFloatingPopovers(); });
     }
     evaluateMobileLayout();
     applyResponsiveLayout(false);
@@ -3265,6 +3439,7 @@ const viewer3dScript = (
   var OPENING_STYLE_DEFAULT = "original";
   var OPENING_STYLE_IDS = ["original", "farmhouse", "modern-barn", "japandi", "mid-century"];
   var openingStylePopoverOpen = false;
+  var openingStylePopoverDragController = null;
 
   function isOpeningStyleId(value){
     return typeof value === "string" && OPENING_STYLE_IDS.indexOf(value) !== -1;
@@ -3303,6 +3478,7 @@ const viewer3dScript = (
       toggle.setAttribute("aria-expanded", openingStylePopoverOpen ? "true" : "false");
       if (toggle.classList) toggle.classList.toggle("active", openingStylePopoverOpen);
     }
+    if (openingStylePopoverOpen && openingStylePopoverDragController) openingStylePopoverDragController.restore();
   }
 
   function updateOpeningStyleControls(){
@@ -3338,6 +3514,7 @@ const viewer3dScript = (
   }
 
   function wireOpeningStylePanel(){
+    openingStylePopoverDragController = setupFloatingPopoverDrag(document.getElementById("opening-style-popover"), document.getElementById("opening-style-head"), { width: 304 });
     var toggle = document.getElementById("opening-style-toggle");
     if (toggle) toggle.addEventListener("click", function(){ setOpeningStylePopoverOpen(!openingStylePopoverOpen); });
     var closeButton = document.getElementById("opening-style-close");
@@ -3824,6 +4001,7 @@ const viewer3dScript = (
   }
   var sunState = { open: false, mode: "studio", date: "", minutes: 720, playing: false, roofShadow: true, timer: null };
   var sunRuntimeKey = "";
+  var sunPopoverDragController = null;
 
   function sunSite(){
     var scene = state.scene3d || {};
@@ -3992,7 +4170,10 @@ const viewer3dScript = (
       if (toggle.classList) toggle.classList.toggle("active", sunState.open);
     }
     if (!sunState.open) stopSunPlayback();
-    if (sunState.open) sunSyncSite(false);
+    if (sunState.open) {
+      if (sunPopoverDragController) sunPopoverDragController.restore();
+      sunSyncSite(false);
+    }
   }
   function applyCompassHeading(angle){
     var needle = document.getElementById("viewer-3d-compass-needle");
@@ -4002,6 +4183,7 @@ const viewer3dScript = (
     else needle.setAttribute("transform", "rotate(" + value + " 20 20)");
   }
   function wireSunPanel(){
+    sunPopoverDragController = setupFloatingPopoverDrag(document.getElementById("sun-popover"), document.getElementById("sun-head"), { width: 316 });
     var toggle = document.getElementById("sun-toggle");
     if (toggle) toggle.addEventListener("click", function(){ setSunPopoverOpen(!sunState.open); });
     var closeButton = document.getElementById("sun-close");
