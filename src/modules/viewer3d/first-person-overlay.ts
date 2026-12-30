@@ -3,14 +3,25 @@ import {
   interiorFloorPoint,
   miniMapPointerToWorld,
   miniMapProjectionFor,
+  miniMapProjectionForFraming,
   viewConeForPose,
 } from "./first-person.js";
-import type { HorizontalPoint, Storey3dScene } from "./model.js";
+import type {
+  HorizontalPoint,
+  SceneFraming3d,
+  Storey3dScene,
+} from "./model.js";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
 const miniMapDisplayWidthPx = 220;
 const miniMapMinHeightPx = 120;
 const miniMapMaxHeightPx = 260;
+const initialMiniMapFraming: SceneFraming3d = {
+  min: { x: 0, y: 0, z: 0 },
+  max: { x: 100, y: 100, z: 100 },
+  center: { x: 50, y: 50, z: 50 },
+  radiusCm: 100,
+};
 
 export type FirstPersonOverlayOptions = Readonly<{
   container: HTMLElement;
@@ -124,14 +135,7 @@ export const createFirstPersonOverlay = (
   options.container.appendChild(element);
 
   let currentStorey: Storey3dScene | null = null;
-  let currentProjection = miniMapProjectionFor({
-    framing: {
-      min: { x: 0, y: 0, z: 0 },
-      max: { x: 100, y: 100, z: 100 },
-      center: { x: 50, y: 50, z: 50 },
-      radiusCm: 100,
-    },
-  } as Storey3dScene);
+  let currentProjection = miniMapProjectionForFraming(initialMiniMapFraming);
   let visible = false;
   let dragging = false;
   let activePointerId: number | null = null;

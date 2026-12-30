@@ -5,6 +5,7 @@ import {
   FirstPersonWalker,
   FirstPersonWallModeMemory,
   firstPersonEyeHeightCm,
+  firstPersonGlidePoint,
   floorPointFromRay,
   interiorFloorPoint,
   lookYawToward,
@@ -171,6 +172,25 @@ describe("first-person interior placement", () => {
     expect(clamped.x).toBeGreaterThanOrEqual(ground.framing.min.x);
     expect(clamped.z).toBeGreaterThanOrEqual(ground.framing.min.z);
     expect(pointLiesOnStoreyFloor(ground, outside)).toBe(false);
+  });
+
+  it("clamps every glide sample onto the floor so paths never cross a stair void", () => {
+    const upper = twoStoreyScenes()[1];
+    if (!upper) throw new Error("Expected upper storey");
+    const from = { x: 400, z: -200 };
+    const to = { x: 585, z: -200 };
+    expect(pointLiesOnStoreyFloor(upper, from)).toBe(true);
+    expect(pointLiesOnStoreyFloor(upper, to)).toBe(true);
+    let crossedVoid = false;
+    for (let step = 0; step <= 40; step++) {
+      const progress = step / 40;
+      const point = firstPersonGlidePoint(from, to, progress, upper);
+      expect(pointLiesOnStoreyFloor(upper, point)).toBe(true);
+      const insideStairVoid =
+        point.x > 480 && point.x < 570 && point.z > -300 && point.z < -40;
+      if (insideStairVoid) crossedVoid = true;
+    }
+    expect(crossedVoid).toBe(false);
   });
 
   it("intersects a view ray with the floor plane and rejects parallel/backward rays", () => {

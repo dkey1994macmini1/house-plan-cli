@@ -24,6 +24,7 @@ import {
   FirstPersonWallModeMemory,
   firstPersonCameraFovDegrees,
   firstPersonEyeHeightCm,
+  firstPersonGlidePoint,
   firstPersonLookSensitivity,
   floorPointFromRay,
   interiorFloorPoint,
@@ -365,6 +366,7 @@ const createCameraViewController = (
   camera: PerspectiveCamera,
   controls: OrbitControls,
   getStorey: () => Storey3dScene | null,
+  isFirstPersonView: () => boolean,
   onZoomChange: ((zoomPercent: number) => void) | undefined,
   renderFrame: () => void,
 ): CameraViewController => {
@@ -383,6 +385,7 @@ const createCameraViewController = (
     camera.position.distanceTo(controls.target);
 
   const notifyZoom = (force: boolean): void => {
+    if (isFirstPersonView()) return;
     const distance = currentDistance();
     if (!Number.isFinite(distance) || distance <= 0) return;
     const percent = Math.max(1, Math.round((homeDistance / distance) * 100));
@@ -487,8 +490,12 @@ export const createViewer3dRuntime = (
   let orbitView: OrbitViewState | null = null;
   let lastFirstPersonFrame = 0;
   let lookDrag: LookDrag | null = null;
+  let refreshOrbitZoomReadout = (): void => {};
   const walkerWallModes = new FirstPersonWallModeMemory();
   const pressedWalkKeys = new Set<string>();
+
+  const isFirstPersonView = (): boolean =>
+    firstPerson || firstPersonTransition !== null;
 
   const durationFor = (duration: number): number =>
     reducedMotion.matches ? 0 : duration;
@@ -567,6 +574,7 @@ export const createViewer3dRuntime = (
     controls.update();
     refreshWallTargets(time);
     lastFirstPersonFrame = 0;
+    refreshOrbitZoomReadout();
   };
 
   const advanceFirstPerson = (time: number): boolean => {
@@ -616,13 +624,18 @@ export const createViewer3dRuntime = (
       const glide = personGlide;
       const progress = linearProgress(glide.start, glide.duration, time);
       const eased = ease(progress);
-      walker.moveTo({
-        x: glide.from.x + (glide.to.x - glide.from.x) * eased,
-        z: glide.from.z + (glide.to.z - glide.from.z) * eased,
-      });
+      walker.moveTo(
+        currentStorey
+          ? firstPersonGlidePoint(glide.from, glide.to, eased, currentStorey)
+          : {
+              x: glide.from.x + (glide.to.x - glide.from.x) * eased,
+              z: glide.from.z + (glide.to.z - glide.from.z) * eased,
+            },
+      );
       if (progress >= 1) personGlide = null;
       else moving = true;
-    } else {
+    }
+    if (!personGlide) {
       const input = walkInputFromKeys(pressedWalkKeys);
       if (input.forward !== 0 || input.strafe !== 0) {
         walker.walk(input, deltaSeconds);
@@ -668,9 +681,13 @@ export const createViewer3dRuntime = (
     camera,
     controls,
     () => currentStorey,
+    isFirstPersonView,
     options.onZoomChange,
     requestFrame,
   );
+  refreshOrbitZoomReadout = (): void => {
+    cameraView.notifyZoom(true);
+  };
   controls.addEventListener("change", () => {
     clampAboveFloor(camera, controls);
     refreshWallTargets(performance.now());
@@ -689,7 +706,17 @@ export const createViewer3dRuntime = (
         if (!firstPerson || !walker || !currentStorey) return;
         walker.moveTo(interiorFloorPoint(currentStorey, point));
         personGlide = null;
-        applyFirstPersonPose();
+        const pose = walker.pose;
+        if (firstPersonTransition?.kind === "enter") {
+          firstPersonTransition = {
+            ...firstPersonTransition,
+            toPosition: new Vector3(pose.x, firstPersonEyeHeightCm, pose.z),
+            toQuaternion: firstPersonQuaternionFor(pose),
+          };
+          walkerOverlay?.updatePose(pose);
+        } else {
+          applyFirstPersonPose();
+        }
         requestFrame();
       },
       onExit() {
@@ -704,11 +731,21 @@ export const createViewer3dRuntime = (
     clientY: number,
   ): HorizontalPoint | null => {
     if (!currentStorey) return null;
+    if (!isFiniteNumber(clientX) || !isFiniteNumber(clientY)) return null;
     const rect =
       typeof canvas.getBoundingClientRect === "function"
         ? canvas.getBoundingClientRect()
         : null;
     if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+    const right = rect.left + rect.width;
+    const bottom = rect.top + rect.height;
+    if (
+      clientX < rect.left ||
+      clientX > right ||
+      clientY < rect.top ||
+      clientY > bottom
+    )
+      return null;
     pointerNdc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,

@@ -152,12 +152,14 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .stage.inspector-closed ~ .dock{left:50%}
 .dock-btn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12.5px;font-weight:500;padding:6px 12px;border-radius:999px;cursor:pointer}
 .dock-btn:hover{color:var(--ink)}
+.dock-btn:disabled,.mode-btn.locked{opacity:.55;cursor:default}
+.dock-btn:disabled:hover,.mode-btn.locked:hover{color:var(--muted)}
 .mode-group{display:flex;gap:2px;background:rgba(29,29,31,0.05);border-radius:999px;padding:2px}
 .mode-btn{padding:4px 10px;font-size:11.5px}
 .mode-btn.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
 .dock-btn[hidden],.mode-group[hidden]{display:none}
 .wall-modes{white-space:nowrap}
-.walk-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px}
+.walk-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .walk-btn svg{width:17px;height:17px;display:block}
 .walk-btn.active,.walk-btn[aria-pressed="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
 .walk-btn.dragging{cursor:grabbing;opacity:.75}
@@ -377,6 +379,7 @@ const darkChromeRules: readonly string[] = [
   ".mode-group{background:var(--hover-tint)}",
   ".mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
   '.walk-btn.active,.walk-btn[aria-pressed="true"]{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}',
+  ".dock-btn:disabled,.mode-btn.locked{opacity:.45;cursor:default}",
   ".viewer-3d{background:#1d222b}",
   ".viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}",
   ".viewer-3d-minimap{background:var(--glass);border-color:var(--line);box-shadow:0 10px 30px var(--shadow)}",
@@ -2668,7 +2671,7 @@ const viewer3dScript = (
   var viewer3dRuntime = null;
   var viewer3dFactoryCache = null;
   var viewer3dFactoryResolved = false;
-  var suppressWalkClickUntil = 0;
+  var suppressNextWalkClick = false;
   var storeyScenesByLevel = {};
   (state.scene3d && Array.isArray(state.scene3d.storeys) ? state.scene3d.storeys : []).forEach(function(storey){
     if (storey && storey.levelId) storeyScenesByLevel[storey.levelId] = storey;
@@ -2721,8 +2724,6 @@ const viewer3dScript = (
       walkBtn.setAttribute("title", app.walking ? "Exit walk (Esc)" : "Walk through — drag onto the floor or click");
       if (walkBtn.classList) walkBtn.classList.toggle("active", app.walking);
     }
-    var stage = document.getElementById("canvas");
-    if (stage && stage.classList) stage.classList.toggle("walking", app.walking);
     updateViewModeControls();
   }
 
@@ -2742,6 +2743,8 @@ const viewer3dScript = (
     var drag = null;
     walkBtn.addEventListener("pointerdown", function(event){
       if (!event || app.viewMode !== "3d") return;
+      suppressNextWalkClick = false;
+      cancelEvent(event);
       var startX = typeof event.clientX === "number" ? event.clientX : 0;
       var startY = typeof event.clientY === "number" ? event.clientY : 0;
       drag = { pointerId: event.pointerId, startX: startX, startY: startY, dragging: false };
@@ -2749,6 +2752,7 @@ const viewer3dScript = (
     });
     walkBtn.addEventListener("pointermove", function(event){
       if (!drag || !event || event.pointerId !== drag.pointerId) return;
+      cancelEvent(event);
       var dx = (typeof event.clientX === "number" ? event.clientX : 0) - drag.startX;
       var dy = (typeof event.clientY === "number" ? event.clientY : 0) - drag.startY;
       if (!drag.dragging && Math.sqrt(dx * dx + dy * dy) > 6) {
@@ -2758,26 +2762,35 @@ const viewer3dScript = (
     });
     walkBtn.addEventListener("pointerup", function(event){
       if (!drag || !event || event.pointerId !== drag.pointerId) return;
-      var wasDragging = drag.dragging;
       var pointerId = drag.pointerId;
+      var clientX = typeof event.clientX === "number" ? event.clientX : drag.startX;
+      var clientY = typeof event.clientY === "number" ? event.clientY : drag.startY;
+      var dx = clientX - drag.startX;
+      var dy = clientY - drag.startY;
+      var wasDragging = drag.dragging || Math.sqrt(dx * dx + dy * dy) > 6;
       drag = null;
       if (walkBtn.classList) walkBtn.classList.remove("dragging");
       if (pointerId !== undefined) releasePointer(walkBtn, pointerId);
       if (!wasDragging) return;
-      suppressWalkClickUntil = Date.now() + 400;
-      if (app.walking) return;
+      if (app.walking) {
+        suppressNextWalkClick = true;
+        return;
+      }
       var runtime = viewer3dRuntime || ensureViewer3dRuntime();
       if (!runtime || typeof runtime.enterFirstPersonAtScreen !== "function") return;
-      var clientX = typeof event.clientX === "number" ? event.clientX : 0;
-      var clientY = typeof event.clientY === "number" ? event.clientY : 0;
-      runtime.enterFirstPersonAtScreen(clientX, clientY);
+      var placed = runtime.enterFirstPersonAtScreen(clientX, clientY);
+      if (placed) suppressNextWalkClick = true;
     });
     walkBtn.addEventListener("pointercancel", function(){
+      if (drag && drag.pointerId !== undefined) releasePointer(walkBtn, drag.pointerId);
       drag = null;
       if (walkBtn.classList) walkBtn.classList.remove("dragging");
     });
     walkBtn.addEventListener("click", function(){
-      if (Date.now() < suppressWalkClickUntil) return;
+      if (suppressNextWalkClick) {
+        suppressNextWalkClick = false;
+        return;
+      }
       toggleWalk();
     });
   }

@@ -547,6 +547,16 @@ describe("3D first-person runtime", () => {
       pointerId: 5,
       button: 0,
     });
+    flushFrame(200);
+    const midGlide = runtimeHarness.camera;
+    if (!midGlide) throw new Error("Expected a mid-glide camera snapshot");
+    expect(midGlide.position.y).toBeCloseTo(168, 4);
+    expect(
+      pointLiesOnStoreyFloor(storey, {
+        x: midGlide.position.x,
+        z: midGlide.position.z,
+      }),
+    ).toBe(true);
     flushFrame(600);
     const afterClick = runtimeHarness.camera?.position.clone();
     if (!afterClick) throw new Error("Expected a position snapshot");
@@ -855,5 +865,134 @@ describe("3D first-person runtime", () => {
       { active: true, wallMode: "full" },
       { active: false, wallMode: "cutaway" },
     ]);
+  });
+
+  it("retargets an in-progress enter glide when the mini-map moves the person", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    const orbitStart = runtimeHarness.camera?.position.clone();
+    if (!orbitStart) throw new Error("Expected an orbit camera snapshot");
+
+    runtime.enterFirstPerson({ x: 300, z: -200 });
+    const svg = findByClass(container, "minimap-svg");
+    if (!svg) throw new Error("Expected the mini-map");
+    svg.dispatch("pointerdown", {
+      clientX: 55,
+      clientY: 36.75,
+      pointerId: 15,
+    });
+    svg.dispatch("pointerup", {
+      clientX: 55,
+      clientY: 36.75,
+      pointerId: 15,
+    });
+    const draggedTarget = new Vector3(145, 168, -305);
+    flushFrame(240);
+    const midEnter = runtimeHarness.camera?.position.clone();
+    if (!midEnter) throw new Error("Expected a mid-enter camera snapshot");
+    const expectedMidpoint = orbitStart.clone().lerp(draggedTarget, 0.5);
+    expect(midEnter.distanceTo(expectedMidpoint)).toBeLessThan(0.05);
+
+    flushFrame(600);
+    const settled = runtimeHarness.camera;
+    if (!settled) throw new Error("Expected a settled camera snapshot");
+    expect(settled.position.x).toBeCloseTo(145, 4);
+    expect(settled.position.y).toBeCloseTo(168, 4);
+    expect(settled.position.z).toBeCloseTo(-305, 4);
+  });
+
+  it("rejects non-finite or outside-canvas screen drops even when the ray would hit the floor", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    runtime.zoomBy(0.2);
+    flushFrame(16);
+    expect(runtime.enterFirstPersonAtScreen(Number.NaN, 350)).toBe(false);
+    expect(
+      runtime.enterFirstPersonAtScreen(500, Number.POSITIVE_INFINITY),
+    ).toBe(false);
+    expect(runtime.enterFirstPersonAtScreen(1001, 350)).toBe(false);
+    expect(runtime.enterFirstPersonAtScreen(500, 701)).toBe(false);
+    expect(runtime.isFirstPerson()).toBe(false);
+    expect(runtime.enterFirstPersonAtScreen(999, 350)).toBe(true);
+    expect(runtime.isFirstPerson()).toBe(true);
+  });
+
+  it("keeps walking when a walk key is still held as a floor-click glide ends", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    const canvas = findById(container, "viewer-3d-canvas");
+    if (!canvas) throw new Error("Expected the 3D canvas");
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 300,
+      pointerId: 16,
+      button: 0,
+    });
+    canvas.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 450,
+      pointerId: 16,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 450,
+      pointerId: 16,
+    });
+    flushFrame(16);
+
+    dispatchWindow("keydown", { code: "KeyW", key: "w", target: null });
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 500,
+      pointerId: 17,
+      button: 0,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 500,
+      pointerId: 17,
+      button: 0,
+    });
+    flushFrame(500);
+    const afterGlide = runtimeHarness.camera?.position.clone();
+    if (!afterGlide) throw new Error("Expected a post-glide camera snapshot");
+    flushFrame(16);
+    const afterContinuedWalk = runtimeHarness.camera?.position.clone();
+    if (!afterContinuedWalk)
+      throw new Error("Expected a continuing-walk camera snapshot");
+    expect(afterContinuedWalk.z).toBeLessThan(afterGlide.z - 1);
+    expect(afterContinuedWalk.y).toBeCloseTo(168, 4);
+    dispatchWindow("keyup", { code: "KeyW", key: "w", target: null });
+  });
+
+  it("does not publish a bogus zoom percentage when resizing during walk mode and refreshes it on exit", () => {
+    const container = setupDom();
+    const zoomChanges: number[] = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onZoomChange: (percent) => zoomChanges.push(percent),
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    zoomChanges.length = 0;
+    dispatchWindow("resize");
+    expect(zoomChanges).toEqual([]);
+    runtime.exitFirstPerson();
+    flushFrame(600);
+    expect(zoomChanges.at(-1)).toBe(100);
   });
 });

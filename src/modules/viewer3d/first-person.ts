@@ -1,6 +1,7 @@
 import type {
   HorizontalDirection,
   HorizontalPoint,
+  SceneFraming3d,
   Storey3dScene,
   Vec3,
   WallMode,
@@ -394,22 +395,14 @@ const positiveSpan = (
 };
 
 /** Maps between world centimetres and normalized mini-map coordinates. */
-export const miniMapProjectionFor = (
-  storey: Storey3dScene,
+export const miniMapProjectionForFraming = (
+  framing: SceneFraming3d,
 ): MiniMapProjection => {
-  const center = storey.framing.center;
+  const center = framing.center;
   const centerX = finite(center.x) ? center.x : 0;
   const centerZ = finite(center.z) ? center.z : 0;
-  const [minX, maxX] = positiveSpan(
-    storey.framing.min.x,
-    storey.framing.max.x,
-    centerX,
-  );
-  const [minZ, maxZ] = positiveSpan(
-    storey.framing.min.z,
-    storey.framing.max.z,
-    centerZ,
-  );
+  const [minX, maxX] = positiveSpan(framing.min.x, framing.max.x, centerX);
+  const [minZ, maxZ] = positiveSpan(framing.min.z, framing.max.z, centerZ);
   const width = maxX - minX;
   const depth = maxZ - minZ;
   return {
@@ -429,6 +422,10 @@ export const miniMapProjectionFor = (
     }),
   };
 };
+
+export const miniMapProjectionFor = (
+  storey: Storey3dScene,
+): MiniMapProjection => miniMapProjectionForFraming(storey.framing);
 
 /** Converts a pointer event position over the mini-map into a world point. */
 export const miniMapPointerToWorld = (
@@ -452,6 +449,21 @@ export const miniMapPointerToWorld = (
     (clientX - rect.left) / rect.width,
     (clientY - rect.top) / rect.height,
   );
+};
+
+/** Clamps a glide step onto the active storey floor, avoiding voids and walls. */
+export const firstPersonGlidePoint = (
+  from: HorizontalPoint,
+  to: HorizontalPoint,
+  progress: number,
+  storey: Storey3dScene,
+): HorizontalPoint => {
+  const clampedProgress = finite(progress) ? clampUnit(progress) : 0;
+  const glided = {
+    x: from.x + (to.x - from.x) * clampedProgress,
+    z: from.z + (to.z - from.z) * clampedProgress,
+  };
+  return interiorFloorPoint(storey, glided);
 };
 
 /** Remembers the orbit wall mode while first-person mode forces full walls. */

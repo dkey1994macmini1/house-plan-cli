@@ -6499,6 +6499,12 @@ describe("3D viewer HTML shell", () => {
     expect(html).toContain(".mode-group{");
     expect(html).toContain(".mode-btn.active{");
     expect(html).toContain(".walk-btn.active,");
+    expect(html).toContain(
+      ".walk-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}",
+    );
+    expect(html).toContain(
+      ".dock-btn:disabled,.mode-btn.locked{opacity:.55;cursor:default}",
+    );
     expect(html).toContain(".viewer-3d-minimap{");
     expect(html).toContain(".minimap-svg{");
 
@@ -6590,7 +6596,9 @@ type Viewer3dStubCalls = {
   onFirstPersonChange?: (active: boolean, wallMode: string) => void;
 };
 
-const makeViewer3dStub = () => {
+const makeViewer3dStub = (
+  stubOptions: Readonly<{ placementResult?: boolean }> = {},
+) => {
   const calls: Viewer3dStubCalls = {
     containers: [],
     setStorey: [],
@@ -6637,7 +6645,7 @@ const makeViewer3dStub = () => {
         },
         enterFirstPersonAtScreen(clientX: number, clientY: number) {
           calls.enterFirstPersonAtScreen.push({ clientX, clientY });
-          return true;
+          return stubOptions.placementResult !== false;
         },
         exitFirstPerson() {
           calls.exitFirstPerson += 1;
@@ -7117,5 +7125,72 @@ describe("3D viewer first-person walk control", () => {
     expect(getElement("walls-section").getAttribute("aria-pressed")).toBe(
       "true",
     );
+  });
+});
+
+describe("3D viewer first-person walk drag edge cases", () => {
+  it("treats a fast pointerup without pointermove as a drag and releases capture on cancel", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    getElement("view-3d").dispatch("click");
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 31,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 31,
+    });
+    expect(walk.capturedPointers).toEqual([31]);
+    expect(walk.releasedPointers).toEqual([31]);
+    expect(stub.calls.enterFirstPersonAtScreen).toEqual([
+      { clientX: 500, clientY: 350 },
+    ]);
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 41,
+    });
+    walk.dispatch("pointercancel", { pointerId: 41 });
+    expect(walk.releasedPointers).toEqual([31, 41]);
+  });
+
+  it("does not suppress the next click after a failed outside-floor placement drop", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub({ placementResult: false });
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    getElement("view-3d").dispatch("click");
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 51,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 51,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 51,
+    });
+    expect(stub.calls.enterFirstPersonAtScreen).toEqual([
+      { clientX: 1200, clientY: 350 },
+    ]);
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(1);
   });
 });
