@@ -1,4 +1,10 @@
-import { DirectionalLight, Mesh, type MeshBasicMaterial, Vector3 } from "three";
+import {
+  DirectionalLight,
+  Mesh,
+  type MeshBasicMaterial,
+  type MeshStandardMaterial,
+  Vector3,
+} from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolvePlan } from "../src/modules/plan/index.js";
 import { createViewer3dRuntime } from "../src/modules/viewer3d/browser-controller.js";
@@ -1475,6 +1481,52 @@ describe("3D first-person runtime", () => {
     expect(
       closedMeshes.some((mesh) => !mesh.visible || mesh.scale.y <= 22.5),
     ).toBe(true);
+  });
+
+  it("renders farmhouse openings in warm cream painted wood with shadow-casting trim and bronze hardware", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    const trimColor = 0xf4efe5;
+    const panelColor = 0xe9e2d5;
+    const hardwareColor = 0x3b342c;
+    const materialColor = (mesh: Mesh): number =>
+      (mesh.material as MeshStandardMaterial).color.getHex();
+
+    runtime.setStorey(glazedDoorsStorey());
+    flushFrame(600);
+    const glazedMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
+    const glazedTrim = glazedMeshes.filter(
+      (mesh) => materialColor(mesh) === trimColor,
+    );
+    expect(glazedTrim.length).toBeGreaterThan(4);
+    for (const mesh of glazedTrim) expect(mesh.castShadow).toBe(true);
+    expect(
+      glazedMeshes.some((mesh) => materialColor(mesh) === hardwareColor),
+    ).toBe(true);
+
+    runtime.setStorey(openingsStorey());
+    flushFrame(600);
+    const solidMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
+    const solidColors = solidMeshes.map(materialColor);
+    expect(solidColors).toContain(trimColor);
+    expect(solidColors).toContain(panelColor);
+    expect(solidColors).toContain(hardwareColor);
+    for (const mesh of solidMeshes) expect(mesh.castShadow).toBe(true);
+    const trimMeshes = solidMeshes.filter(
+      (mesh) => materialColor(mesh) === trimColor,
+    );
+    expect(trimMeshes.some((mesh) => mesh.castShadow)).toBe(true);
+
+    runtime.setOpeningsClosed(true);
+    flushFrame(500);
+    expect(sceneObjectsNamed("door-leaf:")[0]?.rotation.y).toBeCloseTo(0, 5);
+    runtime.setOpeningsClosed(false);
+    flushFrame(500);
+    expect(
+      Math.abs(sceneObjectsNamed("door-leaf:")[0]?.rotation.y ?? 0),
+    ).toBeGreaterThan(0.5);
   });
 });
 

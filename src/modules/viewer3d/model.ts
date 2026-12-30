@@ -26,12 +26,14 @@ export type WallPiece3d = Readonly<{
 
 export type DoorLeafGeometry3d = Readonly<{
   bounds: AxisAlignedBox3d;
-  /** Horizontal wood panel segments for overhead doors; empty for hinged and sliding leaves. */
+  /** Panel segments for overhead doors and raised farmhouse panels on solid leaves. */
   panels: readonly AxisAlignedBox3d[];
-  /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
+  /** Painted timber stiles, rails, perimeter frames, transoms and muntin bars. */
   frame: readonly AxisAlignedBox3d[];
-  /** Translucent glass panes, including overhead top-panel lites; empty for solid leaves. */
+  /** Translucent glass panes, including overhead top-panel lites and divided-light glazing. */
   glass: readonly AxisAlignedBox3d[];
+  /** Dark bronze lever handles for hinged and sliding leaves. */
+  hardware: readonly AxisAlignedBox3d[];
 }>;
 
 export type DoorLeaf3d = Readonly<{
@@ -46,12 +48,14 @@ export type DoorLeaf3d = Readonly<{
   /** Open-pose geometry (the default scene derivation). */
   bounds: AxisAlignedBox3d;
   thicknessCm: number;
-  /** Horizontal wood panel segments for overhead doors; empty for hinged and sliding leaves. */
+  /** Panel segments for overhead doors and raised farmhouse panels on solid leaves. */
   panels: readonly AxisAlignedBox3d[];
-  /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
+  /** Painted timber stiles, rails, perimeter frames, transoms and muntin bars. */
   frame: readonly AxisAlignedBox3d[];
-  /** Translucent glass panes, including overhead top-panel lites; empty for solid leaves. */
+  /** Translucent glass panes, including overhead top-panel lites and divided-light glazing. */
   glass: readonly AxisAlignedBox3d[];
+  /** Dark bronze lever handles for hinged and sliding leaves. */
+  hardware: readonly AxisAlignedBox3d[];
   /** Closed-pose geometry flush inside the door opening. */
   closed: DoorLeafGeometry3d;
 }>;
@@ -104,9 +108,15 @@ export type Window3d = Readonly<{
   clamped: boolean;
   mullionCue: MullionCue;
   openingBounds: AxisAlignedBox3d;
+  /** Painted timber perimeter casing including the sill ledge. */
   frame: readonly AxisAlignedBox3d[];
   pane: AxisAlignedBox3d;
+  /** Heavier vertical structural bay mullions running from sill to head. */
   mullions: readonly AxisAlignedBox3d[];
+  /** Prominent horizontal transom bars on tall windows; empty on shorter windows. */
+  transoms: readonly AxisAlignedBox3d[];
+  /** Slim farmhouse divided-light bars inside window bays. */
+  muntins: readonly AxisAlignedBox3d[];
   /** Openable sash motion; null for fixed windows whose glazing never moves. */
   sashMotion: WindowSashMotion3d | null;
 }>;

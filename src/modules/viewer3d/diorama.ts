@@ -50,6 +50,9 @@ const palettes = {
     cap: 0x4a4137,
     timber: 0xb47d4f,
     frame: 0x8f5e38,
+    trim: 0xf4efe5,
+    panel: 0xe9e2d5,
+    hardware: 0x3b342c,
     glass: 0xb8dce0,
     linen: 0xe9d9be,
     upholstery: 0x9ca98a,
@@ -77,6 +80,9 @@ const palettes = {
     cap: 0x342939,
     timber: 0xb47e4c,
     frame: 0xb68552,
+    trim: 0xdcd6ca,
+    panel: 0xcfc8ba,
+    hardware: 0x2b2622,
     glass: 0x8fbec7,
     linen: 0xceab8d,
     upholstery: 0x798573,
@@ -103,6 +109,9 @@ type Finish =
   | "interior"
   | "timber"
   | "frame"
+  | "trim"
+  | "panel"
+  | "hardware"
   | "glass"
   | "linen"
   | "upholstery"
@@ -119,6 +128,9 @@ const finishes: readonly Finish[] = [
   "interior",
   "timber",
   "frame",
+  "trim",
+  "panel",
+  "hardware",
   "glass",
   "linen",
   "upholstery",
@@ -178,7 +190,17 @@ const createMaterials = (): ReadonlyMap<Finish, MeshStandardMaterial> => {
     finishes.map((finish) => [
       finish,
       new MeshStandardMaterial({
-        roughness: finish === "glass" ? 0.28 : 0.89,
+        roughness:
+          finish === "glass"
+            ? 0.28
+            : finish === "trim"
+              ? 0.62
+              : finish === "panel"
+                ? 0.68
+                : finish === "hardware"
+                  ? 0.42
+                  : 0.89,
+        metalness: finish === "hardware" ? 0.35 : 0,
         transparent: finish === "glass",
         opacity: finish === "glass" ? 0.44 : 1,
         depthWrite: finish !== "glass",
@@ -545,21 +567,29 @@ export const createDiorama = (
   ): void => {
     if (leaf.kind === "overhead") {
       for (const panel of geometry.panels)
-        cutBoxIn(parent, panel, "timber", segmentId, origin);
+        cutBoxIn(parent, panel, "trim", segmentId, origin);
       for (const member of geometry.frame)
-        cutBoxIn(parent, member, "timber", segmentId, origin);
+        cutBoxIn(parent, member, "trim", segmentId, origin);
       for (const pane of geometry.glass)
         cutBoxIn(parent, pane, "glass", segmentId, origin);
       return;
     }
     if (leaf.glazed) {
       for (const member of geometry.frame)
-        cutBoxIn(parent, member, "timber", segmentId, origin);
+        cutBoxIn(parent, member, "trim", segmentId, origin);
       for (const pane of geometry.glass)
         cutBoxIn(parent, pane, "glass", segmentId, origin);
+      for (const hardware of geometry.hardware)
+        cutBoxIn(parent, hardware, "hardware", segmentId, origin);
       return;
     }
-    cutBoxIn(parent, geometry.bounds, "timber", segmentId, origin);
+    cutBoxIn(parent, geometry.bounds, "panel", segmentId, origin);
+    for (const member of geometry.frame)
+      cutBoxIn(parent, member, "trim", segmentId, origin);
+    for (const panel of geometry.panels)
+      cutBoxIn(parent, panel, "trim", segmentId, origin);
+    for (const hardware of geometry.hardware)
+      cutBoxIn(parent, hardware, "hardware", segmentId, origin);
   };
 
   const addDoorLeaf = (leaf: DoorLeaf3d, segmentId: string | null): void => {
@@ -777,8 +807,13 @@ export const createDiorama = (
     for (const door of storey.doors)
       for (const leaf of door.leaves) addDoorLeaf(leaf, door.exteriorSegmentId);
     for (const window of storey.windows) {
-      for (const frame of [...window.frame, ...window.mullions])
-        cutBox(frame, "frame", window.exteriorSegmentId);
+      for (const member of [
+        ...window.frame,
+        ...window.mullions,
+        ...window.transoms,
+        ...window.muntins,
+      ])
+        cutBox(member, "trim", window.exteriorSegmentId);
       const motion = window.sashMotion;
       if (!motion) {
         cutBox(window.pane, "glass", window.exteriorSegmentId);

@@ -59,12 +59,14 @@ type LeafDetails = Readonly<{
   panels: readonly AxisAlignedBox3d[];
   frame: readonly AxisAlignedBox3d[];
   glass: readonly AxisAlignedBox3d[];
+  hardware: readonly AxisAlignedBox3d[];
 }>;
 
 const emptyLeafDetails = (): LeafDetails => ({
   panels: [],
   frame: [],
   glass: [],
+  hardware: [],
 });
 
 type LeafFace = Readonly<{
@@ -76,6 +78,8 @@ type LeafFace = Readonly<{
   yMin: number;
   yMax: number;
 }>;
+
+type LeafLatchSide = "min" | "max" | "center";
 
 const leafFaceOf = (bounds: AxisAlignedBox3d, axis: LeafAxis): LeafFace =>
   axis === "x"
@@ -117,74 +121,327 @@ const orientedBox = (
         max: { x: roundCm(tMax), y: roundCm(yMax), z: roundCm(wMax) },
       };
 
+const fullDepthLeafBox = (
+  face: LeafFace,
+  wMin: number,
+  wMax: number,
+  yMin: number,
+  yMax: number,
+): AxisAlignedBox3d =>
+  orientedBox(face.axis, wMin, wMax, yMin, yMax, face.tMin, face.tMax);
+
+const centeredDepthLeafBox = (
+  face: LeafFace,
+  wMin: number,
+  wMax: number,
+  yMin: number,
+  yMax: number,
+  depth: number,
+): AxisAlignedBox3d => {
+  const tMid = (face.tMin + face.tMax) / 2;
+  return orientedBox(
+    face.axis,
+    wMin,
+    wMax,
+    yMin,
+    yMax,
+    tMid - depth / 2,
+    tMid + depth / 2,
+  );
+};
+
+const proudLeafBox = (
+  face: LeafFace,
+  wMin: number,
+  wMax: number,
+  yMin: number,
+  yMax: number,
+  proud: number,
+): AxisAlignedBox3d =>
+  orientedBox(
+    face.axis,
+    wMin,
+    wMax,
+    yMin,
+    yMax,
+    face.tMin - proud,
+    face.tMax + proud,
+  );
+
+const hardwareLeverLengthCm = 11;
+const hardwareHeightCm = 2;
+const hardwareProjectionCm = 2;
+const hardwareInsetShare = 0.18;
+
+const leafHardware = (
+  face: LeafFace,
+  latchSide: LeafLatchSide | null,
+): readonly AxisAlignedBox3d[] => {
+  if (latchSide === null) return [];
+  const width = face.wMax - face.wMin;
+  const leverLength = Math.min(hardwareLeverLengthCm, width * 0.16);
+  if (!(leverLength > 0)) return [];
+  const inset = Math.min(14, width * hardwareInsetShare);
+  const centerW =
+    latchSide === "max"
+      ? face.wMax - inset
+      : latchSide === "min"
+        ? face.wMin + inset
+        : (face.wMin + face.wMax) / 2;
+  const wMin = Math.max(face.wMin, centerW - leverLength / 2);
+  const wMax = Math.min(face.wMax, centerW + leverLength / 2);
+  const centerY = Math.min(
+    face.yMax - 15,
+    Math.max(face.yMin + 15, face.yMin + (face.yMax - face.yMin) * 0.5),
+  );
+  const yMin = centerY - hardwareHeightCm / 2;
+  const yMax = centerY + hardwareHeightCm / 2;
+  if (!(wMax > wMin) || !(yMax > yMin)) return [];
+  return [
+    orientedBox(
+      face.axis,
+      wMin,
+      wMax,
+      yMin,
+      yMax,
+      face.tMin - hardwareProjectionCm,
+      face.tMin,
+    ),
+    orientedBox(
+      face.axis,
+      wMin,
+      wMax,
+      yMin,
+      yMax,
+      face.tMax,
+      face.tMax + hardwareProjectionCm,
+    ),
+  ];
+};
+
+const farmhouseMuntinWidthCm = 2.4;
+const farmhouseMuntinMaxDepthCm = 3;
+const tallWindowHeightCm = 165;
+const tallGlazedDoorHeightCm = 200;
+const transomHeightCm = 8.5;
+const transomCenterShare = 0.77;
+const bayColumnCount = (bayWidthCm: number): number =>
+  bayWidthCm < 45 ? 1 : bayWidthCm < 85 ? 2 : 3;
+const sashPaneRowCount = (heightCm: number): number =>
+  heightCm < 115 ? 2 : heightCm < 175 ? 3 : 4;
+
+const glazedPanelColumnCount = (widthCm: number): number =>
+  widthCm < 35 ? 1 : widthCm < 75 ? 2 : 3;
+
+const muntinDepthFor = (face: LeafFace): number =>
+  Math.min(
+    farmhouseMuntinMaxDepthCm,
+    Math.max(0.4, (face.tMax - face.tMin) * 0.75),
+  );
+
 const glazedLeafDetails = (
   bounds: AxisAlignedBox3d,
   axis: LeafAxis,
+  latchSide: LeafLatchSide | null,
 ): LeafDetails => {
   const face = leafFaceOf(bounds, axis);
   const width = face.wMax - face.wMin;
   const height = face.yMax - face.yMin;
-  const bar = Math.min(5, width * 0.12, height * 0.12);
+  const bar = Math.min(6, width * 0.14, height * 0.08);
   const paneThickness = Math.min(1.5, (face.tMax - face.tMin) / 3);
   if (!(bar > 0) || !(paneThickness > 0)) return emptyLeafDetails();
-  const tMid = (face.tMin + face.tMax) / 2;
-  const frame = [
-    orientedBox(
-      face.axis,
-      face.wMin,
-      face.wMax,
-      face.yMax - bar,
-      face.yMax,
-      face.tMin,
-      face.tMax,
-    ),
-    orientedBox(
-      face.axis,
-      face.wMin,
-      face.wMax,
-      face.yMin,
-      face.yMin + bar,
-      face.tMin,
-      face.tMax,
-    ),
-    orientedBox(
-      face.axis,
-      face.wMin,
-      face.wMin + bar,
-      face.yMin + bar,
-      face.yMax - bar,
-      face.tMin,
-      face.tMax,
-    ),
-    orientedBox(
-      face.axis,
-      face.wMax - bar,
-      face.wMax,
-      face.yMin + bar,
-      face.yMax - bar,
-      face.tMin,
-      face.tMax,
+  const innerWMin = face.wMin + bar;
+  const innerWMax = face.wMax - bar;
+  const innerYMin = face.yMin + bar;
+  const innerYMax = face.yMax - bar;
+  if (!(innerWMax > innerWMin) || !(innerYMax > innerYMin))
+    return emptyLeafDetails();
+  const frame: AxisAlignedBox3d[] = [
+    fullDepthLeafBox(face, face.wMin, face.wMax, face.yMax - bar, face.yMax),
+    fullDepthLeafBox(face, face.wMin, face.wMax, face.yMin, face.yMin + bar),
+    fullDepthLeafBox(face, face.wMin, innerWMin, innerYMin, innerYMax),
+    fullDepthLeafBox(face, innerWMax, face.wMax, innerYMin, innerYMax),
+  ];
+  const innerWidth = innerWMax - innerWMin;
+  const muntinWidth = Math.min(
+    farmhouseMuntinWidthCm,
+    innerWidth / 8,
+    (innerYMax - innerYMin) / 8,
+  );
+  const transom =
+    height >= tallGlazedDoorHeightCm && muntinWidth > 0
+      ? (() => {
+          const centerY = face.yMin + height * transomCenterShare;
+          const half = transomHeightCm / 2;
+          const yMin = Math.max(innerYMin, centerY - half);
+          const yMax = Math.min(innerYMax, centerY + half);
+          if (!(yMax > yMin)) return null;
+          frame.push(fullDepthLeafBox(face, innerWMin, innerWMax, yMin, yMax));
+          return { yMin, yMax };
+        })()
+      : null;
+  const columns = glazedPanelColumnCount(innerWidth);
+  const lowerYMin = innerYMin;
+  const lowerYMax = transom ? transom.yMin : innerYMax;
+  const lowerHeight = lowerYMax - lowerYMin;
+  const muntinDepth = muntinDepthFor(face);
+  const addVerticalMuntin = (centerW: number, yMin: number, yMax: number) => {
+    if (!(yMax > yMin)) return;
+    frame.push(
+      centeredDepthLeafBox(
+        face,
+        centerW - muntinWidth / 2,
+        centerW + muntinWidth / 2,
+        yMin,
+        yMax,
+        muntinDepth,
+      ),
+    );
+  };
+  if (muntinWidth > 0) {
+    for (let column = 1; column < columns; column += 1) {
+      const centerW = innerWMin + (innerWidth * column) / columns;
+      if (transom) {
+        addVerticalMuntin(centerW, lowerYMin, transom.yMin);
+        addVerticalMuntin(centerW, transom.yMax, innerYMax);
+      } else {
+        addVerticalMuntin(centerW, innerYMin, innerYMax);
+      }
+    }
+    const rows = sashPaneRowCount(lowerHeight);
+    for (let row = 1; row < rows; row += 1) {
+      const centerY = lowerYMin + (lowerHeight * row) / rows;
+      if (!(centerY - muntinWidth / 2 > lowerYMin)) continue;
+      frame.push(
+        centeredDepthLeafBox(
+          face,
+          innerWMin,
+          innerWMax,
+          centerY - muntinWidth / 2,
+          centerY + muntinWidth / 2,
+          muntinDepth,
+        ),
+      );
+    }
+  }
+  const glass = [
+    centeredDepthLeafBox(
+      face,
+      innerWMin,
+      innerWMax,
+      innerYMin,
+      innerYMax,
+      paneThickness,
     ),
   ];
-  const paneWMin = face.wMin + bar;
-  const paneWMax = face.wMax - bar;
-  const paneYMin = face.yMin + bar;
-  const paneYMax = face.yMax - bar;
-  const glass =
-    paneWMax > paneWMin && paneYMax > paneYMin
-      ? [
-          orientedBox(
-            face.axis,
-            paneWMin,
-            paneWMax,
-            paneYMin,
-            paneYMax,
-            tMid - paneThickness / 2,
-            tMid + paneThickness / 2,
-          ),
-        ]
-      : [];
-  return { panels: [], frame, glass };
+  return {
+    panels: [],
+    frame,
+    glass,
+    hardware: leafHardware(face, latchSide),
+  };
+};
+
+const solidDoorStileWidthCm = 10;
+const solidDoorTopRailHeightCm = 12;
+const solidDoorBottomRailHeightCm = 22;
+const solidDoorMidRailHeightCm = 10;
+const solidDoorFrameProudCm = 0.4;
+const solidDoorPanelProudCm = 0.3;
+const solidDoorPanelRevealCm = 1.2;
+
+const solidLeafDetails = (
+  bounds: AxisAlignedBox3d,
+  axis: LeafAxis,
+  latchSide: LeafLatchSide | null,
+): LeafDetails => {
+  const face = leafFaceOf(bounds, axis);
+  const width = face.wMax - face.wMin;
+  const height = face.yMax - face.yMin;
+  const stileWidth = Math.min(solidDoorStileWidthCm, width * 0.16);
+  const topRail = Math.min(solidDoorTopRailHeightCm, height * 0.09);
+  const bottomRail = Math.min(solidDoorBottomRailHeightCm, height * 0.16);
+  const midRail = Math.min(solidDoorMidRailHeightCm, height * 0.07);
+  const innerWMin = face.wMin + stileWidth;
+  const innerWMax = face.wMax - stileWidth;
+  const innerYMin = face.yMin + bottomRail;
+  const innerYMax = face.yMax - topRail;
+  if (
+    !(innerWMax > innerWMin) ||
+    !(innerYMax > innerYMin) ||
+    !(stileWidth > 0) ||
+    !(topRail > 0) ||
+    !(bottomRail > 0)
+  )
+    return { ...emptyLeafDetails(), hardware: leafHardware(face, latchSide) };
+  const availableHeight = innerYMax - innerYMin - midRail;
+  if (!(availableHeight > 0))
+    return { ...emptyLeafDetails(), hardware: leafHardware(face, latchSide) };
+  const lowerHeight = availableHeight * 0.45;
+  const lowerBand = { min: innerYMin, max: innerYMin + lowerHeight };
+  const midBand = { min: lowerBand.max, max: lowerBand.max + midRail };
+  const upperBand = { min: midBand.max, max: innerYMax };
+  const frame = [
+    proudLeafBox(
+      face,
+      face.wMin,
+      innerWMin,
+      face.yMin,
+      face.yMax,
+      solidDoorFrameProudCm,
+    ),
+    proudLeafBox(
+      face,
+      innerWMax,
+      face.wMax,
+      face.yMin,
+      face.yMax,
+      solidDoorFrameProudCm,
+    ),
+    proudLeafBox(
+      face,
+      innerWMin,
+      innerWMax,
+      face.yMax - topRail,
+      face.yMax,
+      solidDoorFrameProudCm,
+    ),
+    proudLeafBox(
+      face,
+      innerWMin,
+      innerWMax,
+      face.yMin,
+      face.yMin + bottomRail,
+      solidDoorFrameProudCm,
+    ),
+    proudLeafBox(
+      face,
+      innerWMin,
+      innerWMax,
+      midBand.min,
+      midBand.max,
+      solidDoorFrameProudCm,
+    ),
+  ];
+  const insetPanel = (
+    band: Readonly<{ min: number; max: number }>,
+  ): AxisAlignedBox3d | null => {
+    const wMin = innerWMin + solidDoorPanelRevealCm;
+    const wMax = innerWMax - solidDoorPanelRevealCm;
+    const yMin = band.min + solidDoorPanelRevealCm;
+    const yMax = band.max - solidDoorPanelRevealCm;
+    if (!(wMax > wMin) || !(yMax > yMin)) return null;
+    return proudLeafBox(face, wMin, wMax, yMin, yMax, solidDoorPanelProudCm);
+  };
+  const panels = [insetPanel(lowerBand), insetPanel(upperBand)].filter(
+    (panel): panel is AxisAlignedBox3d => panel !== null,
+  );
+  return {
+    panels,
+    frame,
+    glass: [],
+    hardware: leafHardware(face, latchSide),
+  };
 };
 
 type OverheadSlice = Readonly<{ min: number; max: number }>;
@@ -227,7 +484,7 @@ const overheadGlazedTopDetails = (
   const bar = Math.min(4, panelHeight * 0.22, width * 0.06);
   const paneThickness = Math.min(1.5, (face.tMax - face.tMin) / 3);
   if (!(bar > 0) || !(paneThickness > 0))
-    return { panels: [], frame: [], glass: [] };
+    return { panels: [], frame: [], glass: [], hardware: [] };
   const tMid = (face.tMin + face.tMax) / 2;
   const mullion = Math.min(bar, Math.max(1, bar * 0.7));
   const innerWMin = face.wMin + bar;
@@ -236,7 +493,7 @@ const overheadGlazedTopDetails = (
   const innerYMax = top.max - bar;
   const liteWidth = (innerWMax - innerWMin - 2 * mullion) / 3;
   if (!(liteWidth > 0) || !(innerYMax > innerYMin))
-    return { panels: [], frame: [], glass: [] };
+    return { panels: [], frame: [], glass: [], hardware: [] };
   const frame: AxisAlignedBox3d[] = [
     orientedBox(
       face.axis,
@@ -303,7 +560,7 @@ const overheadGlazedTopDetails = (
         ),
       );
   }
-  return { panels: [], frame, glass };
+  return { panels: [], frame, glass, hardware: [] };
 };
 
 const overheadLeafDetails = (
@@ -318,6 +575,7 @@ const overheadLeafDetails = (
       panels: slices.map((slice) => overheadPanelBox(face, slice)),
       frame: [],
       glass: [],
+      hardware: [],
     };
   const top = slices.at(-1);
   if (!top) return emptyLeafDetails();
@@ -330,11 +588,13 @@ const overheadLeafDetails = (
       panels: [...panels, overheadPanelBox(face, top)],
       frame: [],
       glass: [],
+      hardware: [],
     };
   return {
     panels,
     frame: topDetails.frame,
     glass: topDetails.glass,
+    hardware: [],
   };
 };
 
@@ -343,10 +603,11 @@ const leafDetailsFor = (
   glazed: boolean,
   bounds: AxisAlignedBox3d,
   axis: LeafAxis,
+  latchSide: LeafLatchSide | null,
 ): LeafDetails => {
   if (kind === "overhead") return overheadLeafDetails(bounds, glazed, axis);
-  if (glazed) return glazedLeafDetails(bounds, axis);
-  return emptyLeafDetails();
+  if (glazed) return glazedLeafDetails(bounds, axis, latchSide);
+  return solidLeafDetails(bounds, axis, latchSide);
 };
 
 const doorLeaf = (
@@ -362,6 +623,7 @@ const doorLeaf = (
     openEnd: HorizontalPoint | null;
     closedEnd: HorizontalPoint | null;
   }>,
+  latchSide: LeafLatchSide | null,
 ): DoorLeaf3d => ({
   id,
   kind,
@@ -369,7 +631,7 @@ const doorLeaf = (
   ...placement,
   bounds: openBounds,
   thicknessCm: doorLeafThicknessCm,
-  ...leafDetailsFor(kind, glazed, openBounds, openAxis),
+  ...leafDetailsFor(kind, glazed, openBounds, openAxis, latchSide),
   closed: closedGeometry,
 });
 
@@ -378,10 +640,22 @@ const leafGeometryFor = (
   glazed: boolean,
   bounds: AxisAlignedBox3d,
   axis: LeafAxis,
+  latchSide: LeafLatchSide | null,
 ): DoorLeafGeometry3d => ({
   bounds,
-  ...leafDetailsFor(kind, glazed, bounds, axis),
+  ...leafDetailsFor(kind, glazed, bounds, axis, latchSide),
 });
+
+const latchSideForHinge = (
+  closedBounds: AxisAlignedBox3d,
+  closedAxis: LeafAxis,
+  hinge: Point,
+): LeafLatchSide => {
+  const face = leafFaceOf(closedBounds, closedAxis);
+  const hingeWorld = worldPointFromPlan(hinge);
+  const hingePosition = closedAxis === "x" ? hingeWorld.x : hingeWorld.z;
+  return hingePosition <= (face.wMin + face.wMax) / 2 ? "max" : "min";
+};
 
 const hingedLeaf = (
   id: string,
@@ -397,6 +671,8 @@ const hingedLeaf = (
     0,
     heightCm,
   );
+  const closedAxis = leafAxisBetween(hinge, closedEnd);
+  const latchSide = latchSideForHinge(closedBounds, closedAxis, hinge);
   return doorLeaf(
     id,
     "hinged",
@@ -407,18 +683,14 @@ const hingedLeaf = (
       heightCm,
     ),
     leafAxisBetween(hinge, openEnd),
-    leafGeometryFor(
-      "hinged",
-      glazed,
-      closedBounds,
-      leafAxisBetween(hinge, closedEnd),
-    ),
+    leafGeometryFor("hinged", glazed, closedBounds, closedAxis, latchSide),
     {
       hingeSide,
       hinge: worldPointFromPlan(hinge),
       openEnd: worldPointFromPlan(openEnd),
       closedEnd: worldPointFromPlan(closedEnd),
     },
+    latchSide,
   );
 };
 
@@ -473,19 +745,21 @@ const slidingLeaves = (
       heightCm,
     );
     const axis = leafAxisBetween(from, to);
+    const latchSide: LeafLatchSide = index === 0 ? "max" : "min";
     return doorLeaf(
       `${opening.id}:leaf:${index + 1}`,
       "sliding",
       glazed,
       bounds,
       axis,
-      leafGeometryFor("sliding", glazed, bounds, axis),
+      leafGeometryFor("sliding", glazed, bounds, axis, latchSide),
       {
         hingeSide: null,
         hinge: null,
         openEnd: null,
         closedEnd: null,
       },
+      latchSide,
     );
   });
 };
@@ -509,8 +783,9 @@ const overheadLeaf = (
     glazed,
     bounds,
     axis,
-    leafGeometryFor("overhead", glazed, bounds, axis),
+    leafGeometryFor("overhead", glazed, bounds, axis, null),
     { hingeSide: null, hinge: null, openEnd: null, closedEnd: null },
+    null,
   );
 };
 
@@ -639,8 +914,17 @@ const windowBandBox = (
 ): AxisAlignedBox3d =>
   planRectToBox3d(wallPlanRect(wall, tStart, tEnd, depth), yMin, yMax);
 
-const windowBarThickness = (widthCm: number, heightCm: number): number =>
-  Math.min(4, widthCm / 4, heightCm / 4);
+const windowFrameFaceCm = 6;
+const structuralMullionWidthCm = 7;
+const windowFrameThickness = (widthCm: number, heightCm: number): number =>
+  Math.min(windowFrameFaceCm, widthCm / 4, heightCm / 4);
+
+const windowBayCount = (widthCm: number): number => {
+  if (widthCm < 130) return 1;
+  if (widthCm < 220) return 2;
+  if (widthCm < 320) return 3;
+  return Math.max(3, Math.round(widthCm / 100));
+};
 
 const windowFrameBoxes = (
   aperture: WindowAperture,
@@ -648,12 +932,168 @@ const windowFrameBoxes = (
   bar: number,
 ): readonly AxisAlignedBox3d[] => {
   const { wall, tStart, tEnd, yMin, yMax } = aperture;
+  const sillDepth = Math.min(wall.thickness + 2, depth + 2);
   return [
     windowBandBox(wall, tStart, tEnd, depth, yMax - bar, yMax),
-    windowBandBox(wall, tStart, tEnd, depth, yMin, yMin + bar),
+    windowBandBox(wall, tStart, tEnd, sillDepth, yMin, yMin + bar),
     windowBandBox(wall, tStart, tStart + bar, depth, yMin + bar, yMax - bar),
     windowBandBox(wall, tEnd - bar, tEnd, depth, yMin + bar, yMax - bar),
   ];
+};
+
+type WindowBay = Readonly<{ tStart: number; tEnd: number }>;
+type WindowBayLayout = Readonly<{
+  mullions: readonly AxisAlignedBox3d[];
+  bays: readonly WindowBay[];
+}>;
+
+const windowBayLayout = (
+  inner: WindowAperture,
+  widthCm: number,
+  depth: number,
+): WindowBayLayout => {
+  const innerWidth = inner.tEnd - inner.tStart;
+  if (!(innerWidth > 0)) return { mullions: [], bays: [] };
+  const bayCount = windowBayCount(widthCm);
+  if (bayCount <= 1)
+    return {
+      mullions: [],
+      bays: [{ tStart: inner.tStart, tEnd: inner.tEnd }],
+    };
+  const mullionWidth = Math.min(
+    structuralMullionWidthCm,
+    innerWidth / (bayCount * 4),
+  );
+  const bayWidth = (innerWidth - (bayCount - 1) * mullionWidth) / bayCount;
+  if (!(bayWidth > 0) || !(mullionWidth > 0))
+    return {
+      mullions: [],
+      bays: [{ tStart: inner.tStart, tEnd: inner.tEnd }],
+    };
+  const bays = Array.from({ length: bayCount }, (_, index) => {
+    const tStart = inner.tStart + index * (bayWidth + mullionWidth);
+    return { tStart, tEnd: tStart + bayWidth };
+  });
+  const mullions = Array.from({ length: bayCount - 1 }, (_, index) => {
+    const boundary = bays[index + 1]?.tStart ?? inner.tEnd;
+    return windowBandBox(
+      inner.wall,
+      boundary - mullionWidth,
+      boundary,
+      depth,
+      inner.yMin,
+      inner.yMax,
+    );
+  });
+  return { mullions, bays };
+};
+
+const windowTransomBox = (
+  aperture: WindowAperture,
+  inner: WindowAperture,
+  depth: number,
+  heightCm: number,
+): AxisAlignedBox3d | null => {
+  if (heightCm < tallWindowHeightCm) return null;
+  const half = transomHeightCm / 2;
+  const centerY =
+    aperture.yMin + (aperture.yMax - aperture.yMin) * transomCenterShare;
+  const yMin = Math.max(inner.yMin, centerY - half);
+  const yMax = Math.min(inner.yMax, centerY + half);
+  if (!(yMax > yMin)) return null;
+  return windowBandBox(inner.wall, inner.tStart, inner.tEnd, depth, yMin, yMax);
+};
+
+const windowMuntins = (
+  inner: WindowAperture,
+  bays: readonly WindowBay[],
+  transom: AxisAlignedBox3d | null,
+  widthCm: number,
+  heightCm: number,
+  depth: number,
+): readonly AxisAlignedBox3d[] => {
+  if (widthCm < 50 || heightCm < 50) return [];
+  const innerWidth = inner.tEnd - inner.tStart;
+  const innerHeight = inner.yMax - inner.yMin;
+  const muntinWidth = Math.min(
+    farmhouseMuntinWidthCm,
+    innerWidth / 12,
+    innerHeight / 12,
+  );
+  if (!(muntinWidth > 0)) return [];
+  const muntinDepth = Math.min(
+    farmhouseMuntinMaxDepthCm,
+    Math.max(0.4, depth * 0.55),
+  );
+  const muntins: AxisAlignedBox3d[] = [];
+  for (const bay of bays) {
+    const bayWidth = bay.tEnd - bay.tStart;
+    const columns = bayColumnCount(bayWidth);
+    for (let column = 1; column < columns; column += 1) {
+      const center = bay.tStart + (bayWidth * column) / columns;
+      const tMin = center - muntinWidth / 2;
+      const tMax = center + muntinWidth / 2;
+      if (transom) {
+        if (transom.min.y > inner.yMin)
+          muntins.push(
+            windowBandBox(
+              inner.wall,
+              tMin,
+              tMax,
+              muntinDepth,
+              inner.yMin,
+              transom.min.y,
+            ),
+          );
+        if (inner.yMax > transom.max.y)
+          muntins.push(
+            windowBandBox(
+              inner.wall,
+              tMin,
+              tMax,
+              muntinDepth,
+              transom.max.y,
+              inner.yMax,
+            ),
+          );
+      } else {
+        muntins.push(
+          windowBandBox(
+            inner.wall,
+            tMin,
+            tMax,
+            muntinDepth,
+            inner.yMin,
+            inner.yMax,
+          ),
+        );
+      }
+    }
+  }
+  const lowerYMin = inner.yMin;
+  const lowerYMax = transom ? transom.min.y : inner.yMax;
+  const lowerHeight = lowerYMax - lowerYMin;
+  if (lowerHeight > 0) {
+    const rows = sashPaneRowCount(lowerHeight);
+    for (let row = 1; row < rows; row += 1) {
+      const centerY = lowerYMin + (lowerHeight * row) / rows;
+      const yMin = centerY - muntinWidth / 2;
+      const yMax = centerY + muntinWidth / 2;
+      if (!(yMin > lowerYMin) || !(yMax < lowerYMax)) continue;
+      for (const bay of bays)
+        muntins.push(
+          windowBandBox(
+            inner.wall,
+            bay.tStart,
+            bay.tEnd,
+            muntinDepth,
+            yMin,
+            yMax,
+          ),
+        );
+    }
+  }
+  return muntins;
 };
 
 const windowPaneBox = (
@@ -742,41 +1182,6 @@ const windowSashMotionFor = (
   };
 };
 
-const windowMullions = (
-  inner: WindowAperture,
-  cue: MullionCue,
-  depth: number,
-  bar: number,
-): readonly AxisAlignedBox3d[] => {
-  if (cue === "none") return [];
-  const thickness = Math.min(3, bar);
-  if (thickness <= 0) return [];
-  if (cue === "vertical") {
-    const center = (inner.tStart + inner.tEnd) / 2;
-    return [
-      windowBandBox(
-        inner.wall,
-        center - thickness / 2,
-        center + thickness / 2,
-        depth,
-        inner.yMin,
-        inner.yMax,
-      ),
-    ];
-  }
-  const center = (inner.yMin + inner.yMax) / 2;
-  return [
-    windowBandBox(
-      inner.wall,
-      inner.tStart,
-      inner.tEnd,
-      depth,
-      center - thickness / 2,
-      center + thickness / 2,
-    ),
-  ];
-};
-
 const deriveDoorForOpening = (
   wall: Wall,
   segment: WallSegment,
@@ -850,15 +1255,17 @@ const deriveWindowForOpening = (
   if (!Number.isFinite(heightCm) || heightCm <= 0) return [];
   if (!Number.isFinite(topHeightCm) || topHeightCm <= sillHeightCm) return [];
   if (!Number.isFinite(opening.width) || opening.width <= 0) return [];
-  const bar = windowBarThickness(opening.width, heightCm);
-  if (!(bar > 0)) return [];
+  const frameWidth = windowFrameThickness(opening.width, heightCm);
+  if (!(frameWidth > 0)) return [];
   const frameDepth = Math.min(wall.thickness, 8);
   const paneThickness = Math.min(2, wall.thickness);
   if (!(frameDepth > 0) || !(paneThickness > 0)) return [];
   const aperture = windowApertureFor(wall, opening, sillHeightCm, topHeightCm);
-  const inner = insetWindowAperture(aperture, bar);
-  const mullionCue = mullionCueFor(opening.variant);
+  const inner = insetWindowAperture(aperture, frameWidth);
   const pane = windowPaneBox(inner, paneThickness);
+  const bayLayout = windowBayLayout(inner, opening.width, frameDepth);
+  const transom = windowTransomBox(aperture, inner, frameDepth, heightCm);
+  const mullionCue = mullionCueFor(opening.variant);
   const window: Window3d = {
     id: opening.id,
     name: opening.name,
@@ -884,9 +1291,18 @@ const deriveWindowForOpening = (
       sillHeightCm,
       topHeightCm,
     ),
-    frame: windowFrameBoxes(aperture, frameDepth, bar),
+    frame: windowFrameBoxes(aperture, frameDepth, frameWidth),
     pane,
-    mullions: windowMullions(inner, mullionCue, frameDepth, bar),
+    mullions: bayLayout.mullions,
+    transoms: transom ? [transom] : [],
+    muntins: windowMuntins(
+      inner,
+      bayLayout.bays,
+      transom,
+      opening.width,
+      heightCm,
+      frameDepth,
+    ),
     sashMotion: windowSashMotionFor(wall, inner, pane, opening.variant),
   };
   return [window];
