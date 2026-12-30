@@ -1,5 +1,7 @@
 /** Public 3D scene data shapes. All lengths are centimetres in world space (Y-up, X = plan x, Z = -plan y). */
 
+export type WallMode = "cutaway" | "section" | "full";
+
 export type Vec3 = Readonly<{ x: number; y: number; z: number }>;
 export type HorizontalPoint = Readonly<{ x: number; z: number }>;
 export type HorizontalDirection = Readonly<{ x: number; z: number }>;

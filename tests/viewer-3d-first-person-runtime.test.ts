@@ -1,0 +1,626 @@
+import { Vector3 } from "three";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resolvePlan } from "../src/modules/plan/index.js";
+import { createViewer3dRuntime } from "../src/modules/viewer3d/browser-controller.js";
+import {
+  defaultPersonPosition,
+  pointLiesOnStoreyFloor,
+} from "../src/modules/viewer3d/first-person.js";
+import {
+  buildPlan3dScene,
+  type Storey3dScene,
+} from "../src/modules/viewer3d/index.js";
+import {
+  groundOperations,
+  planFromOperations,
+  twoStoreyOperations,
+} from "./comments-fixture.js";
+
+const runtimeHarness = vi.hoisted(() => ({
+  frames: [] as ((time: number) => void)[],
+  camera: null as import("three").PerspectiveCamera | null,
+  elapsedMs: 0,
+}));
+
+vi.mock("three", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("three")>();
+  class StubWebGLRenderer {
+    shadowMap = {
+      enabled: false,
+      type: 0,
+      autoUpdate: true,
+      needsUpdate: false,
+    };
+    setPixelRatio() {}
+    setSize() {}
+    render(
+      scene: import("three").Scene,
+      camera: import("three").PerspectiveCamera,
+    ) {
+      scene.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+      runtimeHarness.camera = camera.clone();
+    }
+  }
+  return { ...actual, WebGLRenderer: StubWebGLRenderer };
+});
+
+type Listener = (event: Record<string, unknown>) => void;
+
+class FakeElement {
+  readonly attributes = new Map<string, string>();
+  readonly children: FakeElement[] = [];
+  readonly listeners = new Map<string, Listener[]>();
+  readonly style: Record<string, unknown> = {};
+  readonly ownerDocument = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  id = "";
+  className = "";
+  hidden = false;
+  disabled = false;
+  width = 0;
+  height = 0;
+  clientWidth = 1000;
+  clientHeight = 700;
+  parentNode: FakeElement | null = null;
+  private textValue = "";
+  constructor(readonly tagName: string) {}
+  get classList() {
+    const read = () => this.className.split(/\s+/).filter(Boolean);
+    const write = (values: string[]) => {
+      this.className = values.join(" ");
+    };
+    return {
+      add: (name: string) => {
+        const values = read();
+        if (!values.includes(name)) write([...values, name]);
+      },
+      remove: (name: string) => {
+        write(read().filter((value) => value !== name));
+      },
+      toggle: (name: string, force?: boolean) => {
+        const values = read();
+        const has = values.includes(name);
+        const next = force === undefined ? !has : force;
+        if (next && !has) write([...values, name]);
+        if (!next && has) write(values.filter((value) => value !== name));
+        return next;
+      },
+      contains: (name: string) => read().includes(name),
+    };
+  }
+  get firstChild(): FakeElement | null {
+    return this.children[0] ?? null;
+  }
+  get textContent(): string {
+    return this.textValue;
+  }
+  set textContent(value: string) {
+    this.textValue = String(value);
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+    if (name === "class") this.className = value;
+    if (name === "id") this.id = value;
+    if (name === "hidden") this.hidden = true;
+  }
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+  removeAttribute(name: string) {
+    this.attributes.delete(name);
+    if (name === "hidden") this.hidden = false;
+  }
+  addEventListener(type: string, listener: Listener) {
+    const bucket = this.listeners.get(type) ?? [];
+    bucket.push(listener);
+    this.listeners.set(type, bucket);
+  }
+  removeEventListener(type: string, listener: Listener) {
+    const bucket = this.listeners.get(type) ?? [];
+    this.listeners.set(
+      type,
+      bucket.filter((entry) => entry !== listener),
+    );
+  }
+  appendChild(child: FakeElement) {
+    this.children.push(child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child: FakeElement) {
+    const index = this.children.indexOf(child);
+    if (index >= 0) this.children.splice(index, 1);
+    return child;
+  }
+  dispatch(type: string, event: Record<string, unknown> = {}) {
+    const payload = {
+      preventDefault() {},
+      stopPropagation() {},
+      ...event,
+    };
+    for (const listener of this.listeners.get(type) ?? []) listener(payload);
+  }
+  setPointerCapture() {}
+  releasePointerCapture() {}
+  getContext(kind: string) {
+    return kind === "webgl2" ? {} : null;
+  }
+  getRootNode() {
+    return this;
+  }
+  getBoundingClientRect() {
+    if (this.className.split(/\s+/).includes("minimap-svg")) {
+      return {
+        left: 0,
+        top: 0,
+        width: 220,
+        height: 147,
+        right: 220,
+        bottom: 147,
+      };
+    }
+    return {
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 700,
+      right: 1000,
+      bottom: 700,
+    };
+  }
+}
+
+const findById = (node: FakeElement, id: string): FakeElement | null => {
+  if (node.id === id) return node;
+  for (const child of node.children) {
+    const found = findById(child, id);
+    if (found) return found;
+  }
+  return null;
+};
+
+const findByClass = (
+  node: FakeElement,
+  className: string,
+): FakeElement | null => {
+  if (node.className.split(/\s+/).includes(className)) return node;
+  for (const child of node.children) {
+    const found = findByClass(child, className);
+    if (found) return found;
+  }
+  return null;
+};
+
+const findAllByClass = (
+  node: FakeElement,
+  className: string,
+): FakeElement[] => {
+  const found: FakeElement[] = [];
+  if (node.className.split(/\s+/).includes(className)) found.push(node);
+  for (const child of node.children) {
+    found.push(...findAllByClass(child, className));
+  }
+  return found;
+};
+
+const windowListeners = new Map<string, Listener[]>();
+
+const dispatchWindow = (
+  type: string,
+  event: Record<string, unknown> = {},
+): void => {
+  const payload = { preventDefault() {}, stopPropagation() {}, ...event };
+  for (const listener of windowListeners.get(type) ?? []) listener(payload);
+};
+
+const flushFrame = (deltaMs = 16): void => {
+  const callback = runtimeHarness.frames.shift();
+  if (!callback) throw new Error("Expected a queued animation frame");
+  runtimeHarness.elapsedMs += deltaMs;
+  callback(performance.now() + runtimeHarness.elapsedMs);
+};
+
+const forwardOf = (camera: import("three").PerspectiveCamera): Vector3 =>
+  new Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+
+const setupDom = () => {
+  const container = new FakeElement("div");
+  container.id = "viewer-3d";
+  vi.stubGlobal("document", {
+    createElement: (tagName: string) => new FakeElement(tagName),
+    createElementNS: (_namespace: string, tagName: string) =>
+      new FakeElement(tagName),
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  vi.stubGlobal("window", {
+    devicePixelRatio: 1,
+    matchMedia: () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+    addEventListener(type: string, listener: Listener) {
+      const bucket = windowListeners.get(type) ?? [];
+      bucket.push(listener);
+      windowListeners.set(type, bucket);
+    },
+    removeEventListener(type: string, listener: Listener) {
+      const bucket = windowListeners.get(type) ?? [];
+      windowListeners.set(
+        type,
+        bucket.filter((entry) => entry !== listener),
+      );
+    },
+    requestAnimationFrame(callback: (time: number) => void) {
+      runtimeHarness.frames.push(callback);
+      return runtimeHarness.frames.length;
+    },
+    cancelAnimationFrame() {},
+  });
+  return container;
+};
+
+const storeysOf = (operations: ReturnType<typeof groundOperations>) =>
+  buildPlan3dScene(resolvePlan(planFromOperations(operations))).storeys;
+
+const groundStorey = (): Storey3dScene => {
+  const storey = storeysOf(groundOperations())[0];
+  if (!storey) throw new Error("Expected a ground storey");
+  return storey;
+};
+
+const enterAndSettle = (
+  runtime: ReturnType<typeof createViewer3dRuntime>,
+  point?: { x: number; z: number },
+): void => {
+  runtime.enterFirstPerson(point);
+  flushFrame(600);
+};
+
+describe("3D first-person runtime", () => {
+  beforeEach(() => {
+    runtimeHarness.frames.length = 0;
+    runtimeHarness.camera = null;
+    runtimeHarness.elapsedMs = 0;
+    windowListeners.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("glides to 168 cm eye height, forces full walls, shows the mini-map, and restores orbit view and wall mode", () => {
+    const container = setupDom();
+    const events: Array<{ active: boolean; wallMode: string }> = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onFirstPersonChange: (active, wallMode) =>
+        events.push({ active, wallMode }),
+    });
+    const storey = groundStorey();
+    runtime.setStorey(storey);
+    flushFrame(600);
+    const orbitPosition = runtimeHarness.camera?.position.clone();
+    const orbitQuaternion = runtimeHarness.camera?.quaternion.clone();
+    if (!orbitPosition || !orbitQuaternion)
+      throw new Error("Expected an orbit camera snapshot");
+
+    runtime.enterFirstPerson({ x: 300, z: -200 });
+    expect(runtime.isFirstPerson()).toBe(true);
+    expect(events).toEqual([{ active: true, wallMode: "full" }]);
+    const minimap = findById(container, "viewer-3d-minimap");
+    expect(minimap).not.toBeNull();
+    expect(minimap?.hidden).toBe(false);
+    const svg = findByClass(container, "minimap-svg");
+    expect(svg).not.toBeNull();
+    expect(findAllByClass(container, "minimap-room").length).toBeGreaterThan(0);
+    expect(findAllByClass(container, "minimap-wall").length).toBeGreaterThan(0);
+    expect(findAllByClass(container, "minimap-door").length).toBeGreaterThan(0);
+    expect(findAllByClass(container, "minimap-fov")).toHaveLength(1);
+    expect(findAllByClass(container, "minimap-person-pin")).toHaveLength(1);
+
+    flushFrame(600);
+    const eye = runtimeHarness.camera;
+    if (!eye) throw new Error("Expected a first-person camera snapshot");
+    expect(eye.position.x).toBeCloseTo(300, 4);
+    expect(eye.position.y).toBeCloseTo(168, 4);
+    expect(eye.position.z).toBeCloseTo(-200, 4);
+    expect(eye.fov).toBeCloseTo(68, 4);
+    const pin = findAllByClass(container, "minimap-person-pin")[0];
+    expect(pin?.getAttribute("cx")).toBe("300");
+    expect(pin?.getAttribute("cy")).toBe("-200");
+
+    runtime.exitFirstPerson();
+    expect(runtime.isFirstPerson()).toBe(false);
+    expect(events).toEqual([
+      { active: true, wallMode: "full" },
+      { active: false, wallMode: "cutaway" },
+    ]);
+    expect(minimap?.hidden).toBe(true);
+    flushFrame(600);
+    const restored = runtimeHarness.camera;
+    if (!restored) throw new Error("Expected an orbit camera snapshot");
+    expect(restored.position.distanceTo(orbitPosition)).toBeLessThan(0.01);
+    expect(restored.fov).toBeCloseTo(45, 4);
+    const quaternionDot = Math.abs(restored.quaternion.dot(orbitQuaternion));
+    expect(quaternionDot).toBeGreaterThan(0.9999);
+
+    runtime.setWallMode("section");
+    flushFrame(600);
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    runtime.exitFirstPerson();
+    expect(events.at(-1)).toEqual({ active: false, wallMode: "section" });
+  });
+
+  it("looks around with drag, clamps pitch, and walks with WASD and arrow keys", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    const canvas = findById(container, "viewer-3d-canvas");
+    if (!canvas) throw new Error("Expected the 3D canvas");
+    const beforeLook = runtimeHarness.camera;
+    if (!beforeLook) throw new Error("Expected a camera snapshot");
+    expect(Math.abs(forwardOf(beforeLook).x)).toBeLessThan(0.05);
+
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 1,
+      button: 0,
+    });
+    canvas.dispatch("pointermove", {
+      clientX: 600,
+      clientY: 350,
+      pointerId: 1,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 600,
+      clientY: 350,
+      pointerId: 1,
+    });
+    flushFrame(16);
+    const turned = runtimeHarness.camera;
+    if (!turned) throw new Error("Expected a turned camera snapshot");
+    expect(forwardOf(turned).x).toBeGreaterThan(0.3);
+
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 2,
+      button: 0,
+    });
+    canvas.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 5000,
+      pointerId: 2,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 5000,
+      pointerId: 2,
+    });
+    flushFrame(16);
+    const lookingDown = runtimeHarness.camera;
+    if (!lookingDown) throw new Error("Expected a pitched camera snapshot");
+    expect(forwardOf(lookingDown).y).toBeLessThan(-0.9);
+    expect(forwardOf(lookingDown).y).toBeGreaterThanOrEqual(-1);
+
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 3,
+      button: 0,
+    });
+    canvas.dispatch("pointermove", {
+      clientX: 500,
+      clientY: -5000,
+      pointerId: 3,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 500,
+      clientY: -5000,
+      pointerId: 3,
+    });
+    flushFrame(16);
+    const lookingUp = runtimeHarness.camera;
+    if (!lookingUp) throw new Error("Expected a pitched camera snapshot");
+    expect(forwardOf(lookingUp).y).toBeGreaterThan(0.9);
+    expect(forwardOf(lookingUp).y).toBeLessThanOrEqual(1);
+
+    runtime.exitFirstPerson();
+    flushFrame(600);
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    const beforeWalk = runtimeHarness.camera?.position.clone();
+    if (!beforeWalk) throw new Error("Expected a position snapshot");
+    dispatchWindow("keydown", { code: "KeyW", key: "w", target: null });
+    for (let index = 0; index < 6; index++) flushFrame(16);
+    dispatchWindow("keyup", { code: "KeyW", key: "w", target: null });
+    flushFrame(16);
+    const afterForward = runtimeHarness.camera?.position.clone();
+    if (!afterForward) throw new Error("Expected a position snapshot");
+    expect(afterForward.z).toBeLessThan(beforeWalk.z - 5);
+    expect(Math.abs(afterForward.x - beforeWalk.x)).toBeLessThan(0.5);
+
+    const beforeStrafe = afterForward.clone();
+    dispatchWindow("keydown", {
+      code: "ArrowRight",
+      key: "ArrowRight",
+      target: null,
+    });
+    for (let index = 0; index < 6; index++) flushFrame(16);
+    dispatchWindow("keyup", {
+      code: "ArrowRight",
+      key: "ArrowRight",
+      target: null,
+    });
+    flushFrame(16);
+    const afterStrafe = runtimeHarness.camera?.position.clone();
+    if (!afterStrafe) throw new Error("Expected a position snapshot");
+    expect(afterStrafe.x).toBeGreaterThan(beforeStrafe.x + 5);
+  });
+
+  it("glides to a clicked 3D floor point and repositions from mini-map pointer drags", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    const storey = groundStorey();
+    runtime.setStorey(storey);
+    flushFrame(600);
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    const canvas = findById(container, "viewer-3d-canvas");
+    if (!canvas) throw new Error("Expected the 3D canvas");
+    const beforeClick = runtimeHarness.camera?.position.clone();
+    if (!beforeClick) throw new Error("Expected a position snapshot");
+
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 300,
+      pointerId: 4,
+      button: 0,
+    });
+    canvas.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 450,
+      pointerId: 4,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 450,
+      pointerId: 4,
+    });
+    flushFrame(16);
+
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 500,
+      pointerId: 5,
+      button: 0,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 500,
+      pointerId: 5,
+      button: 0,
+    });
+    flushFrame(600);
+    const afterClick = runtimeHarness.camera?.position.clone();
+    if (!afterClick) throw new Error("Expected a position snapshot");
+    expect(afterClick.distanceTo(beforeClick)).toBeGreaterThan(10);
+    expect(afterClick.y).toBeCloseTo(168, 4);
+    expect(
+      pointLiesOnStoreyFloor(storey, {
+        x: afterClick.x,
+        z: afterClick.z,
+      }),
+    ).toBe(true);
+
+    const minimap = findById(container, "viewer-3d-minimap");
+    const svg = findByClass(container, "minimap-svg");
+    if (!minimap || !svg) throw new Error("Expected the mini-map");
+    const beforeDrag = runtimeHarness.camera?.position.clone();
+    if (!beforeDrag) throw new Error("Expected a position snapshot");
+    svg.dispatch("pointerdown", {
+      clientX: 55,
+      clientY: 36.75,
+      pointerId: 7,
+    });
+    flushFrame(16);
+    const afterMiniMapClick = runtimeHarness.camera?.position.clone();
+    if (!afterMiniMapClick) throw new Error("Expected a position snapshot");
+    expect(afterMiniMapClick.distanceTo(beforeDrag)).toBeGreaterThan(10);
+    expect(
+      pointLiesOnStoreyFloor(storey, {
+        x: afterMiniMapClick.x,
+        z: afterMiniMapClick.z,
+      }),
+    ).toBe(true);
+
+    svg.dispatch("pointermove", {
+      clientX: 165,
+      clientY: 110,
+      pointerId: 7,
+    });
+    flushFrame(16);
+    const afterMiniMapDrag = runtimeHarness.camera?.position.clone();
+    if (!afterMiniMapDrag) throw new Error("Expected a position snapshot");
+    expect(afterMiniMapDrag.distanceTo(afterMiniMapClick)).toBeGreaterThan(10);
+    svg.dispatch("pointerup", { clientX: 165, clientY: 110, pointerId: 7 });
+
+    const exitButton = findById(container, "walk-exit");
+    exitButton?.dispatch("click");
+    expect(runtime.isFirstPerson()).toBe(false);
+    expect(minimap.hidden).toBe(true);
+  });
+
+  it("switches storeys while walking, keeping 168 cm eye height and updating the mini-map", () => {
+    const container = setupDom();
+    const events: Array<{ active: boolean; wallMode: string }> = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onFirstPersonChange: (active, wallMode) =>
+        events.push({ active, wallMode }),
+    });
+    const storeys = storeysOf(twoStoreyOperations());
+    const ground = storeys[0];
+    const upper = storeys[1];
+    if (!ground || !upper) throw new Error("Expected two storeys");
+    runtime.setStorey(ground);
+    flushFrame(600);
+    enterAndSettle(runtime, { x: 240, z: -200 });
+    const groundPosition = runtimeHarness.camera?.position.clone();
+    expect(groundPosition?.y).toBeCloseTo(168, 4);
+
+    runtime.setStorey(upper);
+    expect(runtime.isFirstPerson()).toBe(true);
+    flushFrame(16);
+    const upperCamera = runtimeHarness.camera;
+    if (!upperCamera) throw new Error("Expected an upper camera snapshot");
+    expect(upperCamera.position.y).toBeCloseTo(168, 4);
+    const upperPlacement = defaultPersonPosition(upper);
+    expect(upperCamera.position.x).toBeCloseTo(upperPlacement.x, 4);
+    expect(upperCamera.position.z).toBeCloseTo(upperPlacement.z, 4);
+    expect(events).toEqual([{ active: true, wallMode: "full" }]);
+    const minimap = findById(container, "viewer-3d-minimap");
+    expect(minimap?.hidden).toBe(false);
+    const title = findByClass(container, "minimap-title");
+    expect(title?.textContent).toContain("upper");
+
+    dispatchWindow("keydown", { code: "Escape", key: "Escape", target: null });
+    expect(runtime.isFirstPerson()).toBe(false);
+    expect(events.at(-1)).toEqual({ active: false, wallMode: "cutaway" });
+    flushFrame(600);
+  });
+
+  it("enters first person from a screen-space placement drag ray onto the 3D floor", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    const storey = groundStorey();
+    runtime.setStorey(storey);
+    flushFrame(600);
+    expect(runtime.enterFirstPersonAtScreen(500, -10000)).toBe(false);
+    expect(runtime.isFirstPerson()).toBe(false);
+    expect(runtime.enterFirstPersonAtScreen(500, 350)).toBe(true);
+    expect(runtime.isFirstPerson()).toBe(true);
+    flushFrame(600);
+    const camera = runtimeHarness.camera;
+    if (!camera) throw new Error("Expected a camera snapshot");
+    expect(camera.position.y).toBeCloseTo(168, 4);
+    expect(
+      pointLiesOnStoreyFloor(storey, {
+        x: camera.position.x,
+        z: camera.position.z,
+      }),
+    ).toBe(true);
+  });
+});

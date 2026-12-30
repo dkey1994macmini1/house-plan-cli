@@ -101,6 +101,24 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .viewer-3d-canvas:active{cursor:grabbing}
 .viewer-3d-notice{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(360px,calc(100% - 32px));margin:0;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--glass);color:var(--ink);font-size:12.5px;text-align:center;pointer-events:none}
 .viewer-3d-notice[hidden]{display:none}
+.viewer-3d-minimap{position:absolute;left:32px;bottom:84px;z-index:6;width:236px;padding:10px;border-radius:16px;border:1px solid var(--line);background:rgba(255,253,251,0.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 10px 30px rgba(60,42,30,0.14);color:var(--ink);user-select:none}
+.viewer-3d-minimap[hidden]{display:none}
+.minimap-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.minimap-title{font-size:11.5px;font-weight:600;letter-spacing:0.01em;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.minimap-exit{border:1px solid var(--line);border-radius:999px;background:rgba(29,29,31,0.05);color:var(--ink);font:inherit;font-size:11px;font-weight:500;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.minimap-exit:hover{background:rgba(29,29,31,0.09)}
+.minimap-svg{display:block;width:100%;height:auto;border-radius:10px;background:#f7f1e6;border:1px solid var(--line);touch-action:none;cursor:crosshair}
+.viewer-3d-minimap .minimap-svg *{vector-effect:non-scaling-stroke}
+.minimap-room{stroke:none}
+.minimap-floor-oak{fill:#ead3af}
+.minimap-floor-stone{fill:#dfe2d8}
+.minimap-floor-terracotta{fill:#e6c7b4}
+.minimap-wall{fill:#5b4c3f;opacity:.86}
+.minimap-wall-interior{fill:#8a7765;opacity:.7}
+.minimap-door{fill:#b77355;opacity:.9}
+.minimap-fov{fill:rgba(183,115,85,0.24);stroke:#b77355;stroke-width:1.5}
+.minimap-person-pin{fill:#b77355;stroke:#fff7ea;stroke-width:2}
+.minimap-person-core{fill:#fff7ea}
 .plan-svg{width:100%;height:100%;max-width:100%;max-height:100%;user-select:none;touch-action:none;cursor:default}
 .plan-svg [data-kind]{cursor:pointer}
 .plan-svg [data-kind="room"]:hover{stroke:#0071E3;stroke-width:3}
@@ -139,6 +157,10 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .mode-btn.active{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
 .dock-btn[hidden],.mode-group[hidden]{display:none}
 .wall-modes{white-space:nowrap}
+.walk-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px}
+.walk-btn svg{width:17px;height:17px;display:block}
+.walk-btn.active,.walk-btn[aria-pressed="true"]{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,0.09)}
+.walk-btn.dragging{cursor:grabbing;opacity:.75}
 #orbit-quarter{font-size:17px;line-height:1;padding-inline:8px}
 .theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:6px}
 .theme-toggle svg{width:16px;height:16px;display:block}
@@ -297,6 +319,7 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .stage.inspector-closed .level-view{padding-right:calc(12px + env(safe-area-inset-right,0px))}
 .viewer-3d{padding:calc(62px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(122px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
 .stage.inspector-closed .viewer-3d{padding-right:calc(12px + env(safe-area-inset-right,0px))}
+.viewer-3d-minimap{left:calc(12px + env(safe-area-inset-left,0px));bottom:calc(128px + env(safe-area-inset-bottom,0px));width:min(214px,calc(100vw - 24px))}
 .dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;width:max-content;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));flex-wrap:wrap;justify-content:center;row-gap:4px;border-radius:22px;z-index:14}
 .inspector,.popover{background:var(--glass);backdrop-filter:blur(26px);-webkit-backdrop-filter:blur(26px);border:1px solid var(--line);box-shadow:0 18px 50px rgba(0,0,0,0.18);overscroll-behavior:contain}
 .project-menu{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));max-height:60vh;overflow-y:auto}
@@ -353,8 +376,23 @@ const darkChromeRules: readonly string[] = [
   ".level-pills .pill.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
   ".mode-group{background:var(--hover-tint)}",
   ".mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}",
+  '.walk-btn.active,.walk-btn[aria-pressed="true"]{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}',
   ".viewer-3d{background:#1d222b}",
   ".viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}",
+  ".viewer-3d-minimap{background:var(--glass);border-color:var(--line);box-shadow:0 10px 30px var(--shadow)}",
+  ".minimap-title{color:var(--muted)}",
+  ".minimap-exit{background:var(--hover-tint);border-color:var(--line);color:var(--ink)}",
+  ".minimap-exit:hover{background:var(--active-tint)}",
+  ".minimap-svg{background:var(--card);border-color:var(--line)}",
+  ".minimap-floor-oak{fill:#7d6449}",
+  ".minimap-floor-stone{fill:#6c7a75}",
+  ".minimap-floor-terracotta{fill:#845f55}",
+  ".minimap-wall{fill:#d9cdbd}",
+  ".minimap-wall-interior{fill:#a99c8f}",
+  ".minimap-door{fill:#c98a6b}",
+  ".minimap-fov{fill:rgba(224,160,120,0.26);stroke:#d99570}",
+  ".minimap-person-pin{fill:#d99570;stroke:#241f1a}",
+  ".minimap-person-core{fill:#241f1a}",
   ".dock{box-shadow:0 8px 30px var(--shadow)}",
   ".inspector{background:var(--glass);box-shadow:0 12px 40px var(--shadow)}",
   ".versions-popover{background:var(--surface);box-shadow:0 12px 32px var(--shadow)}",
@@ -468,6 +506,7 @@ const viewerCoreScript = `
     viewMode: "2d",
     zoom3dPercent: 100,
     wallMode: "cutaway",
+    walking: false,
     activeLevelId: state.levels && state.levels.length ? state.levels[0].id : null,
     activeThreadId: null,
     threads: Array.isArray(state.threads) ? state.threads.slice() : [],
@@ -2490,6 +2529,7 @@ const viewerInitScript = `  function updateLevelSummary(){
     if (orbitQuarter) orbitQuarter.addEventListener("click", function(){
       if (viewer3dRuntime) viewer3dRuntime.rotateQuarterTurn();
     });
+    wireWalkPersonControl();
     if (zoomIn) zoomIn.addEventListener("click", function(){
       if (app.viewMode === "3d") { zoomViewer3dBy(0.85); return; }
       zoomBy(0.85);
@@ -2628,6 +2668,7 @@ const viewer3dScript = (
   var viewer3dRuntime = null;
   var viewer3dFactoryCache = null;
   var viewer3dFactoryResolved = false;
+  var suppressWalkClickUntil = 0;
   var storeyScenesByLevel = {};
   (state.scene3d && Array.isArray(state.scene3d.storeys) ? state.scene3d.storeys : []).forEach(function(storey){
     if (storey && storey.levelId) storeyScenesByLevel[storey.levelId] = storey;
@@ -2664,9 +2705,81 @@ const viewer3dScript = (
   }
 
   function setWallMode(mode){
+    if (app.walking) return;
     app.wallMode = mode;
     updateViewModeControls();
     if (viewer3dRuntime) viewer3dRuntime.setWallMode(mode);
+  }
+
+  function handleFirstPersonChange(active, wallMode){
+    app.walking = !!active;
+    if (wallMode) app.wallMode = wallMode;
+    var walkBtn = document.getElementById("walk-person");
+    if (walkBtn) {
+      walkBtn.setAttribute("aria-pressed", app.walking ? "true" : "false");
+      walkBtn.setAttribute("aria-label", app.walking ? "Exit first-person walk" : "Walk through in first person");
+      walkBtn.setAttribute("title", app.walking ? "Exit walk (Esc)" : "Walk through — drag onto the floor or click");
+      if (walkBtn.classList) walkBtn.classList.toggle("active", app.walking);
+    }
+    var stage = document.getElementById("canvas");
+    if (stage && stage.classList) stage.classList.toggle("walking", app.walking);
+    updateViewModeControls();
+  }
+
+  function toggleWalk(){
+    var runtime = viewer3dRuntime || ensureViewer3dRuntime();
+    if (!runtime) return;
+    if (app.walking) {
+      if (typeof runtime.exitFirstPerson === "function") runtime.exitFirstPerson();
+      return;
+    }
+    if (typeof runtime.enterFirstPerson === "function") runtime.enterFirstPerson();
+  }
+
+  function wireWalkPersonControl(){
+    var walkBtn = document.getElementById("walk-person");
+    if (!walkBtn) return;
+    var drag = null;
+    walkBtn.addEventListener("pointerdown", function(event){
+      if (!event || app.viewMode !== "3d") return;
+      var startX = typeof event.clientX === "number" ? event.clientX : 0;
+      var startY = typeof event.clientY === "number" ? event.clientY : 0;
+      drag = { pointerId: event.pointerId, startX: startX, startY: startY, dragging: false };
+      if (event.pointerId !== undefined) capturePointer(walkBtn, event.pointerId);
+    });
+    walkBtn.addEventListener("pointermove", function(event){
+      if (!drag || !event || event.pointerId !== drag.pointerId) return;
+      var dx = (typeof event.clientX === "number" ? event.clientX : 0) - drag.startX;
+      var dy = (typeof event.clientY === "number" ? event.clientY : 0) - drag.startY;
+      if (!drag.dragging && Math.sqrt(dx * dx + dy * dy) > 6) {
+        drag.dragging = true;
+        if (walkBtn.classList) walkBtn.classList.add("dragging");
+      }
+    });
+    walkBtn.addEventListener("pointerup", function(event){
+      if (!drag || !event || event.pointerId !== drag.pointerId) return;
+      var wasDragging = drag.dragging;
+      var pointerId = drag.pointerId;
+      drag = null;
+      if (walkBtn.classList) walkBtn.classList.remove("dragging");
+      if (pointerId !== undefined) releasePointer(walkBtn, pointerId);
+      if (!wasDragging) return;
+      suppressWalkClickUntil = Date.now() + 400;
+      if (app.walking) return;
+      var runtime = viewer3dRuntime || ensureViewer3dRuntime();
+      if (!runtime || typeof runtime.enterFirstPersonAtScreen !== "function") return;
+      var clientX = typeof event.clientX === "number" ? event.clientX : 0;
+      var clientY = typeof event.clientY === "number" ? event.clientY : 0;
+      runtime.enterFirstPersonAtScreen(clientX, clientY);
+    });
+    walkBtn.addEventListener("pointercancel", function(){
+      drag = null;
+      if (walkBtn.classList) walkBtn.classList.remove("dragging");
+    });
+    walkBtn.addEventListener("click", function(){
+      if (Date.now() < suppressWalkClickUntil) return;
+      toggleWalk();
+    });
   }
 
   function applyViewer3dTheme(){
@@ -2687,12 +2800,25 @@ const viewer3dScript = (
     }
     setNodeHidden(document.getElementById("wall-modes"), !is3d);
     setNodeHidden(document.getElementById("orbit-quarter"), !is3d);
+    var walkBtn = document.getElementById("walk-person");
+    setNodeHidden(walkBtn, !is3d);
+    var walking = is3d && app.walking === true;
+    if (walkBtn) {
+      walkBtn.setAttribute("aria-pressed", walking ? "true" : "false");
+      walkBtn.setAttribute("aria-label", walking ? "Exit first-person walk" : "Walk through in first person");
+      walkBtn.setAttribute("title", walking ? "Exit walk (Esc)" : "Walk through — drag onto the floor or click");
+      if (walkBtn.classList) walkBtn.classList.toggle("active", walking);
+    }
     ["cutaway", "section", "full"].forEach(function(mode){
       var button = document.getElementById("walls-" + mode);
       if (!button) return;
       var active = app.wallMode === mode;
       button.setAttribute("aria-pressed", active ? "true" : "false");
-      if (button.classList) button.classList.toggle("active", active);
+      button.disabled = walking;
+      if (button.classList) {
+        button.classList.toggle("active", active);
+        button.classList.toggle("locked", walking);
+      }
     });
   }
 
@@ -2729,6 +2855,9 @@ const viewer3dScript = (
         onZoomChange: function(percent){
           app.zoom3dPercent = percent;
           updateZoomReadout();
+        },
+        onFirstPersonChange: function(active, wallMode){
+          handleFirstPersonChange(active, wallMode);
         }
       });
     } catch (error) {
@@ -2763,6 +2892,9 @@ const viewer3dScript = (
     if (app.viewMode === nextMode) {
       updateViewModeControls();
       return;
+    }
+    if (nextMode === "2d" && app.walking && viewer3dRuntime && typeof viewer3dRuntime.exitFirstPerson === "function") {
+      viewer3dRuntime.exitFirstPerson();
     }
     app.viewMode = nextMode;
     updateViewModeControls();
@@ -2952,6 +3084,7 @@ ${versionsPopoverMarkup}
 <button id="walls-section" type="button" class="dock-btn mode-btn" aria-pressed="false">Section 120cm</button>
 <button id="walls-full" type="button" class="dock-btn mode-btn" aria-pressed="false">Full</button>
 </div>
+<button id="walk-person" type="button" class="dock-btn walk-btn" aria-label="Walk through in first person" title="Walk through — drag onto the floor or click" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4.6" r="2.1"/><path d="M12 8.2v5.2"/><path d="M12 13.4 8.8 19.8"/><path d="M12 13.4 15.2 19.8"/><path d="M8.4 10.2 12 9l3.6 1.2"/></svg></button>
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
 <div class="div"></div>

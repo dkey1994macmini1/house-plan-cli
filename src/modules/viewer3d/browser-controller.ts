@@ -1,9 +1,13 @@
 import {
   Color,
+  Euler,
   Group,
   PCFShadowMap,
   PerspectiveCamera,
+  Quaternion,
+  Raycaster,
   Scene,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from "three";
@@ -13,13 +17,38 @@ import {
   exteriorCutawayStubHeightCm,
 } from "./cutaway.js";
 import { createDiorama, type Viewer3dTheme } from "./diorama.js";
-import type { CutawayState, Storey3dScene } from "./model.js";
+import {
+  defaultPersonPosition,
+  type FirstPersonPose,
+  FirstPersonWalker,
+  FirstPersonWallModeMemory,
+  firstPersonCameraFovDegrees,
+  firstPersonEyeHeightCm,
+  firstPersonLookSensitivity,
+  floorPointFromRay,
+  interiorFloorPoint,
+  isFirstPersonWalkKey,
+  lookYawToward,
+  pointLiesOnStoreyFloor,
+  walkInputFromKeys,
+} from "./first-person.js";
+import {
+  createFirstPersonOverlay,
+  type FirstPersonOverlay,
+} from "./first-person-overlay.js";
+import type {
+  CutawayState,
+  HorizontalPoint,
+  Storey3dScene,
+  WallMode,
+} from "./model.js";
 
-export type WallMode = "cutaway" | "section" | "full";
+export type { WallMode };
 
 export type Viewer3dRuntimeOptions = Readonly<{
   container: HTMLElement;
   onZoomChange?: (zoomPercent: number) => void;
+  onFirstPersonChange?: (active: boolean, wallMode: WallMode) => void;
 }>;
 
 export type Viewer3dRuntime = Readonly<{
@@ -29,12 +58,16 @@ export type Viewer3dRuntime = Readonly<{
   rotateQuarterTurn: () => void;
   zoomBy: (factor: number) => void;
   resetView: () => void;
+  enterFirstPerson: (point?: HorizontalPoint) => void;
+  enterFirstPersonAtScreen: (clientX: number, clientY: number) => boolean;
+  exitFirstPerson: () => void;
+  isFirstPerson: () => boolean;
 }>;
 
 type CameraViewController = Readonly<{
   notifyZoom: (force: boolean) => void;
   resize: () => void;
-  setHomeView: () => void;
+  setHomeView: (render?: boolean) => void;
   zoomBy: (factor: number) => void;
   resetView: () => void;
   handleResize: () => void;
@@ -187,6 +220,66 @@ const ease = (progress: number): number => progress ** 2 * (3 - 2 * progress);
 
 type Motion = Readonly<{ from: number; to: number; start: number }>;
 
+type OrbitViewState = Readonly<{
+  position: Vector3;
+  quaternion: Quaternion;
+  target: Vector3;
+}>;
+
+type CameraTransition = Readonly<{
+  kind: "enter" | "exit";
+  start: number;
+  duration: number;
+  fromPosition: Vector3;
+  toPosition: Vector3;
+  fromQuaternion: Quaternion;
+  toQuaternion: Quaternion;
+  fromFov: number;
+  toFov: number;
+}>;
+
+type PersonGlide = Readonly<{
+  from: HorizontalPoint;
+  to: HorizontalPoint;
+  start: number;
+  duration: number;
+}>;
+
+type LookDrag = {
+  pointerId: number | null;
+  lastX: number;
+  lastY: number;
+  startX: number;
+  startY: number;
+  moved: boolean;
+};
+
+const isFiniteNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+const linearProgress = (
+  start: number,
+  duration: number,
+  time: number,
+): number =>
+  duration === 0 ? 1 : Math.max(0, Math.min(1, (time - start) / duration));
+
+const firstPersonQuaternionFor = (pose: FirstPersonPose): Quaternion =>
+  new Quaternion().setFromEuler(new Euler(pose.pitch, pose.yaw, 0, "YXZ"));
+
+const isEditableTarget = (target: EventTarget | null): boolean => {
+  if (!target) return false;
+  const element = target as { tagName?: string; isContentEditable?: boolean };
+  const tag =
+    typeof element.tagName === "string" ? element.tagName.toUpperCase() : "";
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    element.isContentEditable === true
+  );
+};
+
 const motionProgress = (
   motion: Motion,
   time: number,
@@ -202,6 +295,8 @@ const interpolate = (motion: Motion, progress: number): number =>
 const wallTransitionMs = 200;
 const orbitTransitionMs = 480;
 const sectionHeightCm = 120;
+const personGlideMs = 420;
+const lookClickSlopPx = 6;
 
 const createWallMotion = () => {
   const limits = new Map<string | null, Motion>();
@@ -296,7 +391,7 @@ const createCameraViewController = (
     if (onZoomChange) onZoomChange(percent);
   };
 
-  const setHomeView = (): void => {
+  const setHomeView = (render = true): void => {
     resize();
     const storey = getStorey();
     const target = framingTargetOf(storey);
@@ -310,6 +405,7 @@ const createCameraViewController = (
       .add(defaultViewDirection().multiplyScalar(distance));
     controls.target.copy(target);
     controls.update();
+    if (!render) return;
     renderFrame();
     notifyZoom(true);
   };
@@ -375,12 +471,24 @@ export const createViewer3dRuntime = (
   const wallMotion = createWallMotion();
   const up = new Vector3(0, 1, 0);
   const offset = new Vector3();
+  const raycaster = new Raycaster();
+  const pointerNdc = new Vector2();
   let currentStorey: Storey3dScene | null = null;
   let wallMode: WallMode = "cutaway";
   let orbit: Motion | null = null;
   let orbitAngle = 0;
   let framePending = false;
   let wallsNeedUpdate = false;
+  let firstPerson = false;
+  let walker: FirstPersonWalker | null = null;
+  let walkerOverlay: FirstPersonOverlay | null = null;
+  let firstPersonTransition: CameraTransition | null = null;
+  let personGlide: PersonGlide | null = null;
+  let orbitView: OrbitViewState | null = null;
+  let lastFirstPersonFrame = 0;
+  let lookDrag: LookDrag | null = null;
+  const walkerWallModes = new FirstPersonWallModeMemory();
+  const pressedWalkKeys = new Set<string>();
 
   const durationFor = (duration: number): number =>
     reducedMotion.matches ? 0 : duration;
@@ -418,17 +526,122 @@ export const createViewer3dRuntime = (
     if (progress === 1) orbit = null;
   };
 
-  const renderFrame = (time: number): void => {
-    advanceOrbit(time);
+  const captureOrbitView = (): OrbitViewState => ({
+    position: camera.position.clone(),
+    quaternion: camera.quaternion.clone(),
+    target: controls.target.clone(),
+  });
+
+  const applyFirstPersonPose = (): void => {
+    if (!walker) return;
+    const pose = walker.pose;
+    camera.position.set(pose.x, firstPersonEyeHeightCm, pose.z);
+    camera.rotation.set(pose.pitch, pose.yaw, 0, "YXZ");
+    if (camera.fov !== firstPersonCameraFovDegrees) {
+      camera.fov = firstPersonCameraFovDegrees;
+      camera.updateProjectionMatrix();
+    }
+    walkerOverlay?.updatePose(pose);
+  };
+
+  const finishExitTransition = (time: number): void => {
+    if (orbitView) {
+      camera.position.copy(orbitView.position);
+      camera.quaternion.copy(orbitView.quaternion);
+      controls.target.copy(orbitView.target);
+    }
+    camera.fov = cameraFovDegrees;
+    camera.updateProjectionMatrix();
+    controls.enabled = true;
+    controls.update();
+    refreshWallTargets(time);
+    lastFirstPersonFrame = 0;
+  };
+
+  const advanceFirstPerson = (time: number): boolean => {
+    if (firstPersonTransition) {
+      const transition = firstPersonTransition;
+      const progress = linearProgress(
+        transition.start,
+        transition.duration,
+        time,
+      );
+      const eased = ease(progress);
+      camera.position.lerpVectors(
+        transition.fromPosition,
+        transition.toPosition,
+        eased,
+      );
+      camera.quaternion.slerpQuaternions(
+        transition.fromQuaternion,
+        transition.toQuaternion,
+        eased,
+      );
+      const fov =
+        transition.fromFov + (transition.toFov - transition.fromFov) * eased;
+      if (Math.abs(camera.fov - fov) > 0.0001) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+      if (progress >= 1) {
+        firstPersonTransition = null;
+        if (transition.kind === "enter") {
+          applyFirstPersonPose();
+          lastFirstPersonFrame = time;
+        } else {
+          finishExitTransition(time);
+        }
+      }
+      return true;
+    }
+    if (!firstPerson || !walker) return false;
+    const deltaSeconds =
+      lastFirstPersonFrame > 0
+        ? Math.min(0.1, Math.max(0, (time - lastFirstPersonFrame) / 1000))
+        : 0;
+    lastFirstPersonFrame = time;
+    let moving = false;
+    if (personGlide) {
+      const glide = personGlide;
+      const progress = linearProgress(glide.start, glide.duration, time);
+      const eased = ease(progress);
+      walker.moveTo({
+        x: glide.from.x + (glide.to.x - glide.from.x) * eased,
+        z: glide.from.z + (glide.to.z - glide.from.z) * eased,
+      });
+      if (progress >= 1) personGlide = null;
+      else moving = true;
+    } else {
+      const input = walkInputFromKeys(pressedWalkKeys);
+      if (input.forward !== 0 || input.strafe !== 0) {
+        walker.walk(input, deltaSeconds);
+        if (currentStorey) {
+          walker.moveTo(interiorFloorPoint(currentStorey, walker.position));
+        }
+        moving = true;
+      }
+    }
+    applyFirstPersonPose();
+    if (!moving) lastFirstPersonFrame = 0;
+    return moving;
+  };
+
+  const renderFrame = (time?: number): void => {
+    const now =
+      typeof time === "number" && Number.isFinite(time)
+        ? time
+        : performance.now();
+    advanceOrbit(now);
+    const firstPersonAnimating = advanceFirstPerson(now);
     const duration = durationFor(wallTransitionMs);
     if (wallsNeedUpdate) {
-      diorama.setWallHeights((id) => wallMotion.height(id, time, duration));
+      diorama.setWallHeights((id) => wallMotion.height(id, now, duration));
       renderer.shadowMap.needsUpdate = true;
-      wallsNeedUpdate = wallMotion.moving(time, duration);
+      wallsNeedUpdate = wallMotion.moving(now, duration);
     }
     renderer.render(scene, camera);
     framePending = false;
-    if (wallsNeedUpdate || orbit) requestFrame();
+    if (wallsNeedUpdate || orbit || firstPersonAnimating) requestFrame();
   };
 
   const requestFrame = (): void => {
@@ -457,17 +670,165 @@ export const createViewer3dRuntime = (
     orbit = null;
   });
 
+  const ensureOverlay = (): FirstPersonOverlay => {
+    if (walkerOverlay) return walkerOverlay;
+    walkerOverlay = createFirstPersonOverlay({
+      container,
+      onPositionChange(point) {
+        if (!firstPerson || !walker || !currentStorey) return;
+        walker.moveTo(interiorFloorPoint(currentStorey, point));
+        personGlide = null;
+        applyFirstPersonPose();
+        requestFrame();
+      },
+      onExit() {
+        exitFirstPerson();
+      },
+    });
+    return walkerOverlay;
+  };
+
+  const floorPointAtScreen = (
+    clientX: number,
+    clientY: number,
+  ): HorizontalPoint | null => {
+    if (!currentStorey) return null;
+    const rect =
+      typeof canvas.getBoundingClientRect === "function"
+        ? canvas.getBoundingClientRect()
+        : null;
+    if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+    pointerNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycaster.setFromCamera(pointerNdc, camera);
+    const point = floorPointFromRay(
+      raycaster.ray.origin,
+      raycaster.ray.direction,
+      0,
+    );
+    if (!point || !pointLiesOnStoreyFloor(currentStorey, point)) return null;
+    return point;
+  };
+
+  function enterFirstPerson(point?: HorizontalPoint): void {
+    if (firstPerson || !currentStorey) return;
+    const storey = currentStorey;
+    const placement = interiorFloorPoint(
+      storey,
+      point ?? defaultPersonPosition(storey),
+    );
+    orbitView = captureOrbitView();
+    firstPerson = true;
+    controls.enabled = false;
+    orbit = null;
+    personGlide = null;
+    lookDrag = null;
+    pressedWalkKeys.clear();
+    walker = FirstPersonWalker.at(
+      placement,
+      lookYawToward(placement, {
+        x: storey.framing.center.x,
+        z: storey.framing.center.z,
+      }),
+    );
+    const forcedWallMode = walkerWallModes.enter(wallMode);
+    if (wallMode !== forcedWallMode) {
+      wallMode = forcedWallMode;
+      refreshWallTargets(performance.now());
+    }
+    const overlay = ensureOverlay();
+    overlay.show(storey, walker.pose);
+    const pose = walker.pose;
+    firstPersonTransition = {
+      kind: "enter",
+      start: performance.now(),
+      duration: durationFor(orbitTransitionMs),
+      fromPosition: camera.position.clone(),
+      toPosition: new Vector3(pose.x, firstPersonEyeHeightCm, pose.z),
+      fromQuaternion: camera.quaternion.clone(),
+      toQuaternion: firstPersonQuaternionFor(pose),
+      fromFov: camera.fov,
+      toFov: firstPersonCameraFovDegrees,
+    };
+    requestFrame();
+    options.onFirstPersonChange?.(true, wallMode);
+  }
+
+  function exitFirstPerson(): void {
+    if (!firstPerson) return;
+    firstPerson = false;
+    pressedWalkKeys.clear();
+    personGlide = null;
+    lookDrag = null;
+    const restoredWallMode = walkerWallModes.exit();
+    if (wallMode !== restoredWallMode) {
+      wallMode = restoredWallMode;
+      refreshWallTargets(performance.now());
+    }
+    walkerOverlay?.hide();
+    const targetView = orbitView ?? captureOrbitView();
+    firstPersonTransition = {
+      kind: "exit",
+      start: performance.now(),
+      duration: durationFor(orbitTransitionMs),
+      fromPosition: camera.position.clone(),
+      toPosition: targetView.position.clone(),
+      fromQuaternion: camera.quaternion.clone(),
+      toQuaternion: targetView.quaternion.clone(),
+      fromFov: camera.fov,
+      toFov: cameraFovDegrees,
+    };
+    requestFrame();
+    options.onFirstPersonChange?.(false, wallMode);
+  }
+
+  const enterFirstPersonAtScreen = (
+    clientX: number,
+    clientY: number,
+  ): boolean => {
+    if (firstPerson) return false;
+    const point = floorPointAtScreen(clientX, clientY);
+    if (!point) return false;
+    enterFirstPerson(point);
+    return true;
+  };
+
   const setStorey = (storey: Storey3dScene): void => {
     orbit = null;
     currentStorey = storey;
     wallMotion.reset();
     diorama.rebuild(storey);
+    if (firstPerson) {
+      cameraView.setHomeView(false);
+      orbitView = captureOrbitView();
+      const placement = defaultPersonPosition(storey);
+      walker = FirstPersonWalker.at(
+        placement,
+        lookYawToward(placement, {
+          x: storey.framing.center.x,
+          z: storey.framing.center.z,
+        }),
+      );
+      firstPersonTransition = null;
+      personGlide = null;
+      lookDrag = null;
+      pressedWalkKeys.clear();
+      ensureOverlay().show(storey, walker.pose);
+      applyFirstPersonPose();
+      lastFirstPersonFrame = 0;
+      refreshWallTargets(performance.now(), true);
+      requestFrame();
+      return;
+    }
     cameraView.setHomeView();
     refreshWallTargets(performance.now(), true);
     requestFrame();
   };
 
   const setWallMode = (mode: WallMode): void => {
+    if (firstPerson) return;
     if (wallMode === mode) return;
     wallMode = mode;
     refreshWallTargets(performance.now());
@@ -481,6 +842,147 @@ export const createViewer3dRuntime = (
     requestFrame();
   };
 
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!firstPerson || firstPersonTransition || !walker) return;
+    const pointerEvent = event as PointerEvent;
+    if (typeof pointerEvent.button === "number" && pointerEvent.button !== 0)
+      return;
+    const clientX = isFiniteNumber(pointerEvent.clientX)
+      ? pointerEvent.clientX
+      : 0;
+    const clientY = isFiniteNumber(pointerEvent.clientY)
+      ? pointerEvent.clientY
+      : 0;
+    lookDrag = {
+      pointerId: isFiniteNumber(pointerEvent.pointerId)
+        ? pointerEvent.pointerId
+        : null,
+      lastX: clientX,
+      lastY: clientY,
+      startX: clientX,
+      startY: clientY,
+      moved: false,
+    };
+    personGlide = null;
+    if (
+      lookDrag.pointerId !== null &&
+      typeof canvas.setPointerCapture === "function"
+    ) {
+      try {
+        canvas.setPointerCapture(lookDrag.pointerId);
+      } catch {
+        // Pointer capture is an optional browser enhancement.
+      }
+    }
+    if (typeof pointerEvent.preventDefault === "function")
+      pointerEvent.preventDefault();
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (!firstPerson || !walker || !lookDrag) return;
+    const pointerEvent = event as PointerEvent;
+    if (
+      lookDrag.pointerId !== null &&
+      isFiniteNumber(pointerEvent.pointerId) &&
+      pointerEvent.pointerId !== lookDrag.pointerId
+    )
+      return;
+    const clientX = isFiniteNumber(pointerEvent.clientX)
+      ? pointerEvent.clientX
+      : lookDrag.lastX;
+    const clientY = isFiniteNumber(pointerEvent.clientY)
+      ? pointerEvent.clientY
+      : lookDrag.lastY;
+    const deltaX = clientX - lookDrag.lastX;
+    const deltaY = clientY - lookDrag.lastY;
+    lookDrag.lastX = clientX;
+    lookDrag.lastY = clientY;
+    if (
+      Math.hypot(clientX - lookDrag.startX, clientY - lookDrag.startY) >
+      lookClickSlopPx
+    ) {
+      lookDrag.moved = true;
+    }
+    walker.lookBy(
+      -deltaX * firstPersonLookSensitivity,
+      -deltaY * firstPersonLookSensitivity,
+    );
+    applyFirstPersonPose();
+    requestFrame();
+  });
+
+  const endLookDrag = (event: Event, allowFloorClick: boolean): void => {
+    if (!lookDrag) return;
+    const pointerEvent = event as PointerEvent;
+    if (
+      lookDrag.pointerId !== null &&
+      isFiniteNumber(pointerEvent.pointerId) &&
+      pointerEvent.pointerId !== lookDrag.pointerId
+    )
+      return;
+    const drag = lookDrag;
+    lookDrag = null;
+    if (
+      drag.pointerId !== null &&
+      typeof canvas.releasePointerCapture === "function"
+    ) {
+      try {
+        canvas.releasePointerCapture(drag.pointerId);
+      } catch {
+        // Pointer capture may already be released.
+      }
+    }
+    if (!allowFloorClick || drag.moved || !walker) return;
+    const clientX = isFiniteNumber(pointerEvent.clientX)
+      ? pointerEvent.clientX
+      : drag.lastX;
+    const clientY = isFiniteNumber(pointerEvent.clientY)
+      ? pointerEvent.clientY
+      : drag.lastY;
+    const point = floorPointAtScreen(clientX, clientY);
+    if (!point) return;
+    personGlide = {
+      from: walker.position,
+      to: point,
+      start: performance.now(),
+      duration: durationFor(personGlideMs),
+    };
+    requestFrame();
+  };
+  canvas.addEventListener("pointerup", (event) => endLookDrag(event, true));
+  canvas.addEventListener("pointercancel", (event) =>
+    endLookDrag(event, false),
+  );
+
+  window.addEventListener("keydown", (event) => {
+    if (!firstPerson) return;
+    const keyboardEvent = event as KeyboardEvent;
+    if (isEditableTarget(keyboardEvent.target)) return;
+    if (keyboardEvent.key === "Escape" || keyboardEvent.code === "Escape") {
+      if (typeof keyboardEvent.preventDefault === "function")
+        keyboardEvent.preventDefault();
+      exitFirstPerson();
+      return;
+    }
+    if (!isFirstPersonWalkKey(keyboardEvent.code)) return;
+    if (typeof keyboardEvent.preventDefault === "function")
+      keyboardEvent.preventDefault();
+    if (pressedWalkKeys.has(keyboardEvent.code)) return;
+    pressedWalkKeys.add(keyboardEvent.code);
+    personGlide = null;
+    if (!firstPersonTransition) requestFrame();
+  });
+  window.addEventListener("keyup", (event) => {
+    const keyboardEvent = event as KeyboardEvent;
+    if (!isFirstPersonWalkKey(keyboardEvent.code)) return;
+    if (pressedWalkKeys.delete(keyboardEvent.code) && firstPerson) {
+      requestFrame();
+    }
+  });
+  window.addEventListener("blur", () => {
+    pressedWalkKeys.clear();
+  });
+
   window.addEventListener("resize", cameraView.handleResize);
   if (typeof ResizeObserver !== "undefined") {
     const observer = new ResizeObserver(() => cameraView.handleResize());
@@ -492,6 +994,10 @@ export const createViewer3dRuntime = (
     setStorey,
     setWallMode,
     rotateQuarterTurn,
+    enterFirstPerson,
+    enterFirstPersonAtScreen,
+    exitFirstPerson,
+    isFirstPerson: () => firstPerson,
     setTheme(theme) {
       diorama.setTheme(theme);
       requestFrame();
