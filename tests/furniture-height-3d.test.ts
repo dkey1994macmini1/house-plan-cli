@@ -317,10 +317,10 @@ describe("kind and height based 3D furniture rendering", () => {
     const sofa = partsFor("sofa");
     const corner = partsFor("sofa_corner");
     expect(corner).not.toEqual(sofa);
-    expect(corner.some((part) => part.z > 0 && part.x > 0)).toBe(true);
+    expect(corner.some((part) => part.z > 0 && part.x < 0)).toBe(true);
     expect(
       corner.some(
-        (part) => part.finish === "upholstery" && part.z > 0 && part.x > 0,
+        (part) => part.finish === "upholstery" && part.z > 0 && part.x < 0,
       ),
     ).toBe(true);
     expect(topOf(corner)).toBeCloseTo(dimensions.height, 4);

@@ -73,56 +73,45 @@ const renderBed = (
   parts: FurniturePartSpec[],
 ): void => {
   const { width, depth } = object;
-  const longX = width >= depth;
-  const length = Math.max(width, depth);
-  const breadth = Math.min(width, depth);
-  const bedPart = (
-    finish: FurnitureFinish,
-    along: number,
-    partHeight: number,
-    across: number,
-    offset: number,
-    bottom: number,
-  ): void => {
-    add(parts, {
-      finish,
-      width: longX ? along : across,
-      height: partHeight,
-      depth: longX ? across : along,
-      x: longX ? offset : 0,
-      bottom,
-      z: longX ? 0 : offset,
-    });
-  };
   const frameHeight = height * 0.32;
   const mattressHeight = height * 0.42;
   const mattressTop = frameHeight + mattressHeight;
-  bedPart("timber", length, frameHeight, breadth, 0, 0);
-  bedPart(
-    "linen",
-    length * 0.94,
-    mattressHeight,
-    breadth * 0.94,
-    0,
-    frameHeight,
-  );
-  bedPart("timber", length * 0.045, height, breadth, -length * 0.4775, 0);
-  bedPart(
-    "accent",
-    length * 0.57,
-    height * 0.06,
-    breadth * 0.96,
-    length * 0.167,
-    mattressTop,
-  );
-  bedPart(
-    "ceramic",
-    length * 0.23,
-    height * 0.12,
-    breadth * 0.65,
-    -length * 0.32,
-    mattressTop,
-  );
+  add(parts, {
+    finish: "timber",
+    width,
+    height: frameHeight,
+    depth,
+  });
+  add(parts, {
+    finish: "linen",
+    width: width * 0.94,
+    height: mattressHeight,
+    depth: depth * 0.94,
+    bottom: frameHeight,
+  });
+  add(parts, {
+    finish: "timber",
+    width,
+    height,
+    depth: depth * 0.045,
+    z: -depth * 0.4775,
+  });
+  add(parts, {
+    finish: "accent",
+    width: width * 0.96,
+    height: height * 0.06,
+    depth: depth * 0.57,
+    bottom: mattressTop,
+    z: depth * 0.167,
+  });
+  add(parts, {
+    finish: "ceramic",
+    width: width * 0.65,
+    height: height * 0.12,
+    depth: depth * 0.23,
+    bottom: mattressTop,
+    z: -depth * 0.32,
+  });
 };
 
 const renderSeating = (
@@ -131,7 +120,6 @@ const renderSeating = (
   parts: FurniturePartSpec[],
 ): void => {
   const { width, depth } = object;
-  const longX = width >= depth;
   const thickness = Math.min(20, Math.min(width, depth) * 0.28);
   const baseHeight = height * 0.16;
   const seatHeight = height * 0.34;
@@ -151,24 +139,23 @@ const renderSeating = (
   });
   add(parts, {
     finish: "upholstery",
-    width: longX ? width : thickness,
+    width,
     height: height - seatTop,
-    depth: longX ? thickness : depth,
-    x: longX ? 0 : (width - thickness) / 2,
+    depth: thickness,
     bottom: seatTop,
-    z: longX ? -(depth - thickness) / 2 : 0,
+    z: -(depth - thickness) / 2,
   });
   const armThickness = thickness * 0.7;
   const armHeight = height * 0.25;
   for (const side of [-1, 1]) {
     add(parts, {
       finish: "upholstery",
-      width: longX ? armThickness : width - thickness,
+      width: armThickness,
       height: armHeight,
-      depth: longX ? depth - thickness : armThickness,
-      x: longX ? (side * (width - armThickness)) / 2 : -thickness / 2,
+      depth: depth - thickness,
+      x: (side * (width - armThickness)) / 2,
       bottom: seatTop,
-      z: longX ? thickness / 2 : (side * (depth - armThickness)) / 2,
+      z: thickness / 2,
     });
   }
 };
@@ -189,7 +176,7 @@ const renderCornerSeating = (
   const returnWidth = width * 0.4;
   const mainZ = -(depth - mainRunDepth) / 2;
   const returnZ = mainRunDepth / 2;
-  const returnX = (width - returnWidth) / 2;
+  const returnX = -(width - returnWidth) / 2;
   add(parts, {
     finish: "timber",
     width: width * 0.96,
@@ -235,7 +222,7 @@ const renderCornerSeating = (
     width: thickness,
     height: backHeight,
     depth: frontDepth,
-    x: (width - thickness) / 2,
+    x: -(width - thickness) / 2,
     bottom: seatTop,
     z: returnZ,
   });
@@ -297,54 +284,56 @@ const renderTable = (
   });
 };
 
+type ChairBack = Readonly<{ axis: "x" | "z"; side: -1 | 1 }>;
+
+type DiningChair = Readonly<{
+  width: number;
+  depth: number;
+  backHeight: number;
+  seatBottom: number;
+  seatThickness: number;
+  x: number;
+  z: number;
+  back: ChairBack;
+}>;
+
 const addDiningChair = (
-  dimensions: Readonly<{
-    length: number;
-    breadth: number;
-    height: number;
-    seatBottom: number;
-    seatThickness: number;
-  }>,
-  placement: Readonly<{
-    along: number;
-    across: number;
-    side: -1 | 1;
-  }>,
-  place: (
-    finish: FurnitureFinish,
-    partLength: number,
-    partHeight: number,
-    partAcross: number,
-    along: number,
-    bottom: number,
-    across: number,
-  ) => void,
+  parts: FurniturePartSpec[],
+  chair: DiningChair,
 ): void => {
-  const { length, breadth, height, seatBottom, seatThickness } = dimensions;
-  const { along, across, side } = placement;
-  const leg = Math.min(4, length * 0.16, breadth * 0.2);
-  for (const dx of [-length * 0.36, length * 0.36])
-    for (const dz of [-breadth * 0.34, breadth * 0.34])
-      place("frame", leg, seatBottom, leg, along + dx, 0, across + dz);
-  place(
-    "upholstery",
-    length,
-    seatThickness,
-    breadth,
-    along,
-    seatBottom,
-    across,
-  );
-  const backThickness = breadth * 0.22;
-  place(
-    "upholstery",
-    length * 0.92,
-    height * 0.42,
-    backThickness,
-    along,
-    seatBottom,
-    across + (side * (breadth - backThickness)) / 2,
-  );
+  const { width, depth, backHeight, seatBottom, seatThickness, x, z, back } =
+    chair;
+  const leg = Math.min(4, width * 0.16, depth * 0.2);
+  for (const dx of [-width * 0.36, width * 0.36])
+    for (const dz of [-depth * 0.34, depth * 0.34])
+      add(parts, {
+        finish: "frame",
+        width: leg,
+        height: seatBottom,
+        depth: leg,
+        x: x + dx,
+        z: z + dz,
+      });
+  add(parts, {
+    finish: "upholstery",
+    width,
+    height: seatThickness,
+    depth,
+    x,
+    bottom: seatBottom,
+    z,
+  });
+  const backAlongX = back.axis === "x";
+  const backThickness = (backAlongX ? width : depth) * 0.22;
+  add(parts, {
+    finish: "upholstery",
+    width: backAlongX ? backThickness : width * 0.92,
+    height: backHeight,
+    depth: backAlongX ? depth * 0.92 : backThickness,
+    x: backAlongX ? x + (back.side * (width - backThickness)) / 2 : x,
+    bottom: seatBottom,
+    z: backAlongX ? z : z + (back.side * (depth - backThickness)) / 2,
+  });
 };
 
 const renderDiningSet = (
@@ -353,56 +342,60 @@ const renderDiningSet = (
   parts: FurniturePartSpec[],
 ): void => {
   const { width, depth } = object;
-  const longX = width >= depth;
-  const length = Math.max(width, depth);
-  const breadth = Math.min(width, depth);
-  const place = (
-    finish: FurnitureFinish,
-    partLength: number,
-    partHeight: number,
-    partAcross: number,
-    along: number,
-    bottom: number,
-    across: number,
-  ): void => {
-    add(parts, {
-      finish,
-      width: longX ? partLength : partAcross,
-      height: partHeight,
-      depth: longX ? partAcross : partLength,
-      x: longX ? along : across,
-      bottom,
-      z: longX ? across : along,
-    });
-  };
-  const tableLength = length * 0.62;
-  const tableBreadth = breadth * 0.42;
+  const tableWidth = width * 0.56;
+  const tableDepth = depth * 0.76;
   const topThickness = Math.min(6, height * 0.2);
   const legHeight = height - topThickness;
-  const leg = Math.min(6, tableLength * 0.08, tableBreadth * 0.12);
-  for (const along of [-tableLength * 0.42, tableLength * 0.42])
-    for (const across of [-tableBreadth * 0.38, tableBreadth * 0.38])
-      place("frame", leg, legHeight, leg, along, 0, across);
-  place("timber", tableLength, topThickness, tableBreadth, 0, legHeight, 0);
-  const chairLength = tableLength * 0.34;
-  const chairBreadth = breadth * 0.16;
-  const chairGap = breadth * 0.02;
+  const leg = Math.min(6, tableWidth * 0.08, tableDepth * 0.12);
+  for (const x of [-tableWidth * 0.42, tableWidth * 0.42])
+    for (const z of [-tableDepth * 0.38, tableDepth * 0.38])
+      add(parts, {
+        finish: "frame",
+        width: leg,
+        height: legHeight,
+        depth: leg,
+        x,
+        z,
+      });
+  add(parts, {
+    finish: "timber",
+    width: tableWidth,
+    height: topThickness,
+    depth: tableDepth,
+    bottom: legHeight,
+  });
   const chairSeatBottom = height * 0.5;
   const chairSeatThickness = height * 0.07;
-  const chairAcross = tableBreadth / 2 + chairGap + chairBreadth / 2;
+  const chairBackHeight = height * 0.42;
+  const sideChairWidth = width * 0.14;
+  const sideChairDepth = tableDepth * 0.2;
+  const sideChairGap = width * 0.02;
   for (const side of [-1, 1] as const)
-    for (const along of [-tableLength * 0.25, tableLength * 0.25])
-      addDiningChair(
-        {
-          length: chairLength,
-          breadth: chairBreadth,
-          height,
-          seatBottom: chairSeatBottom,
-          seatThickness: chairSeatThickness,
-        },
-        { along, across: side * chairAcross, side },
-        place,
-      );
+    for (const row of [-0.3, 0, 0.3])
+      addDiningChair(parts, {
+        width: sideChairWidth,
+        depth: sideChairDepth,
+        backHeight: chairBackHeight,
+        seatBottom: chairSeatBottom,
+        seatThickness: chairSeatThickness,
+        x: side * (tableWidth / 2 + sideChairGap + sideChairWidth / 2),
+        z: tableDepth * row,
+        back: { axis: "x", side },
+      });
+  const endChairWidth = tableWidth * 0.42;
+  const endChairDepth = depth * 0.09;
+  const endChairGap = depth * 0.02;
+  for (const side of [-1, 1] as const)
+    addDiningChair(parts, {
+      width: endChairWidth,
+      depth: endChairDepth,
+      backHeight: chairBackHeight,
+      seatBottom: chairSeatBottom,
+      seatThickness: chairSeatThickness,
+      x: 0,
+      z: side * (tableDepth / 2 + endChairGap + endChairDepth / 2),
+      back: { axis: "z", side },
+    });
 };
 
 const addCounterBody = (

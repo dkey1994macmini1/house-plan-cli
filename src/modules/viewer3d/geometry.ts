@@ -6,3 +6,7 @@ export const horizontalAngleFromY = (
   to: HorizontalPoint,
 ): number =>
   Math.atan2(from.z * to.x - from.x * to.z, from.x * to.x + from.z * to.z);
+
+/** Three.js Y-axis rotation (radians) for an authored plan object rotation (degrees). */
+export const objectRotationYRadians = (rotationDegrees: number): number =>
+  (rotationDegrees * Math.PI) / 180;

@@ -21,7 +21,7 @@ import {
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { createDropMarker } from "./drop-marker.js";
 import { furnitureParts } from "./furniture.js";
-import { horizontalAngleFromY } from "./geometry.js";
+import { horizontalAngleFromY, objectRotationYRadians } from "./geometry.js";
 import type {
   AxisAlignedBox3d,
   DoorLeaf3d,
@@ -302,7 +302,7 @@ type Box = (
 const furnish = (group: Group, object: Object3d, box: Box): void => {
   const item = new Group();
   item.position.set(object.x, 0, object.z);
-  item.rotation.y = (object.rotation * Math.PI) / 180;
+  item.rotation.y = objectRotationYRadians(object.rotation);
   group.add(item);
   for (const part of furnitureParts(object)) {
     box(
@@ -320,8 +320,9 @@ const furnish = (group: Group, object: Object3d, box: Box): void => {
 };
 
 const stairTreads = (group: Group, stair: Stair3d, box: Box): void => {
-  const alongX = stair.width >= stair.depth;
-  const run = alongX ? stair.width : stair.depth;
+  // Plan stairs carry no authored run axis; 2D draws every stair with treads
+  // stacked along plan Y and "up" toward +Y, so 3D runs them along -Z.
+  const run = stair.depth;
   const count = Math.max(2, Math.min(22, Math.round(stair.riseCm / 17)));
   const tread = run / count;
   const rise = stair.riseCm / count;
@@ -332,12 +333,12 @@ const stairTreads = (group: Group, stair: Stair3d, box: Box): void => {
     box(
       group,
       i === count - 1 ? "frame" : "timber",
-      alongX ? tread : stair.width,
+      stair.width,
       rise + 4,
-      alongX ? stair.depth : tread,
-      stair.x + (alongX ? offset : stair.width / 2),
+      tread,
+      stair.x + stair.width / 2,
       top - (rise + 4) / 2,
-      stair.z + (alongX ? stair.depth / 2 : stair.depth - offset),
+      stair.z + stair.depth - offset,
       true,
     );
   }
