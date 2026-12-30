@@ -11,6 +11,7 @@ import {
 } from "./domain-objects.js";
 import { boundsOverlap, isGridCentimetre } from "./geometry.js";
 import type { Diagnostic, HousePlan, Named, Storey } from "./model.js";
+import { isValidIanaTimezone } from "./site.js";
 import {
   type ConnectingStairRun,
   connectingStairRuns,
@@ -677,6 +678,48 @@ const validateSites = (storey: Storey): readonly Diagnostic[] =>
         ],
   );
 
+const validatePlanSite = (plan: HousePlan): readonly Diagnostic[] => {
+  const site = plan.site;
+  if (!site) return [];
+  const orientationValid =
+    site.topAzimuthDeg === undefined ||
+    (Number.isFinite(site.topAzimuthDeg) &&
+      site.topAzimuthDeg >= 0 &&
+      site.topAzimuthDeg < 360);
+  const location = site.location;
+  const locationValid =
+    location === undefined ||
+    (Number.isFinite(location.lat) &&
+      location.lat >= -90 &&
+      location.lat <= 90 &&
+      Number.isFinite(location.lon) &&
+      location.lon >= -180 &&
+      location.lon <= 180 &&
+      (location.label === undefined || location.label.length > 0) &&
+      (location.timezone === undefined ||
+        isValidIanaTimezone(location.timezone)));
+  return [
+    ...(orientationValid
+      ? []
+      : [
+          error(
+            "SITE_INVALID_ORIENTATION",
+            "Plan site topAzimuthDeg must be a finite azimuth in [0, 360)",
+            { site: "orientation" },
+          ),
+        ]),
+    ...(locationValid
+      ? []
+      : [
+          error(
+            "SITE_INVALID_LOCATION",
+            "Plan site location requires valid latitude [-90, 90], longitude [-180, 180], non-empty label and IANA timezone",
+            { site: "location" },
+          ),
+        ]),
+  ];
+};
+
 export const validate = (plan: HousePlan): readonly Diagnostic[] => {
   const connectingRuns = connectingStairRuns(plan);
   const connectingStairIds = new Set(
@@ -687,6 +730,7 @@ export const validate = (plan: HousePlan): readonly Diagnostic[] => {
   );
   const levelById = new Map(plan.levels.map((level) => [level.id, level]));
   return [
+    ...validatePlanSite(plan),
     ...validateLevels(plan),
     ...plan.storeys.flatMap((storey) => {
       const levelWallHeightCm = levelById.get(storey.levelId)?.wallHeightCm;

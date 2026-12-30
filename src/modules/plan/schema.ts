@@ -3,6 +3,7 @@ import * as JSONSchema from "effect/JSONSchema";
 import * as Schema from "effect/Schema";
 import { OpeningConfiguration } from "./domain-objects.js";
 import type { HousePlan, Opening } from "./model.js";
+import { isValidIanaTimezone } from "./site.js";
 
 const isGridCentimetre = (value: number) => Number.isInteger(value * 10);
 
@@ -34,6 +35,70 @@ const Bounds = Schema.Struct({
   height: GridCentimetre.pipe(Schema.greaterThan(0)),
 });
 const Named = Schema.Struct({ name: Schema.String });
+const TopAzimuthDeg = Schema.Number.pipe(
+  Schema.filter((value) =>
+    Number.isFinite(value) && value >= 0 && value < 360
+      ? undefined
+      : "must be a finite azimuth in [0, 360)",
+  ),
+);
+const Latitude = Schema.Number.pipe(
+  Schema.filter((value) =>
+    Number.isFinite(value) && value >= -90 && value <= 90
+      ? undefined
+      : "must be a finite latitude in [-90, 90]",
+  ),
+);
+const Longitude = Schema.Number.pipe(
+  Schema.filter((value) =>
+    Number.isFinite(value) && value >= -180 && value <= 180
+      ? undefined
+      : "must be a finite longitude in [-180, 180]",
+  ),
+);
+const SiteLocationSchema = Schema.Struct({
+  lat: Latitude,
+  lon: Longitude,
+  label: Schema.optionalWith(Schema.String.pipe(Schema.minLength(1)), {
+    exact: true,
+  }),
+  timezone: Schema.optionalWith(
+    Schema.String.pipe(
+      Schema.filter((value) =>
+        isValidIanaTimezone(value)
+          ? undefined
+          : "must be a valid IANA timezone",
+      ),
+    ),
+    { exact: true },
+  ),
+});
+const PlanSiteSchema = Schema.Struct({
+  topAzimuthDeg: Schema.optionalWith(TopAzimuthDeg, { exact: true }),
+  location: Schema.optionalWith(SiteLocationSchema, { exact: true }),
+});
+const SiteOrientationOperation = Schema.Struct({
+  kind: Schema.Literal("site.orientation.set"),
+  topAzimuthDeg: TopAzimuthDeg,
+});
+const SiteLocationOperation = Schema.Struct({
+  kind: Schema.Literal("site.location.set"),
+  lat: Latitude,
+  lon: Longitude,
+  label: Schema.optionalWith(Schema.String.pipe(Schema.minLength(1)), {
+    exact: true,
+  }),
+  timezone: Schema.optionalWith(
+    Schema.String.pipe(
+      Schema.filter((value) =>
+        isValidIanaTimezone(value)
+          ? undefined
+          : "must be a valid IANA timezone",
+      ),
+    ),
+    { exact: true },
+  ),
+});
 
 const LevelOperation = Schema.Struct({
   kind: Schema.Literal("level.upsert"),
@@ -224,6 +289,8 @@ export const OperationSchema = Schema.Union(
   OpeningOperation,
   ObjectOperation,
   SiteOperation,
+  SiteOrientationOperation,
+  SiteLocationOperation,
   StairOperation,
   VoidOperation,
   AnnotationOperation,
@@ -413,6 +480,7 @@ export const HousePlanSchema = Schema.Struct({
   revision: Schema.Number.pipe(Schema.int(), Schema.greaterThanOrEqualTo(0)),
   levels: Schema.Array(PersistedLevel),
   storeys: Schema.Array(PersistedStorey),
+  site: Schema.optionalWith(PlanSiteSchema, { exact: true }),
 });
 
 export const decodeHousePlan = (input: unknown): HousePlan => {

@@ -156,3 +156,15 @@ export const deriveSolidWallPieces = (
       ? []
       : solidWallPiecesFor(wall, segment.value, openings, levelWallHeightCm);
   });
+
+/** Full wall plan footprints ignoring opening splits, used to close the roof-shadow caster. */
+export const deriveWallFootprints = (
+  walls: readonly Wall[],
+): readonly PlanRect[] =>
+  walls.flatMap((wall) => {
+    const segment = solidWallSegment(wall);
+    if (Option.isNone(segment)) return [];
+    const lengthCm = segment.value.lengthCm;
+    if (!Number.isFinite(lengthCm) || lengthCm <= 0) return [];
+    return [wallPlanRect(wall, 0, lengthCm, wall.thickness)];
+  });

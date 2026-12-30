@@ -16,7 +16,11 @@ import {
   evaluateExteriorCutaway,
   exteriorCutawayStubHeightCm,
 } from "./cutaway.js";
-import { createDiorama, type Viewer3dTheme } from "./diorama.js";
+import {
+  createDiorama,
+  type DioramaLightingMode,
+  type Viewer3dTheme,
+} from "./diorama.js";
 import {
   defaultPersonPosition,
   type FirstPersonPose,
@@ -41,6 +45,7 @@ import type {
   CutawayState,
   HorizontalPoint,
   Storey3dScene,
+  Vec3,
   WallMode,
 } from "./model.js";
 
@@ -50,6 +55,7 @@ export type Viewer3dRuntimeOptions = Readonly<{
   container: HTMLElement;
   onZoomChange?: (zoomPercent: number) => void;
   onFirstPersonChange?: (active: boolean, wallMode: WallMode) => void;
+  onCompassHeadingChange?: (northRotationDeg: number) => void;
 }>;
 
 export type Viewer3dRuntime = Readonly<{
@@ -67,6 +73,13 @@ export type Viewer3dRuntime = Readonly<{
   isFirstPerson: () => boolean;
   setOpeningsClosed: (closed: boolean) => void;
   areOpeningsClosed: () => boolean;
+  setLightingMode: (mode: DioramaLightingMode) => void;
+  setSolarLighting: (input: {
+    readonly sunDirection: Vec3;
+    readonly elevationDeg: number;
+  }) => void;
+  setRoofShadowEnabled: (enabled: boolean) => void;
+  setSiteOrientation: (topAzimuthDeg: number) => void;
 }>;
 
 type CameraViewController = Readonly<{
@@ -498,6 +511,10 @@ export const createViewer3dRuntime = (
   let dropPreviewShown = false;
   let openingsClosed = false;
   let refreshOrbitZoomReadout = (): void => {};
+  let topAzimuthDeg = 0;
+  let lastCompassHeadingDeg = Number.NaN;
+  const compassForward = new Vector3();
+  const compassRight = new Vector3();
   const walkerWallModes = new FirstPersonWallModeMemory();
   const pressedWalkKeys = new Set<string>();
 
@@ -657,6 +674,35 @@ export const createViewer3dRuntime = (
     return moving;
   };
 
+  const updateCompassHeading = (): void => {
+    if (!options.onCompassHeadingChange) return;
+    camera.getWorldDirection(compassForward);
+    compassForward.y = 0;
+    if (compassForward.lengthSq() < 1e-6) return;
+    compassForward.normalize();
+    compassRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    compassRight.y = 0;
+    if (compassRight.lengthSq() < 1e-6) {
+      compassRight.set(-compassForward.z, 0, compassForward.x);
+    }
+    compassRight.normalize();
+    const topRadians = (topAzimuthDeg * Math.PI) / 180;
+    const northX = -Math.sin(topRadians);
+    const northZ = -Math.cos(topRadians);
+    const rightDot = northX * compassRight.x + northZ * compassRight.z;
+    const upDot = northX * compassForward.x + northZ * compassForward.z;
+    if (Math.abs(rightDot) < 1e-9 && Math.abs(upDot) < 1e-9) return;
+    let angle = (Math.atan2(rightDot, upDot) * 180) / Math.PI;
+    angle = ((angle % 360) + 360) % 360;
+    if (
+      !Number.isFinite(lastCompassHeadingDeg) ||
+      Math.abs(angle - lastCompassHeadingDeg) > 0.1
+    ) {
+      lastCompassHeadingDeg = angle;
+      options.onCompassHeadingChange?.(angle);
+    }
+  };
+
   const renderFrame = (time?: number): void => {
     const now =
       typeof time === "number" && Number.isFinite(time)
@@ -672,6 +718,7 @@ export const createViewer3dRuntime = (
       wallsNeedUpdate = wallMotion.moving(now, duration);
     }
     if (wallsChanged || openings.changed) renderer.shadowMap.needsUpdate = true;
+    updateCompassHeading();
     renderer.render(scene, camera);
     framePending = false;
     if (wallsNeedUpdate || orbit || firstPersonAnimating || openings.animating)
@@ -1111,6 +1158,27 @@ export const createViewer3dRuntime = (
     isFirstPerson: () => firstPerson,
     setOpeningsClosed,
     areOpeningsClosed: () => openingsClosed,
+    setLightingMode(mode) {
+      diorama.setLightingMode(mode);
+      renderer.shadowMap.needsUpdate = true;
+      requestFrame();
+    },
+    setSolarLighting(input) {
+      diorama.setSolarLighting(input);
+      renderer.shadowMap.needsUpdate = true;
+      requestFrame();
+    },
+    setRoofShadowEnabled(enabled) {
+      diorama.setRoofShadowEnabled(enabled);
+      renderer.shadowMap.needsUpdate = true;
+      requestFrame();
+    },
+    setSiteOrientation(degrees) {
+      if (!Number.isFinite(degrees)) return;
+      topAzimuthDeg = degrees;
+      lastCompassHeadingDeg = Number.NaN;
+      requestFrame();
+    },
     setTheme(theme) {
       diorama.setTheme(theme);
       requestFrame();

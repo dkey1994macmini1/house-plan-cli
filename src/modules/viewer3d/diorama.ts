@@ -1,7 +1,7 @@
 import {
   BoxGeometry,
   CanvasTexture,
-  type Color,
+  Color,
   DirectionalLight,
   EdgesGeometry,
   Group,
@@ -32,6 +32,7 @@ import type {
   RoomLabel3d,
   Stair3d,
   Storey3dScene,
+  Vec3,
 } from "./model.js";
 
 export type Viewer3dTheme = "light" | "dark";
@@ -206,16 +207,17 @@ const createLighting = (scene: Scene): Lighting => {
   return { sky, sun };
 };
 
-const positionSun = (
+const positionSunAlong = (
   sun: DirectionalLight,
   framing: Storey3dScene["framing"],
+  direction: Vector3,
 ): void => {
   const { center, radiusCm } = framing;
   const radius = Math.max(100, radiusCm);
   sun.target.position.set(center.x, 0, center.z);
   sun.position
     .copy(sun.target.position)
-    .addScaledVector(sunDirection, radius * 2.6);
+    .addScaledVector(direction, radius * 2.6);
   const extent = radius * 1.38;
   const camera = sun.shadow.camera;
   camera.left = camera.bottom = -extent;
@@ -225,7 +227,76 @@ const positionSun = (
   camera.updateProjectionMatrix();
 };
 
-const sunDirection = new Vector3(0.52, 0.78, 0.46).normalize();
+const studioSunDirection = new Vector3(0.52, 0.78, 0.46).normalize();
+
+export type DioramaLightingMode = "studio" | "sun";
+
+type LightKeyframe = Readonly<{
+  sunColor: number;
+  sunIntensity: number;
+  skyColor: number;
+  groundColor: number;
+  ambient: number;
+}>;
+
+const nightLight: LightKeyframe = {
+  sunColor: 0x9fb6d9,
+  sunIntensity: 0.5,
+  skyColor: 0x7387ab,
+  groundColor: 0x5f5966,
+  ambient: 1.2,
+};
+const lowSunLight: LightKeyframe = {
+  sunColor: 0xffb067,
+  sunIntensity: 1.6,
+  skyColor: 0xf2c9a6,
+  groundColor: 0x9a8c82,
+  ambient: 1.3,
+};
+const midSunLight: LightKeyframe = {
+  sunColor: 0xffd9a3,
+  sunIntensity: 2.15,
+  skyColor: 0xe3d7c8,
+  groundColor: 0xaca090,
+  ambient: 1.55,
+};
+const daySunLight: LightKeyframe = {
+  sunColor: 0xfff4e2,
+  sunIntensity: 2.6,
+  skyColor: 0xd7e6ff,
+  groundColor: 0xb8a590,
+  ambient: 1.8,
+};
+
+const clampUnit = (value: number): number => Math.max(0, Math.min(1, value));
+
+const blendLight = (
+  from: LightKeyframe,
+  to: LightKeyframe,
+  amount: number,
+): LightKeyframe => {
+  const t = clampUnit(amount);
+  const mixColor = (left: number, right: number): number =>
+    new Color(left).lerp(new Color(right), t).getHex();
+  return {
+    sunColor: mixColor(from.sunColor, to.sunColor),
+    sunIntensity: from.sunIntensity + (to.sunIntensity - from.sunIntensity) * t,
+    skyColor: mixColor(from.skyColor, to.skyColor),
+    groundColor: mixColor(from.groundColor, to.groundColor),
+    ambient: from.ambient + (to.ambient - from.ambient) * t,
+  };
+};
+
+/** Smooth sun lighting keyframes for a given solar elevation in degrees. */
+const lightKeyframeForElevation = (elevationDeg: number): LightKeyframe => {
+  if (elevationDeg < 0)
+    return blendLight(nightLight, lowSunLight, (elevationDeg + 12) / 12);
+  if (elevationDeg < 10)
+    return blendLight(lowSunLight, midSunLight, elevationDeg / 10);
+  if (elevationDeg < 22)
+    return blendLight(midSunLight, daySunLight, (elevationDeg - 10) / 12);
+  return daySunLight;
+};
 
 type Label = Readonly<{
   mesh: Mesh<PlaneGeometry, MeshBasicMaterial>;
@@ -386,7 +457,18 @@ export const createDiorama = (
   const cuts: CutEntry[] = [];
   const shadow = new ShadowMaterial({ color: 0x513a37, opacity: 0.18 });
   const shadowPlane = new PlaneGeometry(1, 1);
+  const roofShadowMaterial = new MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: false,
+  });
+  let roofShadowMesh: Mesh | null = null;
   let palette: Palette = palettes.light;
+  let currentTheme: Viewer3dTheme = "light";
+  let currentFraming: Storey3dScene["framing"] | null = null;
+  let lightingMode: DioramaLightingMode = "studio";
+  let solarDirection: Vec3 = { x: 0.2, y: 0.9, z: 0.35 };
+  let solarElevationDeg = 45;
+  let roofShadowEnabled = true;
   let openingsClosed = false;
   let openingsProgress = 0;
   let openingsMotion: OpeningMotion | null = null;
@@ -579,9 +661,100 @@ export const createDiorama = (
     group.add(contactShadow);
   };
 
+  const roofShadowIsActive = (): boolean =>
+    lightingMode === "sun" && roofShadowEnabled;
+
+  const updateRoofShadowVisibility = (): void => {
+    if (!roofShadowMesh) return;
+    const active = roofShadowIsActive();
+    roofShadowMesh.visible = active;
+    roofShadowMesh.castShadow = active;
+  };
+
+  const lightingDirectionForCurrentMode = (): Vector3 => {
+    if (lightingMode === "studio") return studioSunDirection;
+    const vector = new Vector3(
+      solarDirection.x,
+      solarDirection.y,
+      solarDirection.z,
+    );
+    if (vector.lengthSq() < 1e-6)
+      return new Vector3(0.2, 0.9, 0.35).normalize();
+    vector.normalize();
+    const horizontalLength = Math.hypot(vector.x, vector.z);
+    const horizontalX =
+      horizontalLength > 1e-6 ? vector.x / horizontalLength : 0.2;
+    const horizontalZ =
+      horizontalLength > 1e-6 ? vector.z / horizontalLength : 0.35;
+    if (solarElevationDeg < 0) {
+      // Moonlight/twilight direction: keep the same azimuth, gently above the horizon.
+      return new Vector3(horizontalX, 0.75, horizontalZ).normalize();
+    }
+    if (vector.y < 0.14)
+      return new Vector3(horizontalX, 0.14, horizontalZ).normalize();
+    return vector;
+  };
+
+  const applySunBackground = (elevationDeg: number): void => {
+    const base = new Color(palette.background);
+    const dayTint = new Color(currentTheme === "dark" ? 0x2b3648 : 0xe6eef7);
+    const lowTint = new Color(currentTheme === "dark" ? 0x3a2e2a : 0xf7dfc4);
+    const nightTint = new Color(currentTheme === "dark" ? 0x111622 : 0x2c3548);
+    const dayAmount = currentTheme === "dark" ? 0.4 : 0.5;
+    const lowAmount = currentTheme === "dark" ? 0.45 : 0.55;
+    const nightAmount = currentTheme === "dark" ? 0.6 : 0.55;
+    if (elevationDeg < 0) {
+      const t = clampUnit((elevationDeg + 12) / 12);
+      const nightColor = base.clone().lerp(nightTint, nightAmount);
+      const lowColor = base.clone().lerp(lowTint, lowAmount);
+      background.copy(nightColor).lerp(lowColor, t);
+      return;
+    }
+    const lowColor = base.clone().lerp(lowTint, lowAmount);
+    const dayColor = base.clone().lerp(dayTint, dayAmount);
+    if (elevationDeg < 10) {
+      background.copy(lowColor).lerp(dayColor, elevationDeg / 10);
+      return;
+    }
+    background
+      .copy(lowColor)
+      .lerp(dayColor, clampUnit((elevationDeg - 10) / 12));
+  };
+
+  const applyLighting = (): void => {
+    if (lightingMode === "studio") {
+      background.setHex(palette.background);
+      lighting.sky.color.setHex(palette.sky);
+      lighting.sky.groundColor.setHex(palette.ground);
+      lighting.sky.intensity = palette.ambient;
+      lighting.sun.color.setHex(palette.sun);
+      lighting.sun.intensity = palette.sunlight;
+    } else {
+      const keyframe = lightKeyframeForElevation(solarElevationDeg);
+      const themeBoost = currentTheme === "dark" ? 0.15 : 0;
+      lighting.sky.color.setHex(keyframe.skyColor);
+      lighting.sky.groundColor.setHex(keyframe.groundColor);
+      lighting.sky.intensity = keyframe.ambient + themeBoost;
+      lighting.sun.color.setHex(keyframe.sunColor);
+      lighting.sun.intensity = keyframe.sunIntensity;
+      applySunBackground(solarElevationDeg);
+    }
+    if (currentFraming)
+      positionSunAlong(
+        lighting.sun,
+        currentFraming,
+        lightingDirectionForCurrentMode(),
+      );
+    updateRoofShadowVisibility();
+  };
+
   const rebuild = (storey: Storey3dScene): void => {
     dropMarker.hide();
     group.clear();
+    if (roofShadowMesh) {
+      roofShadowMesh.geometry.dispose();
+      roofShadowMesh = null;
+    }
     cuts.length = 0;
     openingAnimators.length = 0;
     openingsMotion = null;
@@ -591,8 +764,12 @@ export const createDiorama = (
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
-    if (!storey.hasGeometry) return;
-    positionSun(lighting.sun, storey.framing);
+    if (!storey.hasGeometry) {
+      currentFraming = storey.framing;
+      applyLighting();
+      return;
+    }
+    currentFraming = storey.framing;
     addBase(storey);
     addFloors(storey.floors);
     for (const wall of storey.wallPieces)
@@ -638,24 +815,41 @@ export const createDiorama = (
       labels.push(label);
       group.add(label.mesh);
     }
+    const roofPanels = storey.roofShadow ?? [];
+    if (roofPanels.length > 0) {
+      const geometries = roofPanels.map((panel) => {
+        const geometry = new BoxGeometry(panel.width, 2, panel.depth);
+        geometry.translate(
+          panel.x + panel.width / 2,
+          panel.y,
+          panel.z + panel.depth / 2,
+        );
+        return geometry;
+      });
+      const merged = mergeGeometries(geometries);
+      for (const geometry of geometries) geometry.dispose();
+      if (merged) {
+        roofShadowMesh = new Mesh(merged, roofShadowMaterial);
+        roofShadowMesh.name = "roof-shadow-caster";
+        roofShadowMesh.receiveShadow = false;
+        group.add(roofShadowMesh);
+      }
+    }
     openingsProgress = openingsClosed ? 1 : 0;
     applyOpeningsProgress(openingsProgress);
+    applyLighting();
   };
 
   const setTheme = (theme: Viewer3dTheme): void => {
+    currentTheme = theme;
     palette = palettes[theme];
     dropMarker.setTheme(theme);
-    background.setHex(palette.background);
     for (const [finish, material] of materials)
       material.color.setHex(palette[finish]);
     cap.color.setHex(palette.cap);
     ink.color.setHex(palette.ink);
     ink.opacity = palette.inkOpacity;
-    lighting.sky.color.setHex(palette.sky);
-    lighting.sky.groundColor.setHex(palette.ground);
-    lighting.sky.intensity = palette.ambient;
-    lighting.sun.color.setHex(palette.sun);
-    lighting.sun.intensity = palette.sunlight;
+    applyLighting();
     for (const label of labels) drawLabel(label, palette);
   };
 
@@ -726,6 +920,23 @@ export const createDiorama = (
     orientLabels,
     setOpeningsClosed,
     advanceOpenings,
+    setLightingMode: (mode: DioramaLightingMode): void => {
+      lightingMode = mode;
+      applyLighting();
+    },
+    setSolarLighting: (input: {
+      readonly sunDirection: Vec3;
+      readonly elevationDeg: number;
+    }): void => {
+      solarDirection = input.sunDirection;
+      solarElevationDeg = input.elevationDeg;
+      if (lightingMode === "sun") applyLighting();
+    },
+    setRoofShadowEnabled: (enabled: boolean): void => {
+      roofShadowEnabled = enabled;
+      updateRoofShadowVisibility();
+    },
+    isRoofShadowEnabled: (): boolean => roofShadowEnabled,
     setDropPreview: (point: HorizontalPoint | null): void => {
       if (point === null) dropMarker.hide();
       else dropMarker.show(point);

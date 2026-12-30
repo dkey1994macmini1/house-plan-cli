@@ -1,4 +1,4 @@
-import { Mesh, Vector3 } from "three";
+import { DirectionalLight, Mesh, type MeshBasicMaterial, Vector3 } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolvePlan } from "../src/modules/plan/index.js";
 import { createViewer3dRuntime } from "../src/modules/viewer3d/browser-controller.js";
@@ -1475,5 +1475,98 @@ describe("3D first-person runtime", () => {
     expect(
       closedMeshes.some((mesh) => !mesh.visible || mesh.scale.y <= 22.5),
     ).toBe(true);
+  });
+});
+
+describe("3D viewer sun lighting, roof shadow and compass", () => {
+  it("switches Studio and Sun lighting, moves the sun and toggles the invisible roof shadow caster", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+
+    const roof = sceneObjectsNamed("roof-shadow-caster")[0] as Mesh | undefined;
+    if (!roof) throw new Error("Expected roof shadow caster mesh");
+    const roofMaterial = roof.material as MeshBasicMaterial;
+    expect(roofMaterial.colorWrite).toBe(false);
+    expect(roofMaterial.depthWrite).toBe(false);
+    expect(roof.receiveShadow).toBe(false);
+    expect(roof.visible).toBe(false);
+    expect(roof.castShadow).toBe(false);
+
+    let directional: DirectionalLight | null = null;
+    runtimeHarness.scene?.traverse((object) => {
+      if (object instanceof DirectionalLight) directional = object;
+    });
+    if (!directional) throw new Error("Expected directional light");
+    const sunLight = directional as DirectionalLight;
+    const studioPosition = sunLight.position.clone();
+    const studioIntensity = sunLight.intensity;
+
+    runtime.setLightingMode("sun");
+    runtime.setSolarLighting({
+      sunDirection: { x: 0.6, y: 0.5, z: 0.2 },
+      elevationDeg: 30,
+    });
+    flushFrame(16);
+    expect(roof.visible).toBe(true);
+    expect(roof.castShadow).toBe(true);
+    const length = Math.hypot(0.6, 0.5, 0.2);
+    const direction = sunLight.position
+      .clone()
+      .sub(sunLight.target.position)
+      .normalize();
+    expect(direction.x).toBeCloseTo(0.6 / length, 4);
+    expect(direction.y).toBeCloseTo(0.5 / length, 4);
+    expect(direction.z).toBeCloseTo(0.2 / length, 4);
+    const dayIntensity = sunLight.intensity;
+    expect(dayIntensity).toBeGreaterThan(1.5);
+
+    runtime.setRoofShadowEnabled(false);
+    flushFrame(16);
+    expect(roof.visible).toBe(false);
+    expect(roof.castShadow).toBe(false);
+
+    runtime.setRoofShadowEnabled(true);
+    flushFrame(16);
+    expect(roof.visible).toBe(true);
+    expect(roof.castShadow).toBe(true);
+
+    runtime.setSolarLighting({
+      sunDirection: { x: 0.6, y: -0.2, z: 0.2 },
+      elevationDeg: -10,
+    });
+    flushFrame(16);
+    expect(sunLight.intensity).toBeLessThan(dayIntensity);
+    expect(sunLight.intensity).toBeGreaterThan(0.1);
+    expect(sunLight.position.y).toBeGreaterThan(sunLight.target.position.y);
+
+    runtime.setLightingMode("studio");
+    flushFrame(16);
+    expect(roof.visible).toBe(false);
+    expect(roof.castShadow).toBe(false);
+    expect(sunLight.intensity).toBeCloseTo(studioIntensity, 5);
+    expect(sunLight.position.distanceTo(studioPosition)).toBeLessThan(1e-3);
+  });
+
+  it("publishes live compass heading from camera yaw and topAzimuthDeg", () => {
+    const container = setupDom();
+    const headings: number[] = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onCompassHeadingChange: (angle) => headings.push(angle),
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    expect(headings.length).toBeGreaterThan(0);
+    expect(headings.at(-1) ?? Number.NaN).toBeCloseTo(45, 1);
+
+    headings.length = 0;
+    runtime.setSiteOrientation(90);
+    flushFrame(16);
+    expect(headings.length).toBeGreaterThan(0);
+    expect(headings.at(-1) ?? Number.NaN).toBeCloseTo(315, 1);
   });
 });
