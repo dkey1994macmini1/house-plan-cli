@@ -65,7 +65,6 @@ export class OpeningVerticalGeometry {
   }
 }
 
-/** Domain object: owns door/window variant rules such as hinged swing and explicit glazing. */
 export class OpeningConfiguration {
   constructor(
     readonly value: Readonly<

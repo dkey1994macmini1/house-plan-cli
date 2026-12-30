@@ -52,14 +52,7 @@ const maxPolarAngleRadians = (84 * Math.PI) / 180;
 const finitePositive = (value: number): boolean =>
   Number.isFinite(value) && value > 0;
 
-const framingRadiusOf = (storey: Storey3dScene | null): number => {
-  const radius = storey?.framing.radiusCm;
-  return radius !== undefined && finitePositive(radius)
-    ? radius
-    : fallbackFramingRadiusCm;
-};
-
-const framingCenterOf = (storey: Storey3dScene | null): Vector3 => {
+const framingTargetOf = (storey: Storey3dScene | null): Vector3 => {
   const center = storey?.framing.center;
   if (
     center !== undefined &&
@@ -74,6 +67,37 @@ const framingCenterOf = (storey: Storey3dScene | null): Vector3 => {
     fallbackFramingCenter.y,
     fallbackFramingCenter.z,
   );
+};
+
+const framingCorners = (
+  framing: Storey3dScene["framing"],
+): readonly Vector3[] => {
+  const { min, max } = framing;
+  return [min.x, max.x].flatMap((x) =>
+    [min.y, max.y].flatMap((y) =>
+      [min.z, max.z].map((z) => new Vector3(x, y, z)),
+    ),
+  );
+};
+
+const framingRadiusOf = (
+  storey: Storey3dScene | null,
+  target: Vector3,
+): number => {
+  const framing = storey?.framing;
+  if (framing === undefined) return fallbackFramingRadiusCm;
+  const corners = framingCorners(framing);
+  const cornersFinite = corners.every(
+    (corner) =>
+      Number.isFinite(corner.x) &&
+      Number.isFinite(corner.y) &&
+      Number.isFinite(corner.z),
+  );
+  if (!cornersFinite) return fallbackFramingRadiusCm;
+  const radius = Math.max(
+    ...corners.map((corner) => corner.distanceTo(target)),
+  );
+  return finitePositive(radius) ? radius : fallbackFramingRadiusCm;
 };
 
 const defaultViewDirection = (): Vector3 => {
@@ -275,8 +299,8 @@ const createCameraViewController = (
   const setHomeView = (): void => {
     resize();
     const storey = getStorey();
-    const radius = framingRadiusOf(storey);
-    const target = framingCenterOf(storey);
+    const target = framingTargetOf(storey);
+    const radius = framingRadiusOf(storey, target);
     const distance = fitDistance(radius, camera.aspect);
     homeDistance = distance;
     controls.minDistance = Math.max(20, radius * 0.15);
@@ -313,7 +337,10 @@ const createCameraViewController = (
 
   const handleResize = (): void => {
     resize();
-    homeDistance = fitDistance(framingRadiusOf(getStorey()), camera.aspect);
+    const storey = getStorey();
+    const target = framingTargetOf(storey);
+    const radius = framingRadiusOf(storey, target);
+    homeDistance = fitDistance(radius, camera.aspect);
     renderFrame();
     notifyZoom(true);
   };

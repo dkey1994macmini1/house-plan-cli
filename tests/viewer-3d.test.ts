@@ -1013,6 +1013,34 @@ describe("3D scene derivation", () => {
     });
   });
 
+  it("uses canonical aligned stair pairs for the preview rise", async () => {
+    const resolved = await referencePlan();
+    const upperLevel = resolved.levels.find((level) => level.name === "upper");
+    const misaligned: ResolvedPlan = {
+      ...resolved,
+      storeys: resolved.storeys.map((storey) =>
+        storey.levelId === upperLevel?.id
+          ? {
+              ...storey,
+              stairs: storey.stairs.map((stair) => ({
+                ...stair,
+                bounds: { ...stair.bounds, x: stair.bounds.x + 10 },
+              })),
+            }
+          : storey,
+      ),
+    };
+    const scene = buildPlan3dScene(misaligned);
+    expect(storey3d(scene, "ground").stairs[0]).toMatchObject({
+      direction: "up",
+      riseCm: 270,
+    });
+    expect(storey3d(scene, "upper").stairs[0]).toMatchObject({
+      direction: "down",
+      riseCm: 270,
+    });
+  });
+
   it("is deterministic, JSON-serializable, and skips degenerate walls safely", async () => {
     const resolved = await referencePlan();
     const first = buildPlan3dScene(resolved);
@@ -1477,6 +1505,45 @@ describe("overhead and glazed door derivation", () => {
     }
     expect(lites[1]?.min.x).toBeGreaterThan(lites[0]?.max.x ?? Infinity);
     expect(lites[2]?.min.x).toBeGreaterThan(lites[1]?.max.x ?? Infinity);
+  });
+
+  it("splits narrow glazed overhead lites along the opening span rather than across wall thickness", () => {
+    const resolved = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 600, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "narrow-glazed-overhead",
+          wall: "shell-south",
+          type: "door",
+          variant: "overhead",
+          offset: 100,
+          width: 2,
+          glazed: true,
+        },
+      },
+    ]);
+    const ground = storey3d(buildPlan3dScene(resolved), "ground");
+    const leaf = doorByName(ground, "narrow-glazed-overhead").leaves[0];
+    if (!leaf) throw new Error("Expected an overhead door leaf");
+    expect(leaf.bounds).toMatchObject({
+      min: { x: 100, y: 0, z: -2 },
+      max: { x: 102, y: 210, z: 2 },
+    });
+    const lites = [...leaf.glass].toSorted(
+      (left, right) => left.min.x - right.min.x,
+    );
+    expect(lites).toHaveLength(3);
+    for (const [index, lite] of lites.entries()) {
+      const previous = lites[index - 1];
+      if (previous) expect(lite.min.x).toBeGreaterThan(previous.max.x);
+      expect(lite.min.x).toBeGreaterThanOrEqual(leaf.bounds.min.x);
+      expect(lite.max.x).toBeLessThanOrEqual(leaf.bounds.max.x);
+      expect(lite.min.z).toBeGreaterThan(leaf.bounds.min.z);
+      expect(lite.max.z).toBeLessThan(leaf.bounds.max.z);
+    }
   });
 
   it("renders solid and glazed sliding doors with the same leaf geometry but framed glass panes when glazed", () => {

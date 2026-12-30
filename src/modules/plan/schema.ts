@@ -2,7 +2,7 @@ import * as Either from "effect/Either";
 import * as JSONSchema from "effect/JSONSchema";
 import * as Schema from "effect/Schema";
 import { OpeningConfiguration } from "./domain-objects.js";
-import type { HousePlan } from "./model.js";
+import type { HousePlan, Opening } from "./model.js";
 
 const isGridCentimetre = (value: number) => Number.isInteger(value * 10);
 
@@ -92,12 +92,12 @@ const OpeningEntityFields = Schema.Struct({
   heightCm: OptionalPositiveHeightCm,
   sillHeightCm: OptionalSillHeightCm,
 });
-const openingRejectsWindowGlazed = (opening: {
-  readonly type: "door" | "window";
-  readonly name: string;
-  readonly glazed?: boolean;
-}): string | undefined =>
-  opening.type === "window" && opening.glazed !== undefined
+const openingRejectsWindowGlazed = (
+  opening: Readonly<
+    Pick<Opening, "type" | "variant" | "hinge" | "swing" | "glazed">
+  > & { readonly name: string },
+): string | undefined =>
+  new OpeningConfiguration(opening).isWindowWithGlazedFlag
     ? `Window '${opening.name}' cannot set glazed; windows are inherently glazed`
     : undefined;
 const OpeningOperation = Schema.Struct({

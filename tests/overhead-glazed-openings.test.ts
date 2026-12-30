@@ -132,27 +132,45 @@ const planWithOpenings = (): HousePlan =>
     },
   ]);
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const propertyRecord = (
+  value: unknown,
+  key: string,
+): Record<string, unknown> | undefined => {
+  if (!isRecord(value)) return undefined;
+  const property = value[key];
+  return isRecord(property) ? property : undefined;
+};
+
+const openingVariant = (
+  schema: unknown,
+): Record<string, unknown> | undefined => {
+  const definitions = propertyRecord(schema, "$defs");
+  const list = propertyRecord(definitions, "HousePlanApplyOperationList");
+  const items = propertyRecord(list, "items");
+  if (!isRecord(items) || !Array.isArray(items.anyOf)) return undefined;
+  for (const candidate of items.anyOf) {
+    const properties = propertyRecord(candidate, "properties");
+    const kind = propertyRecord(properties, "kind");
+    const kinds = kind?.enum;
+    if (
+      Array.isArray(kinds) &&
+      kinds.includes("opening.upsert") &&
+      isRecord(candidate)
+    ) {
+      return candidate;
+    }
+  }
+  return undefined;
+};
+
 const openingEntityProperties = (): Record<string, unknown> => {
-  const schema = operationJsonSchema() as unknown as Readonly<{
-    $defs: Readonly<{
-      HousePlanApplyOperationList: Readonly<{
-        items: Readonly<{
-          anyOf: readonly Readonly<{
-            properties: Readonly<{
-              kind: Readonly<{ enum: readonly string[] }>;
-              entity?: Readonly<{
-                properties?: Record<string, unknown>;
-              }>;
-            }>;
-          }>[];
-        }>;
-      }>;
-    }>;
-  }>;
-  const variant = schema.$defs.HousePlanApplyOperationList.items.anyOf.find(
-    (candidate) => candidate.properties.kind.enum.includes("opening.upsert"),
-  );
-  return variant?.properties.entity?.properties ?? {};
+  const variant = openingVariant(operationJsonSchema());
+  const properties = propertyRecord(variant, "properties");
+  const entity = propertyRecord(properties, "entity");
+  return propertyRecord(entity, "properties") ?? {};
 };
 
 describe("overhead and glazed openings", () => {

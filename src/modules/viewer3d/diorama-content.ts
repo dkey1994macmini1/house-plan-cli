@@ -1,5 +1,6 @@
 import {
   type Bounds,
+  connectingStairRuns,
   defaultPreviewWallHeightCm,
   pointStrictlyInsideFace,
   type ResolvedPlan,
@@ -41,36 +42,31 @@ export const dioramaObjects = (storey: ResolvedStorey): readonly Object3d[] =>
 export const dioramaStairs = (
   plan: ResolvedPlan,
   storey: ResolvedStorey,
-): readonly Stair3d[] =>
-  storey.stairs
+): readonly Stair3d[] => {
+  const pairedRuns = connectingStairRuns(plan);
+  return storey.stairs
     .filter(({ bounds }) => bounds.width > 0 && bounds.height > 0)
     .map((stair) => {
       const { x, y, width, height } = stair.bounds;
-      const here = plan.levels.find((level) => level.id === storey.levelId);
-      const counterpart = plan.storeys.find(
-        (other) =>
-          other.id !== storey.id &&
-          other.stairs.some(
-            (candidate) =>
-              candidate.run === stair.run &&
-              candidate.direction !== stair.direction,
-          ),
+      const pairing = pairedRuns.find(
+        ({ lower, upper }) =>
+          lower.stair.id === stair.id || upper.stair.id === stair.id,
       );
-      const there = plan.levels.find(
-        (level) => level.id === counterpart?.levelId,
-      );
-      const rise = Math.abs(
-        (there?.elevationCm ?? 0) - (here?.elevationCm ?? 0),
-      );
+      const pairedRise = pairing
+        ? Math.abs(
+            pairing.upper.level.elevationCm - pairing.lower.level.elevationCm,
+          )
+        : 0;
       return {
         x,
         z: -y - height,
         width,
         depth: height,
         direction: stair.direction,
-        riseCm: here && there && rise > 0 ? rise : defaultPreviewWallHeightCm,
+        riseCm: pairedRise > 0 ? pairedRise : defaultPreviewWallHeightCm,
       };
     });
+};
 
 const labelObstacles = (storey: ResolvedStorey): readonly Bounds[] => [
   ...storey.voids.map(({ bounds }) => bounds),

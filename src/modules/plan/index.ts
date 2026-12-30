@@ -48,6 +48,8 @@ export {
   OperationSchema,
   validateOpeningVariants,
 } from "./schema.js";
+export type { ConnectingStairRun } from "./stair-runs.js";
+export { connectingStairRuns } from "./stair-runs.js";
 export type {
   PlanSurvey,
   SurveyConnection,

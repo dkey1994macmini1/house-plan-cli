@@ -29,6 +29,11 @@ import {
 export const doorLeafThicknessCm = 4;
 const slidingPanelShare = 0.55;
 
+type LeafAxis = "x" | "z";
+
+const leafAxisBetween = (from: Point, to: Point): LeafAxis =>
+  from.y === to.y ? "x" : "z";
+
 const leafPlanRect = (from: Point, to: Point, thickness: number): PlanRect => {
   const half = thickness / 2;
   if (from.y === to.y)
@@ -68,12 +73,10 @@ type LeafFace = Readonly<{
   yMax: number;
 }>;
 
-const leafFaceOf = (bounds: AxisAlignedBox3d): LeafFace => {
-  const horizontalX =
-    bounds.max.x - bounds.min.x >= bounds.max.z - bounds.min.z;
-  return horizontalX
+const leafFaceOf = (bounds: AxisAlignedBox3d, axis: LeafAxis): LeafFace =>
+  axis === "x"
     ? {
-        axis: "x",
+        axis,
         wMin: bounds.min.x,
         wMax: bounds.max.x,
         tMin: bounds.min.z,
@@ -82,7 +85,7 @@ const leafFaceOf = (bounds: AxisAlignedBox3d): LeafFace => {
         yMax: bounds.max.y,
       }
     : {
-        axis: "z",
+        axis,
         wMin: bounds.min.z,
         wMax: bounds.max.z,
         tMin: bounds.min.x,
@@ -90,7 +93,6 @@ const leafFaceOf = (bounds: AxisAlignedBox3d): LeafFace => {
         yMin: bounds.min.y,
         yMax: bounds.max.y,
       };
-};
 
 const orientedBox = (
   axis: "x" | "z",
@@ -111,8 +113,11 @@ const orientedBox = (
         max: { x: roundCm(tMax), y: roundCm(yMax), z: roundCm(wMax) },
       };
 
-const glazedLeafDetails = (bounds: AxisAlignedBox3d): LeafDetails => {
-  const face = leafFaceOf(bounds);
+const glazedLeafDetails = (
+  bounds: AxisAlignedBox3d,
+  axis: LeafAxis,
+): LeafDetails => {
+  const face = leafFaceOf(bounds, axis);
   const width = face.wMax - face.wMin;
   const height = face.yMax - face.yMin;
   const bar = Math.min(5, width * 0.12, height * 0.12);
@@ -220,7 +225,7 @@ const overheadGlazedTopDetails = (
   if (!(bar > 0) || !(paneThickness > 0))
     return { panels: [], frame: [], glass: [] };
   const tMid = (face.tMin + face.tMax) / 2;
-  const mullion = Math.max(1, bar * 0.7);
+  const mullion = Math.min(bar, Math.max(1, bar * 0.7));
   const innerWMin = face.wMin + bar;
   const innerWMax = face.wMax - bar;
   const innerYMin = top.min + bar;
@@ -300,8 +305,9 @@ const overheadGlazedTopDetails = (
 const overheadLeafDetails = (
   bounds: AxisAlignedBox3d,
   glazed: boolean,
+  axis: LeafAxis,
 ): LeafDetails => {
-  const face = leafFaceOf(bounds);
+  const face = leafFaceOf(bounds, axis);
   const slices = overheadPanelSlices(face.yMin, face.yMax);
   if (!glazed)
     return {
@@ -332,9 +338,10 @@ const leafDetailsFor = (
   kind: DoorLeaf3d["kind"],
   glazed: boolean,
   bounds: AxisAlignedBox3d,
+  axis: LeafAxis,
 ): LeafDetails => {
-  if (kind === "overhead") return overheadLeafDetails(bounds, glazed);
-  if (glazed) return glazedLeafDetails(bounds);
+  if (kind === "overhead") return overheadLeafDetails(bounds, glazed, axis);
+  if (glazed) return glazedLeafDetails(bounds, axis);
   return emptyLeafDetails();
 };
 
@@ -343,6 +350,7 @@ const doorLeaf = (
   kind: DoorLeaf3d["kind"],
   glazed: boolean,
   bounds: AxisAlignedBox3d,
+  axis: LeafAxis,
   placement: Readonly<{
     hingeSide: "left" | "right" | null;
     hinge: HorizontalPoint | null;
@@ -355,7 +363,7 @@ const doorLeaf = (
   ...placement,
   bounds,
   thicknessCm: doorLeafThicknessCm,
-  ...leafDetailsFor(kind, glazed, bounds),
+  ...leafDetailsFor(kind, glazed, bounds, axis),
 });
 
 const hingedLeaf = (
@@ -375,6 +383,7 @@ const hingedLeaf = (
       0,
       heightCm,
     ),
+    leafAxisBetween(hinge, openEnd),
     {
       hingeSide,
       hinge: worldPointFromPlan(hinge),
@@ -432,6 +441,7 @@ const slidingLeaves = (
       "sliding",
       glazed,
       planRectToBox3d(leafPlanRect(from, to, doorLeafThicknessCm), 0, heightCm),
+      leafAxisBetween(from, to),
       { hingeSide: null, hinge: null, openEnd: null },
     ),
   );
@@ -449,6 +459,7 @@ const overheadLeaf = (
     "overhead",
     glazed,
     planRectToBox3d(leafPlanRect(start, end, doorLeafThicknessCm), 0, heightCm),
+    leafAxisBetween(start, end),
     { hingeSide: null, hinge: null, openEnd: null },
   );
 };

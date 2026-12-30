@@ -15,9 +15,10 @@ This specification decision supersedes the MVP specification's blanket 3D exclus
 Everything else excluded by the MVP specification remains out of scope. This decision does not
 introduce roofs, gable/hip profiles, ceiling slabs, structural framing, BIM/IFC/DXF export, 3D
 editing, note or area creation on the 3D canvas, side-by-side 2D/3D layout, multi-storey stacked 3D
-rendering, editable 3D furniture, step-level stair flights, physically accurate materials/lighting
-simulation, or building-code, legal or structural claims. Stylized furniture/stair silhouette
-masses and a sunlit/twilight Ghibli diorama palette are visual preview cues only.
+rendering, editable 3D furniture, structural BIM stair engineering or code-compliant stair design,
+physically accurate materials/lighting simulation, or building-code, legal or structural claims.
+Stylized furniture, stylized wooden stepped stair silhouettes, and a sunlit/twilight Ghibli diorama
+palette are visual preview cues only.
 
 ## Optional vertical geometry contract
 
@@ -73,16 +74,16 @@ masses and a sunlit/twilight Ghibli diorama palette are visual preview cues only
 - Studio Ghibli-style roofless diorama visualization: warm sunlit light palette and twilight dark
   palette with soft shadows, ink caps/edges, solid walls with thickness and height, true
   rectangular door and window cutouts, recognizable door leaves (hinged, double, sliding, overhead),
-  window glazing, floor finishes with stair voids cut out, furniture and stair silhouette masses,
-  and floor room-name/net-area labels, drawn from resolved plan geometry rather than re-parsing SVG
-  or DOM.
+  window glazing, floor finishes with stair voids cut out, furniture and stylized wooden stepped
+  stair silhouettes, and floor room-name/net-area labels, drawn from resolved plan geometry rather
+  than re-parsing SVG or DOM.
 - Door 3D rendering honors the explicit variant and glazing contract:
   - `door / overhead` — full-width, full-height segmental panel with subtle horizontal panel
     grooves; `glazed: true` replaces the top panel with a row of three glazed window lites framed
     in timber;
-  - `door / sliding` + `glazed: true` — two slightly offset slim-frame timber sashes with
-    translucent sky-mint glass panes from floor (`y = 0`) to opening height (floor-to-ceiling
-    terrace sliders), not opaque slabs;
+  - `door / sliding` + `glazed: true` — two slightly offset slim timber-framed sashes spanning
+    floor to opening height (`y = 0` to `heightCm`) with inset translucent sky-mint glass panes
+    (floor-to-ceiling terrace sliders), not opaque slabs;
   - `door / single` and `door / double` + `glazed: true` — hinged leaves rendered as a wooden
     perimeter frame with an inset translucent glass pane;
   - `door / *` with `glazed: false` or omitted — solid door leaves, backwards-compatible.
