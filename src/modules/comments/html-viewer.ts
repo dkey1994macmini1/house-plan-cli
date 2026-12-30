@@ -229,10 +229,35 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .confirm-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .composer{padding:12px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;background:rgba(255,255,255,0.45)}
 .composer input{flex:1;min-width:0;border:0;background:rgba(29,29,31,0.05);border-radius:999px;padding:8px 14px;font:inherit;font-size:13px;color:var(--ink);outline:none}
-.watcher-popup{margin:0 12px 10px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:#fffdfb;font-size:12px}
-.popover .watcher-popup{margin:0}
-.watcher-popup p{margin:4px 0 8px;color:var(--muted)}
-.watcher-popup [role=status]{margin-left:6px}
+.watcher-gate{margin:0 12px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,253,251,0.72);display:flex;flex-direction:column;gap:8px;font-size:12px}
+.watcher-gate[hidden]{display:none}
+.popover .watcher-gate{margin:0}
+.watcher-gate p{margin:0;color:var(--muted);line-height:1.4}
+.watcher-gate .btn{align-self:flex-start}
+.offline-notice{margin:0 12px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,253,251,0.72);font-size:12px}
+.offline-notice strong{display:block;margin-bottom:4px}
+.offline-notice p{margin:0;color:var(--muted);line-height:1.4}
+.composer.watcher-locked{background:rgba(29,29,31,0.03)}
+.composer.watcher-locked input{opacity:.55}
+.popover.watcher-locked textarea,.popover.watcher-locked .chips,.popover.watcher-locked .area-composer{opacity:.5;pointer-events:none}
+.popover.watcher-locked .area-draw{pointer-events:none}
+.watcher-dialog{position:fixed;inset:0;z-index:45;display:flex;align-items:center;justify-content:center;padding:calc(18px + env(safe-area-inset-top,0px)) calc(18px + env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) calc(18px + env(safe-area-inset-left,0px));background:rgba(29,29,31,0.28)}
+.watcher-dialog[hidden]{display:none}
+.watcher-card{width:min(460px,100%);max-height:100%;overflow-y:auto;padding:20px;border-radius:18px;border:1px solid var(--line);background:rgba(255,253,251,0.98);box-shadow:0 18px 50px rgba(0,0,0,0.2);display:flex;flex-direction:column;gap:14px}
+.watcher-head{display:flex;align-items:flex-start;gap:10px}
+.watcher-head-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.watcher-step-progress{font-size:11px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--subtle)}
+.watcher-head strong{font-size:16px;letter-spacing:-0.01em}
+.watcher-step{display:flex;flex-direction:column;gap:8px}
+.watcher-step[hidden]{display:none}
+.watcher-step h3{margin:0;font-size:14px}
+.watcher-step p{margin:0;font-size:13px;line-height:1.45;color:var(--muted)}
+.watcher-prompt{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(29,29,31,0.04);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto}
+.watcher-copy-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.watcher-wait{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(29,29,31,0.03);font-size:12.5px;color:var(--ink)}
+.watcher-wait-dot{width:8px;height:8px;border-radius:999px;background:var(--accent);flex:none;animation:watcher-wait-pulse 1.2s ease-in-out infinite}
+@keyframes watcher-wait-pulse{0%,100%{opacity:.25}50%{opacity:1}}
+.watcher-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 #watcher-status{margin:0 14px 5px}
 .composer input:disabled{opacity:.6}
 .send{width:30px;height:30px;border-radius:999px;border:0;background:var(--accent);color:#fff;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
@@ -305,6 +330,7 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .inspector[data-detent="half"]{height:55vh}
 .inspector[data-detent="full"]{height:90vh}
 .confirm-card{width:100%;padding:16px calc(16px + env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-right,0px))}
+.watcher-card{width:100%;padding:16px calc(16px + env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-right,0px))}
 .history-save{flex-wrap:wrap}
 .sheet-handle{display:flex;align-items:center;justify-content:center;height:24px;padding-top:8px;flex:none;touch-action:none;cursor:grab}
 .sheet-handle span{width:38px;height:4px;border-radius:999px;background:rgba(29,29,31,0.22)}
@@ -384,7 +410,13 @@ const darkChromeRules: readonly string[] = [
   ".confirm-card{background:var(--card);box-shadow:0 18px 50px var(--shadow)}",
   ".composer{background:var(--surface)}",
   ".composer input{background:var(--field-bg);color:var(--ink)}",
-  ".watcher-popup{background:var(--card)}",
+  ".watcher-gate{background:var(--card)}",
+  ".offline-notice{background:var(--card)}",
+  ".composer.watcher-locked{background:var(--surface-2)}",
+  ".watcher-dialog{background:var(--scrim)}",
+  ".watcher-card{background:var(--card);box-shadow:0 18px 50px var(--shadow)}",
+  ".watcher-prompt{background:var(--field-bg);color:var(--ink)}",
+  ".watcher-wait{background:var(--surface);color:var(--ink)}",
   ".send{background:var(--accent);color:var(--on-accent)}",
   ".send:hover:not(:disabled){background:var(--ink)}",
   ".send:disabled{background:rgba(250,250,250,.14);color:var(--subtle)}",
@@ -443,12 +475,12 @@ const projectWatcherPrompt = (project: ProjectIdentity): string => {
 const watcherPromptFor = (project: ProjectIdentity | undefined): string =>
   project === undefined ? watcherPrompt : projectWatcherPrompt(project);
 
-const watcherPopup = (id: string, served: boolean): string =>
-  `<div id="${id}-watcher-popup" class="watcher-popup" hidden><strong>Connect a watcher</strong><p>${
-    served
-      ? "Run a watcher for this viewer, then submit here."
-      : "Open the served viewer for a live review. You can draft notes here and import them later with comments import."
-  }</p><button id="${id}-copy-prompt" type="button" class="btn">Copy prompt</button><span id="${id}-prompt-status" role="status"></span></div>`;
+const watcherGate = (id: string): string =>
+  `<div id="${id}-watcher-gate" class="watcher-gate"><p>Connect a watcher to comment on this plan.</p><button id="${id}-connect-watcher" type="button" class="btn primary">Connect watcher</button></div>`;
+
+const offlineNoticeMarkup = `<div id="offline-notice" class="offline-notice"><strong>Offline export</strong><p>You can draft notes here and import them later with comments import. Run <code>house-plan comments serve</code> for live comments and watcher connection.</p></div>`;
+
+const watcherConnectDialogMarkup = `<div id="watcher-connect-dialog" class="watcher-dialog" role="dialog" aria-modal="true" aria-labelledby="watcher-connect-title" hidden><div id="watcher-connect-card" class="watcher-card"><div class="watcher-head"><div class="watcher-head-text"><span id="watcher-step-progress" class="watcher-step-progress">Step 1 of 3</span><strong id="watcher-connect-title">Connect a watcher</strong></div><button id="watcher-connect-close" type="button" class="btn" aria-label="Close">×</button></div><section id="watcher-step-1" class="watcher-step"><h3>1. Open your agent</h3><p>Open your AI coding agent (for example Claude Code, Codex, or another agent) in this project's workspace.</p></section><section id="watcher-step-2" class="watcher-step" hidden><h3>2. Copy the watcher prompt</h3><p>Copy this prompt and keep it handy for the next step.</p><pre id="watcher-prompt-preview" class="watcher-prompt"></pre><div class="watcher-copy-row"><button id="watcher-copy-prompt" type="button" class="btn primary">Copy prompt</button><span id="watcher-prompt-status" role="status"></span></div></section><section id="watcher-step-3" class="watcher-step" hidden><h3>3. Paste and run it in your agent</h3><p>Paste the prompt into your agent and run it. This dialog closes automatically when the watcher connects.</p><div class="watcher-wait"><span class="watcher-wait-dot" aria-hidden="true"></span><span id="watcher-connection-status" role="status" aria-live="polite">Waiting for watcher to connect…</span></div></section><div class="watcher-actions"><button id="watcher-back" type="button" class="btn">Back</button><button id="watcher-next" type="button" class="btn primary">Next</button></div></div></div>`;
 
 const viewerCoreScript = `
 (function(){
@@ -1426,23 +1458,97 @@ const viewerWatcherScript = `  var apiBase = state.apiBase || "/api/comments";
   var watcherDeliveredSeq = null;
   var noteInFlight = false;
   var replyInFlight = false;
-  var replyWatcherRequested = false;
+  var watcherDialogOpen = false;
+  var watcherDialogStep = 1;
+  var watcherDialogTrigger = null;
+  var WATCHER_DIALOG_TOTAL_STEPS = 3;
 
-  function setWatcherPopup(composer, open){
-    var popup = document.getElementById(composer + "-watcher-popup");
-    if (!popup) return;
-    if (open && popup.hidden) {
-      var feedback = document.getElementById(composer + "-prompt-status");
-      if (feedback) feedback.textContent = "";
+  function commentsLocked(){
+    return !!state.served && !watcherConnected;
+  }
+  function watcherPromptText(){
+    return state.watcherPrompt || ${escapeJsonForScript(watcherPrompt)};
+  }
+  function syncCommentSessionState(){
+    var locked = commentsLocked();
+    ["reply", "note"].forEach(function(composer){
+      setNodeHidden(document.getElementById(composer + "-watcher-gate"), !locked);
+    });
+    var replyComposer = document.getElementById("reply-composer");
+    if (replyComposer && replyComposer.classList) replyComposer.classList.toggle("watcher-locked", locked);
+    if (typeof updateComposer === "function") updateComposer();
+    if (typeof updatePopoverComposer === "function") updatePopoverComposer();
+  }
+  function renderWatcherDialogStep(){
+    var step = watcherDialogStep;
+    for (var index = 1; index <= WATCHER_DIALOG_TOTAL_STEPS; index++) {
+      setNodeHidden(document.getElementById("watcher-step-" + index), index !== step);
     }
-    popup.hidden = !open;
+    var progress = document.getElementById("watcher-step-progress");
+    if (progress) progress.textContent = "Step " + step + " of " + WATCHER_DIALOG_TOTAL_STEPS;
+    var back = document.getElementById("watcher-back");
+    if (back) back.disabled = step <= 1;
+    setNodeHidden(document.getElementById("watcher-next"), step >= WATCHER_DIALOG_TOTAL_STEPS);
+  }
+  function openWatcherConnectDialog(trigger){
+    if (!state.served) return;
+    watcherDialogTrigger = trigger || null;
+    watcherDialogOpen = true;
+    watcherDialogStep = 1;
+    var dialog = document.getElementById("watcher-connect-dialog");
+    if (!dialog) return;
+    var preview = document.getElementById("watcher-prompt-preview");
+    if (preview) preview.textContent = watcherPromptText();
+    var copyStatus = document.getElementById("watcher-prompt-status");
+    if (copyStatus) copyStatus.textContent = "";
+    var connection = document.getElementById("watcher-connection-status");
+    if (connection) connection.textContent = "Waiting for watcher to connect…";
+    setNodeHidden(dialog, false);
+    renderWatcherDialogStep();
+    var next = document.getElementById("watcher-next");
+    if (next && typeof next.focus === "function") next.focus();
+  }
+  function closeWatcherConnectDialog(){
+    if (!watcherDialogOpen) return;
+    watcherDialogOpen = false;
+    setNodeHidden(document.getElementById("watcher-connect-dialog"), true);
+    var trigger = watcherDialogTrigger;
+    watcherDialogTrigger = null;
+    if (trigger && typeof trigger.focus === "function") trigger.focus();
+  }
+  function nextWatcherDialogStep(){
+    if (watcherDialogStep >= WATCHER_DIALOG_TOTAL_STEPS) return;
+    watcherDialogStep += 1;
+    renderWatcherDialogStep();
+    var next = document.getElementById("watcher-next");
+    if (next && !next.hidden && typeof next.focus === "function") next.focus();
+  }
+  function previousWatcherDialogStep(){
+    if (watcherDialogStep <= 1) return;
+    watcherDialogStep -= 1;
+    renderWatcherDialogStep();
+    var back = document.getElementById("watcher-back");
+    if (back && !back.disabled && typeof back.focus === "function") back.focus();
+  }
+  function updateWatcherDialogConnection(){
+    if (!watcherDialogOpen) return;
+    var status = document.getElementById("watcher-connection-status");
+    if (watcherConnected) {
+      if (status) status.textContent = "Watcher connected";
+      closeWatcherConnectDialog();
+      return;
+    }
+    if (status) status.textContent = "Waiting for watcher to connect…";
   }
   function showWatcherPresence(connected){
-    watcherConnected = connected;
+    watcherConnected = connected === true;
     var status = document.getElementById("watcher-status");
-    if (status) status.textContent = connected ? "Watcher connected" : "No watcher connected";
-    if (pendingTarget || noteOpen) setWatcherPopup("note", !connected);
-    if (replyWatcherRequested) setWatcherPopup("reply", !connected);
+    if (status) {
+      if (!state.served) status.textContent = "Offline export";
+      else status.textContent = watcherConnected ? "Watcher connected" : "No watcher connected";
+    }
+    syncCommentSessionState();
+    updateWatcherDialogConnection();
   }
   async function pollWatcher(){
     try {
@@ -1458,31 +1564,33 @@ const viewerWatcherScript = `  var apiBase = state.apiBase || "/api/comments";
     }
   }
   function allowSubmission(composer){
-    if (!watcherConnected) setWatcherPopup(composer, true);
-    return !state.served || watcherConnected;
+    if (!commentsLocked()) return true;
+    syncCommentSessionState();
+    return false;
   }
-  function copyPrompt(composer){
-    var status = document.getElementById(composer + "-prompt-status");
-    var prompt = state.watcherPrompt || ${escapeJsonForScript(watcherPrompt)};
+  function copyWatcherPrompt(){
+    var status = document.getElementById("watcher-prompt-status");
+    var prompt = watcherPromptText();
     function copyWithSelection(){
       var field = document.createElement("textarea");
       field.value = prompt;
       field.setAttribute("aria-hidden", "true");
       field.style.cssText = "position:fixed;left:-10000px;top:0;opacity:0";
-      var container = document.getElementById(composer + "-watcher-popup");
+      var container = document.getElementById("watcher-connect-card") || document.body;
       container.appendChild(field);
       field.select();
       try {
-        status.textContent = document.execCommand("copy") ? "Copied" : "Clipboard unavailable";
+        if (status) status.textContent = document.execCommand("copy") ? "Copied" : "Clipboard unavailable";
       } catch (error) {
-        status.textContent = "Clipboard unavailable";
+        if (status) status.textContent = "Clipboard unavailable";
       } finally {
         container.removeChild(field);
-        document.getElementById(composer + "-copy-prompt").focus();
+        var copy = document.getElementById("watcher-copy-prompt");
+        if (copy && typeof copy.focus === "function") copy.focus();
       }
     }
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(prompt).then(function(){ status.textContent = "Copied"; }, copyWithSelection);
+      navigator.clipboard.writeText(prompt).then(function(){ if (status) status.textContent = "Copied"; }, copyWithSelection);
     } else copyWithSelection();
   }
 
@@ -1503,6 +1611,17 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   var areaDraft = null;
   var areaActiveStroke = null;
 
+  function syncPopoverSubmitEnabled(){
+    if (!popoverSubmit) return;
+    popoverSubmit.disabled = commentsLocked() || !pendingTarget || noteInFlight;
+  }
+  function updatePopoverComposer(){
+    var locked = commentsLocked();
+    if (popover && popover.classList) popover.classList.toggle("watcher-locked", locked);
+    if (popoverText) popoverText.disabled = locked;
+    if (areaUndo) areaUndo.disabled = locked || areaStrokes().length === 0;
+    syncPopoverSubmitEnabled();
+  }
   function resetAreaComposer(){
     areaDraft = null;
     areaActiveStroke = null;
@@ -1542,7 +1661,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
   }
   function updateAreaControls(){
     var count = areaStrokes().length;
-    if (areaUndo) areaUndo.disabled = count === 0;
+    if (areaUndo) areaUndo.disabled = commentsLocked() || count === 0;
     if (areaHint) setNodeHidden(areaHint, count > 0);
   }
   function redrawAreaPreview(){
@@ -1561,7 +1680,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     redrawAreaPreview();
   }
   function beginAreaStroke(event){
-    if (!areaDraft || !areaDrawSvg || areaActiveStroke) return;
+    if (commentsLocked() || !areaDraft || !areaDrawSvg || areaActiveStroke) return;
     if (event.pointerType !== "touch" && event.button !== undefined && event.button !== 0) return;
     if (areaStrokes().length >= AREA_MAX_STROKES) return;
     cancelEvent(event);
@@ -1654,13 +1773,13 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     placePopover();
     popoverText.value = "";
     noteOpen = true;
-    setWatcherPopup("note", !watcherConnected);
+    updatePopoverComposer();
     if (typeof popover.showPopover === "function") {
       try { popover.showPopover(); } catch (error) { warnIgnored("popover show", error); popover.setAttribute("open", ""); }
     } else {
       popover.setAttribute("open", "");
     }
-    popoverText.focus();
+    if (!popoverText.disabled) popoverText.focus();
   }
   function closePopover(){
     noteOpen = false;
@@ -1689,17 +1808,18 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
       roomIds.forEach(function(roomId){
         var name = currentName(levelIdAttr, "room", roomId) || roomId;
         var chip = button(name, function(){
+          if (commentsLocked()) return;
           Array.prototype.forEach.call(popoverChips.children, function(child){ child.classList.remove("active"); });
           chip.classList.add("active");
           pendingTarget = { kind: "element", levelId: levelIdAttr, elementKind: "room", elementId: roomId };
-          popoverSubmit.disabled = false;
+          syncPopoverSubmitEnabled();
         }, "chip");
         popoverChips.appendChild(chip);
       });
       popoverSubmit.disabled = true;
     } else {
       pendingTarget = { kind: "element", levelId: levelIdAttr, elementKind: kind, elementId: id };
-      popoverSubmit.disabled = false;
+      syncPopoverSubmitEnabled();
     }
     openPopoverAt(x, y);
   }
@@ -1711,7 +1831,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     popoverText.placeholder = "Write a note about this area…";
     popoverTitle.textContent = "";
     openAreaComposer(levelId, boundsCm);
-    popoverSubmit.disabled = false;
+    syncPopoverSubmitEnabled();
     openPopoverAt(x, y);
   }
   function openPlanPopover(trigger){
@@ -1720,7 +1840,7 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     pendingTarget = { kind: "plan" };
     popoverTitle.textContent = "";
     popoverText.placeholder = "Write a note about the plan…";
-    popoverSubmit.disabled = false;
+    syncPopoverSubmitEnabled();
     var box = trigger.getBoundingClientRect();
     openPopoverAt(box.left, box.bottom);
   }
@@ -1858,7 +1978,7 @@ const viewerThreadScript = `  var decisionInFlight = false;
     if (!allowSubmission("note")) return;
     if (state.served) {
       noteInFlight = true;
-      popoverSubmit.disabled = true;
+      syncPopoverSubmitEnabled();
       try {
         var payload = { action: "create", target: target, text: text, author: "owner" };
         if (drawing) payload.drawing = drawing;
@@ -1871,7 +1991,7 @@ const viewerThreadScript = `  var decisionInFlight = false;
         reportRequestFailure(error);
       } finally {
         noteInFlight = false;
-        popoverSubmit.disabled = !pendingTarget;
+        syncPopoverSubmitEnabled();
       }
       return;
     }
@@ -2202,12 +2322,13 @@ const viewerThreadScript = `  var decisionInFlight = false;
     var input = document.getElementById("reply-input");
     var send = document.getElementById("reply-send");
     var thread = activeThread();
+    var locked = commentsLocked();
     if (input) {
       input.placeholder = thread ? "Reply to " + resolvedTargetLabel(thread) + "…" : "Select a thread to reply…";
-      input.disabled = !thread;
+      input.disabled = !thread || locked;
     }
     var hasSendableText = !!input && !!input.value && input.value.trim().length > 0;
-    if (send) send.disabled = !thread || replyInFlight || !hasSendableText;
+    if (send) send.disabled = !thread || replyInFlight || !hasSendableText || locked;
   }
   async function sendReply(){
     var input = document.getElementById("reply-input");
@@ -2215,7 +2336,6 @@ const viewerThreadScript = `  var decisionInFlight = false;
     if (!input || !thread || replyInFlight) return;
     var text = input.value;
     if (!text || !text.trim()) { input.focus(); return; }
-    replyWatcherRequested = true;
     if (!allowSubmission("reply")) return;
     replyInFlight = true;
     updateComposer();
@@ -2569,14 +2689,27 @@ const viewerInitScript = `  function updateLevelSummary(){
     var replyInput = document.getElementById("reply-input");
     var replySend = document.getElementById("reply-send");
     if (replySend) replySend.addEventListener("click", sendReply);
-    if (replyInput) replyInput.addEventListener("focus", function(){
-      replyWatcherRequested = true;
-      setWatcherPopup("reply", !watcherConnected);
-    });
     if (replyInput) replyInput.addEventListener("input", function(){ updateComposer(); });
     ["note", "reply"].forEach(function(composer){
-      var copy = document.getElementById(composer + "-copy-prompt");
-      if (copy) copy.addEventListener("click", function(){ copyPrompt(composer); });
+      var connect = document.getElementById(composer + "-connect-watcher");
+      if (connect) connect.addEventListener("click", function(){ openWatcherConnectDialog(connect); });
+    });
+    var watcherDialog = document.getElementById("watcher-connect-dialog");
+    var watcherClose = document.getElementById("watcher-connect-close");
+    if (watcherClose) watcherClose.addEventListener("click", closeWatcherConnectDialog);
+    if (watcherDialog) watcherDialog.addEventListener("click", function(event){
+      if (event && event.target === watcherDialog) closeWatcherConnectDialog();
+    });
+    var watcherCopy = document.getElementById("watcher-copy-prompt");
+    if (watcherCopy) watcherCopy.addEventListener("click", copyWatcherPrompt);
+    var watcherBack = document.getElementById("watcher-back");
+    if (watcherBack) watcherBack.addEventListener("click", previousWatcherDialogStep);
+    var watcherNext = document.getElementById("watcher-next");
+    if (watcherNext) watcherNext.addEventListener("click", nextWatcherDialogStep);
+    document.addEventListener("keydown", function(event){
+      if (!event || event.key !== "Escape" || !watcherDialogOpen) return;
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      closeWatcherConnectDialog();
     });
     if (replyInput) replyInput.addEventListener("keydown", function(event){
       if (event && event.key === "Enter") { if (event.preventDefault) event.preventDefault(); sendReply(); }
@@ -2612,6 +2745,10 @@ const viewerInitScript = `  function updateLevelSummary(){
     renderDrawer();
     updateZoomReadout();
     applyVisualViewport();
+    setNodeHidden(document.getElementById("offline-notice"), !!state.served);
+    var watcherPreview = document.getElementById("watcher-prompt-preview");
+    if (watcherPreview) watcherPreview.textContent = watcherPromptText();
+    showWatcherPresence(false);
     if (state.served) {
       if (document.getElementById("versions-toggle")) setVersionsPopoverOpen(false);
       pollWatcher();
@@ -2966,9 +3103,9 @@ ${versionsPopoverMarkup}
 <div id="delivery-status" class="delivery-status" role="status" aria-live="polite" hidden></div>
 <div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes"><button type="button" class="tab active" data-filter="active" role="tab" aria-selected="true">Active</button><button type="button" class="tab" data-filter="history" role="tab" aria-selected="false">History</button></div>
 <div id="drawer-body" class="stream"></div>
-<div id="watcher-status" class="badge" role="status">No watcher connected</div>
-<div class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" enterkeyhint="send" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" title="Send reply" disabled><svg class="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.5 2.5 2.5 10l8 3 3 8 8-18.5Z"/><path d="m10.5 13 11-10.5"/></svg></button></div>
-${watcherPopup("reply", input.served)}
+<div id="watcher-status" class="badge" role="status">${input.served ? "No watcher connected" : "Offline export"}</div>
+${input.served ? watcherGate("reply") : offlineNoticeMarkup}
+<div id="reply-composer" class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" enterkeyhint="send" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" title="Send reply" disabled><svg class="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.5 2.5 2.5 10l8 3 3 8 8-18.5Z"/><path d="m10.5 13 11-10.5"/></svg></button></div>
 </aside>
 <dialog id="image-lightbox" class="image-lightbox" aria-label="Image preview">
 <button id="image-lightbox-close" class="image-lightbox-close" type="button" aria-label="Close image preview" autofocus>×</button>
@@ -2989,11 +3126,12 @@ ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" a
 </div>
 <div id="popover-chips" class="chips"></div>
 <textarea id="popover-text" rows="3" aria-label="Note text"></textarea>
-${watcherPopup("note", input.served)}
+${input.served ? watcherGate("note") : ""}
 <div class="row"><button id="popover-submit" type="button" class="btn primary">Add</button><button id="popover-cancel" type="button" class="btn">Cancel</button></div>
 </div>
 </div>
 <script type="application/json" id="house-plan-state">${escapeJsonForScript(state)}</script>
+${input.served ? watcherConnectDialogMarkup : ""}
 <script>${viewerScriptFor(viewer3dBundleSource())}</script>
 </body>
 </html>
