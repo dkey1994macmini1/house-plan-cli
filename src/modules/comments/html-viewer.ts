@@ -2772,14 +2772,12 @@ const viewer3dScript = (
       if (walkBtn.classList) walkBtn.classList.remove("dragging");
       if (pointerId !== undefined) releasePointer(walkBtn, pointerId);
       if (!wasDragging) return;
-      if (app.walking) {
-        suppressNextWalkClick = true;
-        return;
-      }
+      suppressNextWalkClick = true;
+      setTimeout(function(){ suppressNextWalkClick = false; }, 0);
+      if (app.walking) return;
       var runtime = viewer3dRuntime || ensureViewer3dRuntime();
       if (!runtime || typeof runtime.enterFirstPersonAtScreen !== "function") return;
-      var placed = runtime.enterFirstPersonAtScreen(clientX, clientY);
-      if (placed) suppressNextWalkClick = true;
+      runtime.enterFirstPersonAtScreen(clientX, clientY);
     });
     walkBtn.addEventListener("pointercancel", function(){
       if (drag && drag.pointerId !== undefined) releasePointer(walkBtn, drag.pointerId);

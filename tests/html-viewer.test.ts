@@ -7164,7 +7164,7 @@ describe("3D viewer first-person walk drag edge cases", () => {
     expect(walk.releasedPointers).toEqual([31, 41]);
   });
 
-  it("does not suppress the next click after a failed outside-floor placement drop", () => {
+  it("suppresses the synthetic click after a failed out-of-canvas drop and allows the next real click", () => {
     const plan = twoStoreyPlan();
     const stub = makeViewer3dStub({ placementResult: false });
     const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
@@ -7190,6 +7190,53 @@ describe("3D viewer first-person walk drag edge cases", () => {
       { clientX: 1200, clientY: 350 },
     ]);
     expect(stub.calls.enterFirstPerson).toHaveLength(0);
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 52,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 52,
+    });
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(1);
+  });
+
+  it("clears drag click suppression after the current task for programmatic clicks", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub({ placementResult: false });
+    const scheduled: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      schedule: (callback) => scheduled.push(callback),
+    });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    getElement("view-3d").dispatch("click");
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 61,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 61,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 61,
+    });
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+    while (scheduled.length > 0) scheduled.shift()?.();
     walk.dispatch("click");
     expect(stub.calls.enterFirstPerson).toHaveLength(1);
   });
