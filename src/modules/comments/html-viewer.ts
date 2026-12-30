@@ -229,37 +229,41 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .confirm-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .composer{padding:12px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;background:rgba(255,255,255,0.45)}
 .composer input{flex:1;min-width:0;border:0;background:rgba(29,29,31,0.05);border-radius:999px;padding:8px 14px;font:inherit;font-size:13px;color:var(--ink);outline:none}
-.watcher-gate{margin:0 12px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,253,251,0.72);display:flex;flex-direction:column;gap:8px;font-size:12px}
-.watcher-gate[hidden]{display:none}
-.popover .watcher-gate{margin:0}
-.watcher-gate p{margin:0;color:var(--muted);line-height:1.4}
-.watcher-gate .btn{align-self:flex-start}
+.comment-area{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.comment-session{flex:1;min-height:0;display:flex;flex-direction:column}
+.watcher-overlay{position:absolute;inset:0;z-index:6;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(245,243,239,0.32)}
+.watcher-overlay[hidden]{display:none}
+.watcher-obscured{filter:blur(7px) grayscale(1);opacity:.45;pointer-events:none;user-select:none}
 .offline-notice{margin:0 12px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,253,251,0.72);font-size:12px}
 .offline-notice strong{display:block;margin-bottom:4px}
 .offline-notice p{margin:0;color:var(--muted);line-height:1.4}
 .composer.watcher-locked{background:rgba(29,29,31,0.03)}
 .composer.watcher-locked input{opacity:.55}
-.popover.watcher-locked textarea,.popover.watcher-locked .chips,.popover.watcher-locked .area-composer{opacity:.5;pointer-events:none}
+.popover-composer{position:relative;display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:0}
+.popover.watcher-locked .popover-composer > *:not(.watcher-overlay){filter:blur(6px) grayscale(1);opacity:.45;pointer-events:none;user-select:none}
 .popover.watcher-locked .area-draw{pointer-events:none}
 .watcher-dialog{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;padding:calc(18px + env(safe-area-inset-top,0px)) calc(18px + env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) calc(18px + env(safe-area-inset-left,0px));background:transparent;color:var(--ink);overflow:hidden}
 .watcher-dialog[open]{display:flex;align-items:center;justify-content:center}
 .watcher-dialog::backdrop{background:rgba(29,29,31,0.28)}
-.watcher-card{width:min(460px,100%);max-height:100%;overflow-y:auto;padding:20px;border-radius:18px;border:1px solid var(--line);background:rgba(255,253,251,0.98);box-shadow:0 18px 50px rgba(0,0,0,0.2);display:flex;flex-direction:column;gap:14px}
-.watcher-head{display:flex;align-items:flex-start;gap:10px}
-.watcher-head-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-.watcher-step-progress{font-size:11px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--subtle)}
-.watcher-head h2{margin:0;font-size:16px;letter-spacing:-0.01em}
+.watcher-card{width:min(440px,100%);max-height:100%;overflow-y:auto;padding:24px;border-radius:22px;border:1px solid var(--line);background:rgba(255,253,251,0.98);box-shadow:0 24px 70px rgba(0,0,0,0.22);display:flex;flex-direction:column;gap:20px}
+.watcher-head{display:flex;align-items:flex-start;gap:12px}
+.watcher-head-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.watcher-step-progress{font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;color:var(--subtle)}
+.watcher-head h2{margin:0;font-size:19px;font-weight:600;letter-spacing:-0.02em;line-height:1.2}
 .watcher-head h2:focus{outline:none}
-.watcher-step{display:flex;flex-direction:column;gap:8px}
+.watcher-step{display:flex;flex-direction:column;gap:12px}
 .watcher-step[hidden]{display:none}
-.watcher-step h3{margin:0;font-size:14px}
-.watcher-step p{margin:0;font-size:13px;line-height:1.45;color:var(--muted)}
-.watcher-prompt{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(29,29,31,0.04);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow-y:auto}
-.watcher-copy-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.watcher-wait{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(29,29,31,0.03);font-size:12.5px;color:var(--ink)}
+.watcher-step h3{margin:0;font-size:16px;font-weight:600;letter-spacing:-0.01em}
+.watcher-step p{margin:0;font-size:13px;line-height:1.4;color:var(--muted)}
+.watcher-prompt{margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:rgba(29,29,31,0.04);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow-y:auto}
+.watcher-copy-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.watcher-copy-row .btn{min-height:44px;padding:8px 18px;font-weight:600}
+.watcher-wait{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:rgba(29,29,31,0.03);font-size:13px;color:var(--ink)}
 .watcher-wait-dot{width:8px;height:8px;border-radius:999px;background:var(--accent);flex:none;animation:watcher-wait-pulse 1.2s ease-in-out infinite}
 @keyframes watcher-wait-pulse{0%,100%{opacity:.25}50%{opacity:1}}
 .watcher-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.watcher-actions .btn{min-height:44px;padding:8px 18px;font-weight:500}
+.watcher-actions .btn.primary{font-weight:600}
 #watcher-status{margin:0 14px 5px}
 .composer input:disabled{opacity:.6}
 .send{width:30px;height:30px;border-radius:999px;border:0;background:var(--accent);color:#fff;padding:0;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
@@ -332,7 +336,7 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .inspector[data-detent="half"]{height:55vh}
 .inspector[data-detent="full"]{height:90vh}
 .confirm-card{width:100%;padding:16px calc(16px + env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px)) calc(16px + env(safe-area-inset-right,0px))}
-.watcher-card{width:100%;padding:16px}
+.watcher-card{width:100%;padding:18px}
 .history-save{flex-wrap:wrap}
 .sheet-handle{display:flex;align-items:center;justify-content:center;height:24px;padding-top:8px;flex:none;touch-action:none;cursor:grab}
 .sheet-handle span{width:38px;height:4px;border-radius:999px;background:rgba(29,29,31,0.22)}
@@ -412,7 +416,7 @@ const darkChromeRules: readonly string[] = [
   ".confirm-card{background:var(--card);box-shadow:0 18px 50px var(--shadow)}",
   ".composer{background:var(--surface)}",
   ".composer input{background:var(--field-bg);color:var(--ink)}",
-  ".watcher-gate{background:var(--card)}",
+  ".watcher-overlay{background:rgba(33,35,39,0.45)}",
   ".offline-notice{background:var(--card)}",
   ".composer.watcher-locked{background:var(--surface-2)}",
   ".watcher-dialog::backdrop{background:var(--scrim)}",
@@ -478,11 +482,11 @@ const watcherPromptFor = (project: ProjectIdentity | undefined): string =>
   project === undefined ? watcherPrompt : projectWatcherPrompt(project);
 
 const watcherGate = (id: string): string =>
-  `<div id="${id}-watcher-gate" class="watcher-gate" hidden><p>Connect a watcher to comment on this plan.</p><button id="${id}-connect-watcher" type="button" class="btn primary">Connect watcher</button></div>`;
+  `<div id="${id}-watcher-gate" class="watcher-overlay" hidden><button id="${id}-connect-watcher" type="button" class="btn primary">Connect Watcher</button></div>`;
 
-const offlineNoticeMarkup = `<div id="offline-notice" class="offline-notice"><strong>Offline export</strong><p>You can draft notes here and import them later with comments import. Run <code>house-plan comments serve</code> for live comments and watcher connection.</p></div>`;
+const offlineNoticeMarkup = `<div id="offline-notice" class="offline-notice"><strong>Offline export</strong><p>Drafts stay local. Import later with <code>house-plan comments import</code>.</p></div>`;
 
-const watcherConnectDialogMarkup = `<dialog id="watcher-connect-dialog" class="watcher-dialog" role="dialog" aria-modal="true" aria-labelledby="watcher-connect-title"><div id="watcher-connect-card" class="watcher-card"><div class="watcher-head"><div class="watcher-head-text"><span id="watcher-step-progress" class="watcher-step-progress" aria-live="polite">Step 1 of 3</span><h2 id="watcher-connect-title" tabindex="-1">Connect a watcher</h2></div><button id="watcher-connect-close" type="button" class="btn" aria-label="Close">×</button></div><section id="watcher-step-1" class="watcher-step"><h3>1. Open your agent</h3><p>Open your AI coding agent (for example Claude Code, Codex, or another agent) in this project's workspace.</p></section><section id="watcher-step-2" class="watcher-step" hidden><h3>2. Copy the watcher prompt</h3><p>Copy this prompt and keep it handy for the next step.</p><pre id="watcher-prompt-preview" class="watcher-prompt"></pre><div class="watcher-copy-row"><button id="watcher-copy-prompt" type="button" class="btn primary">Copy prompt</button><span id="watcher-prompt-status" role="status"></span></div></section><section id="watcher-step-3" class="watcher-step" hidden><h3>3. Paste and run it in your agent</h3><p>Paste the prompt into your agent and run it. This dialog closes automatically when the watcher connects.</p><div class="watcher-wait"><span class="watcher-wait-dot" aria-hidden="true"></span><span id="watcher-connection-status" role="status" aria-live="polite">Waiting for watcher to connect…</span></div></section><div class="watcher-actions"><button id="watcher-back" type="button" class="btn">Back</button><button id="watcher-next" type="button" class="btn primary">Next</button></div></div></dialog>`;
+const watcherConnectDialogMarkup = `<dialog id="watcher-connect-dialog" class="watcher-dialog" role="dialog" aria-modal="true" aria-labelledby="watcher-connect-title"><div id="watcher-connect-card" class="watcher-card"><div class="watcher-head"><div class="watcher-head-text"><span id="watcher-step-progress" class="watcher-step-progress" aria-live="polite">1 of 3</span><h2 id="watcher-connect-title" tabindex="-1">Connect Watcher</h2></div><button id="watcher-connect-close" type="button" class="btn" aria-label="Close">×</button></div><section id="watcher-step-1" class="watcher-step"><h3>Open your agent</h3><p>In this project folder.</p></section><section id="watcher-step-2" class="watcher-step" hidden><h3>Copy the prompt</h3><pre id="watcher-prompt-preview" class="watcher-prompt"></pre><div class="watcher-copy-row"><button id="watcher-copy-prompt" type="button" class="btn primary">Copy Prompt</button><span id="watcher-prompt-status" role="status"></span></div></section><section id="watcher-step-3" class="watcher-step" hidden><h3>Paste and run</h3><div class="watcher-wait"><span class="watcher-wait-dot" aria-hidden="true"></span><span id="watcher-connection-status" role="status" aria-live="polite">Waiting for watcher…</span></div></section><div class="watcher-actions"><button id="watcher-back" type="button" class="btn">Back</button><button id="watcher-next" type="button" class="btn primary">Next</button></div></div></dialog>`;
 
 const viewerCoreScript = `
 (function(){
@@ -1473,8 +1477,22 @@ const viewerWatcherScript = `  var apiBase = state.apiBase || "/api/comments";
   function watcherPromptText(){
     return state.watcherPrompt || ${escapeJsonForScript(watcherPrompt)};
   }
+  function setObscuredNode(node, obscured){
+    if (!node) return;
+    if (node.classList) node.classList.toggle("watcher-obscured", obscured);
+    if (obscured) {
+      node.setAttribute("aria-hidden", "true");
+      node.setAttribute("inert", "");
+    } else {
+      node.removeAttribute("aria-hidden");
+      node.removeAttribute("inert");
+    }
+  }
   function syncCommentSessionState(){
     var locked = commentsLocked();
+    ["drawer-filters", "drawer-body", "watcher-status", "reply-composer"].forEach(function(id){
+      setObscuredNode(document.getElementById(id), locked);
+    });
     ["reply", "note"].forEach(function(composer){
       setNodeHidden(document.getElementById(composer + "-watcher-gate"), !locked);
     });
@@ -1489,7 +1507,7 @@ const viewerWatcherScript = `  var apiBase = state.apiBase || "/api/comments";
       setNodeHidden(document.getElementById("watcher-step-" + index), index !== step);
     }
     var progress = document.getElementById("watcher-step-progress");
-    if (progress) progress.textContent = "Step " + step + " of " + WATCHER_DIALOG_TOTAL_STEPS;
+    if (progress) progress.textContent = step + " of " + WATCHER_DIALOG_TOTAL_STEPS;
     var back = document.getElementById("watcher-back");
     if (back) back.disabled = step <= 1;
     setNodeHidden(document.getElementById("watcher-next"), step >= WATCHER_DIALOG_TOTAL_STEPS);
@@ -1567,7 +1585,7 @@ const viewerWatcherScript = `  var apiBase = state.apiBase || "/api/comments";
     var preview = document.getElementById("watcher-prompt-preview");
     if (preview) preview.textContent = watcherPromptText();
     var connection = document.getElementById("watcher-connection-status");
-    if (connection) connection.textContent = "Waiting for watcher to connect…";
+    if (connection) connection.textContent = "Waiting for watcher…";
     if (typeof dialog.showModal === "function") {
       try { dialog.showModal(); } catch (error) { warnIgnored("watcher dialog show", error); dialog.setAttribute("open", ""); }
     } else {
@@ -1612,11 +1630,11 @@ const viewerWatcherScript = `  var apiBase = state.apiBase || "/api/comments";
     if (!watcherDialogOpen) return;
     var status = document.getElementById("watcher-connection-status");
     if (watcherConnected) {
-      if (status) status.textContent = "Watcher connected";
+      if (status) status.textContent = "Connected";
       closeWatcherConnectDialog();
       return;
     }
-    if (status) status.textContent = "Waiting for watcher to connect…";
+    if (status) status.textContent = "Waiting for watcher…";
   }
   function showWatcherPresence(connected){
     watcherPresenceKnown = true;
@@ -1699,6 +1717,17 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     if (popover && popover.classList) popover.classList.toggle("watcher-locked", locked);
     if (popoverText) popoverText.disabled = locked;
     if (areaUndo) areaUndo.disabled = locked || areaStrokes().length === 0;
+    ["area-composer", "popover-chips", "popover-text", "popover-actions"].forEach(function(id){
+      var node = document.getElementById(id);
+      if (!node) return;
+      if (locked) {
+        node.setAttribute("aria-hidden", "true");
+        node.setAttribute("inert", "");
+      } else {
+        node.removeAttribute("aria-hidden");
+        node.removeAttribute("inert");
+      }
+    });
     syncPopoverSubmitEnabled();
   }
   function resetAreaComposer(){
@@ -3189,11 +3218,15 @@ ${versionsPopoverMarkup}
 <div class="ins-head"><h2>Comments</h2><button id="notes-width-toggle" type="button" class="btn-s ghost icon-btn inspector-width-toggle" aria-pressed="false" aria-label="Widen comments panel" title="Widen comments panel"><svg id="notes-width-icon-expand" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg><svg id="notes-width-icon-collapse" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" hidden><path d="M6 17l5-5-5-5"/><path d="M13 17l5-5-5-5"/></svg></button><button id="new-note" type="button" class="btn-s ghost icon-btn" aria-label="New comment" title="New comment"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><span id="webhook-status" class="badge" role="status" aria-live="polite"></span><button id="notes-close" type="button" class="sheet-close" aria-label="Close comments">×</button></div>
 <div id="error-banner" class="error-banner" role="alert" hidden><span id="error-message"></span><button id="error-dismiss" type="button" class="btn-s ghost" aria-label="Dismiss error">Dismiss</button></div>
 <div id="delivery-status" class="delivery-status" role="status" aria-live="polite" hidden></div>
+<div id="comment-area" class="comment-area">
+<div id="comment-session" class="comment-session">
 <div id="drawer-filters" class="tabs" role="tablist" aria-label="Filter notes"><button type="button" class="tab active" data-filter="active" role="tab" aria-selected="true">Active</button><button type="button" class="tab" data-filter="history" role="tab" aria-selected="false">History</button></div>
 <div id="drawer-body" class="stream"></div>
+</div>
 <div id="watcher-status" class="badge" role="status">${input.served ? "Checking watcher…" : "Offline export"}</div>
 ${input.served ? watcherGate("reply") : offlineNoticeMarkup}
 <div id="reply-composer" class="composer"><input id="reply-input" type="text" placeholder="Select a thread to reply…" aria-label="Reply" enterkeyhint="send" disabled><button id="reply-send" type="button" class="send" aria-label="Send reply" title="Send reply" disabled><svg class="send-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.5 2.5 2.5 10l8 3 3 8 8-18.5Z"/><path d="m10.5 13 11-10.5"/></svg></button></div>
+</div>
 </aside>
 <dialog id="image-lightbox" class="image-lightbox" aria-label="Image preview">
 <button id="image-lightbox-close" class="image-lightbox-close" type="button" aria-label="Close image preview" autofocus>×</button>
@@ -3203,6 +3236,7 @@ ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" a
 <div id="note-popover" popover="manual" class="popover" aria-label="New note">
 <div class="popover-body">
 <div id="popover-head" class="popover-head"><strong id="popover-title"></strong><button id="popover-close" type="button" class="btn" aria-label="Close">x</button></div>
+<div id="popover-composer" class="popover-composer">
 <div id="area-composer" class="area-composer" hidden>
 <div id="area-preview" class="area-preview">
 <div id="area-preview-crop" class="area-preview-crop"></div>
@@ -3215,7 +3249,8 @@ ${input.served ? '<div id="revert-dialog" class="confirm-dialog" role="dialog" a
 <div id="popover-chips" class="chips"></div>
 <textarea id="popover-text" rows="3" aria-label="Note text"></textarea>
 ${input.served ? watcherGate("note") : ""}
-<div class="row"><button id="popover-submit" type="button" class="btn primary">Add</button><button id="popover-cancel" type="button" class="btn">Cancel</button></div>
+<div id="popover-actions" class="row"><button id="popover-submit" type="button" class="btn primary">Add</button><button id="popover-cancel" type="button" class="btn">Cancel</button></div>
+</div>
 </div>
 </div>
 <script type="application/json" id="house-plan-state">${escapeJsonForScript(state)}</script>
