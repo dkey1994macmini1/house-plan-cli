@@ -2873,6 +2873,119 @@ describe("Mist Cream 2D viewer chrome and muted sky-teal selection", () => {
     );
     expect(nonRoomHighlights()).toHaveLength(0);
   });
+
+  it("highlights a secondary room thread whose shared rendered face lists it in data-room-ids", () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const livingId = fixture.entities[fixture.levelId]?.[0]?.id ?? "";
+    const kitchenId = fixture.entities[fixture.levelId]?.[1]?.id ?? "";
+    const browser = runViewerScript({
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const sharedFace = new FakeSvgElement("polygon");
+    sharedFace.setAttribute("data-kind", "room");
+    sharedFace.setAttribute("data-id", livingId);
+    sharedFace.setAttribute("data-name", "living · kitchen");
+    sharedFace.setAttribute("data-level-id", fixture.levelId);
+    sharedFace.setAttribute("data-room-ids", `${livingId},${kitchenId}`);
+    sharedFace.setAttribute("data-theme-role", "floor-living");
+    sharedFace.setAttribute("fill", "#e1e5e4");
+    sharedFace.setAttribute("points", "0,0 40,0 40,30 0,30");
+    const siblingFace = new FakeSvgElement("polygon");
+    siblingFace.setAttribute("data-kind", "room");
+    siblingFace.setAttribute("data-id", "r-kitchen-annex");
+    siblingFace.setAttribute("data-name", "kitchen annex");
+    siblingFace.setAttribute("data-level-id", fixture.levelId);
+    siblingFace.setAttribute("data-room-ids", "r-kitchen-annex");
+    siblingFace.setAttribute("points", "50,0 60,0 60,10");
+    browser.svg.appendChild(sharedFace);
+    browser.svg.appendChild(siblingFace);
+    const overlay = browser.svg.children.find((child) =>
+      child.classList.contains("selection-overlay"),
+    );
+    expect(overlay).toBeTruthy();
+    if (!overlay) return;
+    const highlights = () =>
+      overlay.children.filter((child) =>
+        child.classList.contains("thread-room-selection"),
+      );
+    browser
+      .getElement("drawer-filters")
+      .children.find((child) => child.getAttribute("data-filter") === "history")
+      ?.dispatch("click");
+    expect(highlights()).toHaveLength(1);
+    expect(highlights()[0]?.getAttribute("points")).toBe("0,0 40,0 40,30 0,30");
+  });
+
+  it("applies an unconditional muted sky-teal :focus-visible outline to interactive chrome controls", () => {
+    const html = renderTwo();
+    const rules = lightStyleRulesOf(html);
+    const focusRule = rules.find(
+      (rule) =>
+        rule.media === null &&
+        rule.selectors.includes("#theme-toggle:focus-visible") &&
+        rule.selectors.includes(".dock-btn:focus-visible") &&
+        rule.selectors.includes(".pill:focus-visible") &&
+        rule.selectors.includes(".tabs button:focus-visible"),
+    );
+    expect(focusRule).toBeDefined();
+    if (!focusRule) return;
+    for (const selector of [
+      ".dock-btn:focus-visible",
+      "#theme-toggle:focus-visible",
+      ".pill:focus-visible",
+      ".tabs button:focus-visible",
+      ".btn:focus-visible",
+      ".btn-s:focus-visible",
+      ".chip:focus-visible",
+    ])
+      expect(focusRule.selectors).toContain(selector);
+    expect(focusRule.declarations).toContainEqual({
+      property: "outline",
+      value: "2px solid var(--selected)",
+    });
+    expect(focusRule.declarations).toContainEqual({
+      property: "outline-offset",
+      value: "2px",
+    });
+    expect(
+      rules.some(
+        (rule) =>
+          rule.media !== null &&
+          rule.selectors.some((selector) =>
+            selector.includes(":focus-visible"),
+          ),
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps pressed primary actions on the accent palette in both themes", () => {
+    const html = renderTwo();
+    const rules = lightStyleRulesOf(html);
+    const pressedPrimary = rules.find(
+      (rule) =>
+        rule.media === null &&
+        rule.selectors.includes(".btn.primary:active") &&
+        rule.selectors.includes(".btn-s.primary:active") &&
+        rule.selectors.includes(".send:active:not(:disabled)"),
+    );
+    expect(pressedPrimary).toBeDefined();
+    if (!pressedPrimary) return;
+    expect(pressedPrimary.declarations).toContainEqual({
+      property: "background",
+      value: "var(--accent-hover)",
+    });
+    expect(pressedPrimary.declarations).toContainEqual({
+      property: "color",
+      value: "var(--on-accent)",
+    });
+    const darkCss = darkChromeCssOf(html);
+    expect(darkCss).toContain("--active-tint:rgba(126,169,181,.18)");
+    expect(darkCss).toContain("--on-accent:#122024");
+    expect(darkCss).not.toContain(":focus-visible");
+  });
 });
 
 describe("dark Ink Soft HTML viewer chrome", () => {
@@ -2924,75 +3037,12 @@ describe("dark Ink Soft HTML viewer chrome", () => {
   > = [
     [".stage", "background-color", "var(--bg)"],
     [".stage", "background-image", "var(--dot-grid)"],
-    ['.plan-svg [data-kind="room"]:hover', "stroke", "var(--selected)"],
-    [".plan-svg .area-selection", "fill", "var(--selection-fill)"],
-    [".plan-svg .area-selection", "stroke", "var(--selected)"],
-    [".float-title", "box-shadow", "0 2px 10px var(--shadow)"],
-    [".project-menu", "background", "var(--surface)"],
-    [".project-option:hover", "background", "var(--hover-tint)"],
-    [".project-option.active", "background", "var(--active-tint)"],
-    [".level-pills", "background", "var(--track)"],
-    [".level-pills .pill.active", "background", "var(--active-tint)"],
-    [".level-pills .pill.active", "color", "var(--active-ink)"],
-    [".mode-group", "background", "var(--track)"],
-    [".mode-btn.active", "background", "var(--active-tint)"],
-    [".mode-btn.active", "color", "var(--active-ink)"],
-    [".viewer-3d-notice", "background", "var(--glass)"],
-    [".viewer-3d-notice", "border-color", "var(--line)"],
-    [".viewer-3d-notice", "color", "var(--ink)"],
-    [".dock", "box-shadow", "0 4px 16px var(--shadow)"],
-    [".inspector", "background", "var(--glass)"],
-    [".inspector", "box-shadow", "0 8px 28px var(--shadow)"],
-    [".versions-popover", "background", "var(--surface)"],
-    [".versions-popover", "box-shadow", "0 8px 24px var(--shadow-lg)"],
-    [".versions-toggle:hover", "background", "var(--hover-tint)"],
-    [".thinking-indicator", "color", "var(--muted)"],
-    [".thread:hover", "background", "var(--hover-tint)"],
-    [".thread.active", "background", "var(--active-soft)"],
-    [".dot", "background", "var(--wait)"],
-    [".dot.open", "background", "var(--open)"],
-    [".dot.done", "background", "var(--done)"],
-    [".msg.agent", "border-left", "2px solid var(--agent-line)"],
-    [".preview-box", "background", "var(--card)"],
-    [".btn-s.primary", "background", "var(--accent)"],
-    [".btn-s.primary", "color", "var(--on-accent)"],
-    [".btn-s.ghost", "background", "transparent"],
-    [".btn-s.secondary", "background", "transparent"],
-    [".btn-s.secondary", "border", "1px solid var(--line)"],
-    [".btn-s.secondary:hover", "background", "var(--hover-tint)"],
-    [".btn-s.secondary:hover", "border-color", "var(--line-strong)"],
-    [".status-chip.done", "color", "var(--done)"],
+    [".viewer-3d", "background", "#1d222b"],
+    [".image-lightbox::backdrop", "background", "rgba(12,13,15,.9)"],
     [".status-chip.done svg", "color", "var(--done)"],
-    [".badge.error", "color", "var(--error-ink)"],
-    [".error-banner", "border", "1px solid var(--error-line)"],
-    [".error-banner", "background", "var(--error-bg)"],
-    [".error-banner", "color", "var(--error-ink)"],
-    [".delivery-status", "background", "var(--surface-2)"],
-    [".versions-popover input", "background", "var(--field)"],
-    [".version-item", "background", "var(--surface-2)"],
-    [".confirm-dialog", "background", "var(--scrim)"],
-    [".confirm-card", "background", "var(--glass)"],
-    [".confirm-card", "box-shadow", "0 18px 48px var(--shadow-lg)"],
-    [".composer", "background", "transparent"],
-    [".composer input", "background", "var(--field)"],
-    [".watcher-popup", "background", "var(--surface-2)"],
-    [".send", "background", "var(--accent)"],
-    [".send", "color", "var(--on-accent)"],
-    [".send:disabled", "background", "var(--field)"],
-    [".send:disabled", "color", "var(--subtle)"],
-    [".popover", "background", "var(--surface)"],
-    [".popover", "box-shadow", "0 12px 32px var(--shadow-lg)"],
-    [".chip", "background", "var(--surface)"],
-    [".chip.active", "background", "var(--active-tint)"],
-    [".chip.active", "color", "var(--active-ink)"],
-    [".popover textarea", "background", "var(--field)"],
-    [".btn", "background", "var(--surface)"],
-    [".btn:hover", "border-color", "var(--line-strong)"],
-    [".btn.primary", "color", "var(--on-accent)"],
-    [".gesture-hint", "box-shadow", "0 6px 20px var(--shadow)"],
-    [".sheet-handle span", "background", "var(--line-strong)"],
-    [".dock-btn:active", "background", "var(--active-tint)"],
-    [".send:active", "background", "var(--active-tint)"],
+    [".area-preview", "background", "var(--surface-2)"],
+    [".area-badge", "color", "var(--ink)"],
+    [".area-hint", "color", "var(--ink)"],
   ];
 
   it("publishes the approved Ink Soft dark chrome tokens and explicit overrides", () => {
@@ -3035,10 +3085,7 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     ).toBe(false);
     const lightCss = styleContentOf(html);
     expect(lightCss).toContain(
-      ".send:focus-visible{outline:2px solid var(--accent);outline-offset:2px}",
-    );
-    expect(lightCss).toContain(
-      "outline:2px solid var(--accent);outline-offset:2px",
+      "outline:2px solid var(--selected);outline-offset:2px",
     );
   });
 
@@ -5362,7 +5409,7 @@ describe("area note drawing composer and thread attachments", () => {
     expect(declarationsOf(".note-attachment", "overflow")).toContain("hidden");
     const darkBlock = darkChromeBlockOf(html);
     expect(darkBlock?.body).toContain(".area-preview");
-    expect(darkBlock?.body).toContain(".area-undo");
+    expect(darkBlock?.body).toContain(".area-hint");
     expect(html).not.toContain("innerHTML");
     expect(html).not.toContain("https://");
     expect(html.match(/<script\b/g)).toHaveLength(2);
