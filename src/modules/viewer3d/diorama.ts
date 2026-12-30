@@ -39,6 +39,8 @@ import {
   leafGeometryForStyle,
   type OpeningStyle,
   openingStyleColorsFor,
+  openingStyleSurfaceColorsFor,
+  openingStyleSurfaceRoughness,
   patioDoorCompositionForStyle,
   windowGeometryForStyle,
 } from "./opening-styles.js";
@@ -207,6 +209,9 @@ const floorPattern = (wood: boolean): CanvasTexture => {
   return texture;
 };
 
+const defaultMaterialRoughness = (finish: Finish): number =>
+  finish === "glass" ? 0.28 : finish === "hardware" ? 0.42 : 0.89;
+
 const createMaterials = (): ReadonlyMap<Finish, MeshStandardMaterial> => {
   const wood = floorPattern(true);
   const tile = floorPattern(false);
@@ -214,8 +219,7 @@ const createMaterials = (): ReadonlyMap<Finish, MeshStandardMaterial> => {
     finishes.map((finish) => [
       finish,
       new MeshStandardMaterial({
-        roughness:
-          finish === "glass" ? 0.28 : finish === "hardware" ? 0.42 : 0.89,
+        roughness: defaultMaterialRoughness(finish),
         metalness: finish === "hardware" ? 0.35 : 0,
         transparent: finish === "glass",
         opacity: finish === "glass" ? 0.44 : 1,
@@ -945,6 +949,43 @@ export const createDiorama = (
     materials.get("hardware")?.color.setHex(colors.hardware);
   };
 
+  const applySurfacePalette = (): void => {
+    if (currentOpeningStyle === "original") return;
+    const colors = openingStyleSurfaceColorsFor(
+      currentOpeningStyle,
+      currentTheme,
+    );
+    const roughness = openingStyleSurfaceRoughness[currentOpeningStyle];
+    const apply = (
+      finish: Finish,
+      color: number,
+      materialRoughness: number,
+    ): void => {
+      const material = materials.get(finish);
+      if (!material) return;
+      material.color.setHex(color);
+      material.roughness = materialRoughness;
+    };
+    apply("exterior", colors.wall, roughness.wall);
+    apply("interior", colors.wall, roughness.wall);
+    apply("oak", colors.timberFloor, roughness.timberFloor);
+    apply("stone", colors.stoneTile, roughness.stoneTile);
+    apply("terracotta", colors.stoneTile, roughness.stoneTile);
+    apply("base", colors.plinth, roughness.plinth);
+    apply("mat", colors.plinth, roughness.plinth);
+    cap.color.setHex(colors.wallTop);
+  };
+
+  const applyThemeMaterials = (): void => {
+    for (const [finish, material] of materials) {
+      material.color.setHex(palette[finish]);
+      material.roughness = defaultMaterialRoughness(finish);
+    }
+    cap.color.setHex(palette.cap);
+    applyOpeningStyleColors();
+    applySurfacePalette();
+  };
+
   const rebuild = (storey: Storey3dScene, preserveOpenings = false): void => {
     const savedProgress = openingsProgress;
     const savedMotion = openingsMotion;
@@ -1090,10 +1131,7 @@ export const createDiorama = (
     currentTheme = theme;
     palette = palettes[theme];
     dropMarker.setTheme(theme);
-    for (const [finish, material] of materials)
-      material.color.setHex(palette[finish]);
-    applyOpeningStyleColors();
-    cap.color.setHex(palette.cap);
+    applyThemeMaterials();
     ink.color.setHex(palette.ink);
     ink.opacity = palette.inkOpacity;
     applyLighting();
@@ -1103,7 +1141,7 @@ export const createDiorama = (
   const setOpeningStyle = (style: OpeningStyle): void => {
     if (style === currentOpeningStyle) return;
     currentOpeningStyle = style;
-    applyOpeningStyleColors();
+    applyThemeMaterials();
     if (currentStorey) rebuild(currentStorey, true);
   };
 

@@ -1,8 +1,8 @@
 import {
   DirectionalLight,
   Mesh,
-  type MeshBasicMaterial,
-  type MeshStandardMaterial,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
   Vector3,
 } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,8 @@ import {
 } from "../src/modules/viewer3d/first-person.js";
 import {
   buildPlan3dScene,
+  openingStyleSurfaceColors,
+  openingStyleSurfaceRoughness,
   type Storey3dScene,
   windowGeometryForStyle,
 } from "../src/modules/viewer3d/index.js";
@@ -376,6 +378,112 @@ const openingsStorey = (): Storey3dScene => {
   ];
   const storey = storeysOf(operations)[0];
   if (!storey) throw new Error("Expected an openings storey");
+  return storey;
+};
+
+const materialsStorey = (): Storey3dScene => {
+  const operations = [
+    {
+      kind: "level.upsert" as const,
+      name: "materials",
+      elevationCm: 0,
+      order: 0,
+    },
+    ...outerWalls("materials", "materials", 900, 400),
+    {
+      kind: "wall.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "materials-divider-a",
+        a: { x: 300, y: 0 },
+        b: { x: 300, y: 400 },
+        thickness: 12,
+        kind: "interior" as const,
+      },
+    },
+    {
+      kind: "wall.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "materials-divider-b",
+        a: { x: 600, y: 0 },
+        b: { x: 600, y: 400 },
+        thickness: 12,
+        kind: "interior" as const,
+      },
+    },
+    {
+      kind: "room.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "hall",
+        type: "living",
+        seed: { x: 150, y: 200 },
+      },
+    },
+    {
+      kind: "room.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "bath",
+        type: "bathroom",
+        seed: { x: 450, y: 200 },
+      },
+    },
+    {
+      kind: "room.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "porch",
+        type: "porch",
+        seed: { x: 750, y: 200 },
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "materials-entry",
+        wall: "materials-south",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 100,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "hall-bath-door",
+        wall: "materials-divider-a",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 150,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "bath-porch-door",
+        wall: "materials-divider-b",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 150,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+  ];
+  const storey = storeysOf(operations)[0];
+  if (!storey) throw new Error("Expected a materials storey");
   return storey;
 };
 
@@ -1558,6 +1666,47 @@ describe("3D first-person runtime", () => {
   const materialColorOf = (mesh: Mesh): number =>
     (mesh.material as MeshStandardMaterial).color.getHex();
 
+  const sceneStandardMaterials = (): MeshStandardMaterial[] => {
+    const found: MeshStandardMaterial[] = [];
+    runtimeHarness.scene?.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const list = Array.isArray(object.material)
+        ? object.material
+        : [object.material];
+      for (const material of list)
+        if (
+          material instanceof MeshStandardMaterial &&
+          !found.includes(material)
+        )
+          found.push(material);
+    });
+    return found;
+  };
+
+  const wallTopColors = (): number[] => {
+    const found = new Set<number>();
+    runtimeHarness.scene?.traverse((object) => {
+      if (!(object instanceof Mesh) || !Array.isArray(object.material)) return;
+      const wallTop = object.material[2];
+      if (wallTop instanceof MeshBasicMaterial)
+        found.add(wallTop.color.getHex());
+    });
+    return [...found];
+  };
+
+  const expectSurfaceMaterial = (
+    color: number,
+    roughness: number,
+    label: string,
+  ): void => {
+    const matches = sceneStandardMaterials().filter(
+      (material) =>
+        material.color.getHex() === color &&
+        Math.abs(material.roughness - roughness) < 1e-6,
+    );
+    expect(matches.length, label).toBeGreaterThan(0);
+  };
+
   const cameraSnapshot = (): {
     position: Vector3;
     quaternion: import("three").Quaternion;
@@ -1648,6 +1797,169 @@ describe("3D first-person runtime", () => {
     expect(
       restoredMeshes.some((mesh) => materialColorOf(mesh) === farmhouseColor),
     ).toBe(false);
+  });
+
+  it("applies cohesive natural wall, floor, stone and plinth materials per architectural style across themes", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(materialsStorey());
+    flushFrame(600);
+
+    const originalLightDefaultRoughness = 0.89;
+    for (const color of [
+      0xf2e9d8, 0xf7f0e2, 0xdfc298, 0xd2d6cc, 0xd9b7a3, 0xb19a75, 0xded4b9,
+    ])
+      expectSurfaceMaterial(
+        color,
+        originalLightDefaultRoughness,
+        `original light ${color.toString(16)}`,
+      );
+    expect(wallTopColors()).toEqual([0x4a4137]);
+
+    const snapshot = cameraSnapshot();
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const) {
+      runtime.setOpeningStyle(style);
+      flushFrame(600);
+      expectCameraUnchanged(snapshot);
+      const colors = openingStyleSurfaceColors[style].light;
+      const roughness = openingStyleSurfaceRoughness[style];
+      expectSurfaceMaterial(colors.wall, roughness.wall, `${style} wall`);
+      expectSurfaceMaterial(
+        colors.timberFloor,
+        roughness.timberFloor,
+        `${style} timber floor`,
+      );
+      expectSurfaceMaterial(
+        colors.stoneTile,
+        roughness.stoneTile,
+        `${style} stone floor`,
+      );
+      expectSurfaceMaterial(colors.plinth, roughness.plinth, `${style} plinth`);
+      expect(wallTopColors(), `${style} wall top`).toEqual([colors.wallTop]);
+    }
+
+    runtime.setOpeningStyle("original");
+    flushFrame(600);
+    expectCameraUnchanged(snapshot);
+    for (const color of [
+      0xf2e9d8, 0xf7f0e2, 0xdfc298, 0xd2d6cc, 0xd9b7a3, 0xb19a75, 0xded4b9,
+    ])
+      expectSurfaceMaterial(
+        color,
+        originalLightDefaultRoughness,
+        `restored original light ${color.toString(16)}`,
+      );
+    expect(wallTopColors()).toEqual([0x4a4137]);
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const)
+      expect(
+        sceneStandardMaterials().some(
+          (material) =>
+            material.color.getHex() ===
+            openingStyleSurfaceColors[style].light.timberFloor,
+        ),
+      ).toBe(false);
+
+    runtime.setTheme("dark");
+    flushFrame(16);
+    for (const color of [
+      0x91859a, 0xa999a6, 0x9b7557, 0x788681, 0x9a6b60, 0x494050, 0x63576a,
+    ])
+      expectSurfaceMaterial(
+        color,
+        originalLightDefaultRoughness,
+        `original dark ${color.toString(16)}`,
+      );
+    expect(wallTopColors()).toEqual([0x342939]);
+
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const) {
+      runtime.setOpeningStyle(style);
+      flushFrame(600);
+      const colors = openingStyleSurfaceColors[style].dark;
+      const roughness = openingStyleSurfaceRoughness[style];
+      expectSurfaceMaterial(colors.wall, roughness.wall, `${style} dark wall`);
+      expectSurfaceMaterial(
+        colors.timberFloor,
+        roughness.timberFloor,
+        `${style} dark timber floor`,
+      );
+      expectSurfaceMaterial(
+        colors.stoneTile,
+        roughness.stoneTile,
+        `${style} dark stone floor`,
+      );
+      expectSurfaceMaterial(
+        colors.plinth,
+        roughness.plinth,
+        `${style} dark plinth`,
+      );
+      expect(wallTopColors(), `${style} dark wall top`).toEqual([
+        colors.wallTop,
+      ]);
+    }
+
+    runtime.setOpeningStyle("farmhouse");
+    flushFrame(600);
+    runtime.setTheme("light");
+    flushFrame(16);
+    const farmhouseLight = openingStyleSurfaceColors.farmhouse.light;
+    const farmhouseRoughness = openingStyleSurfaceRoughness.farmhouse;
+    expectSurfaceMaterial(
+      farmhouseLight.wall,
+      farmhouseRoughness.wall,
+      "farmhouse light wall after theme toggle",
+    );
+    expectSurfaceMaterial(
+      farmhouseLight.timberFloor,
+      farmhouseRoughness.timberFloor,
+      "farmhouse light timber after theme toggle",
+    );
+    expectSurfaceMaterial(
+      farmhouseLight.plinth,
+      farmhouseRoughness.plinth,
+      "farmhouse light plinth after theme toggle",
+    );
+    expect(wallTopColors()).toEqual([farmhouseLight.wallTop]);
+
+    runtime.setTheme("dark");
+    flushFrame(16);
+    const farmhouseDark = openingStyleSurfaceColors.farmhouse.dark;
+    expectSurfaceMaterial(
+      farmhouseDark.wall,
+      farmhouseRoughness.wall,
+      "farmhouse dark wall after theme toggle",
+    );
+    expect(wallTopColors()).toEqual([farmhouseDark.wallTop]);
+
+    runtime.setOpeningStyle("original");
+    flushFrame(600);
+    expectSurfaceMaterial(
+      0x91859a,
+      originalLightDefaultRoughness,
+      "original dark wall restored",
+    );
+    expectSurfaceMaterial(
+      0x9b7557,
+      originalLightDefaultRoughness,
+      "original dark oak restored",
+    );
+    expect(wallTopColors()).toEqual([0x342939]);
   });
 
   it("preserves the openings closed state while switching opening styles", () => {

@@ -9,6 +9,9 @@ import {
   type OpeningStyle,
   openingStyleColors,
   openingStyleDarkColors,
+  openingStyleSurfaceColors,
+  openingStyleSurfaceColorsFor,
+  openingStyleSurfaceRoughness,
   openingStyles,
   patioDoorCompositionForStyle,
   type Storey3dScene,
@@ -634,6 +637,91 @@ describe("3D opening styles — popular current styles", () => {
     expect(openingStyleColors.japandi.windowFrame).toBe(0xd6be9b);
     expect(openingStyleColors["modern-barn"].windowFrame).toBe(0x2a2e33);
     expect(openingStyleColors["mid-century"].windowFrame).toBe(0x9b5b36);
+  });
+
+  it("defines cohesive natural architectural surface palettes for every non-original style", () => {
+    expect(openingStyleSurfaceColorsFor("farmhouse", "light")).toEqual(
+      openingStyleSurfaceColors.farmhouse.light,
+    );
+    expect(openingStyleSurfaceColorsFor("farmhouse", "dark")).toEqual(
+      openingStyleSurfaceColors.farmhouse.dark,
+    );
+    expect(openingStyleSurfaceColors.farmhouse.light).toEqual({
+      wall: 0xf6f2ea,
+      wallTop: 0xeae3d6,
+      timberFloor: 0xd8be9a,
+      stoneTile: 0xe5dec9,
+      plinth: 0xc7bca8,
+    });
+    expect(openingStyleSurfaceColors.farmhouse.dark).toEqual({
+      wall: 0x35322d,
+      wallTop: 0x423e37,
+      timberFloor: 0x6e5b46,
+      stoneTile: 0x555046,
+      plinth: 0x45413a,
+    });
+    expect(openingStyleSurfaceColors["modern-barn"].light).toEqual({
+      wall: 0xeae8e3,
+      wallTop: 0xd6d4ce,
+      timberFloor: 0xb9a389,
+      stoneTile: 0xc9ccc8,
+      plinth: 0x6d7175,
+    });
+    expect(openingStyleSurfaceColors["modern-barn"].dark).toEqual({
+      wall: 0x2e3033,
+      wallTop: 0x3c3f43,
+      timberFloor: 0x5c4f42,
+      stoneTile: 0x45484b,
+      plinth: 0x34373b,
+    });
+    expect(openingStyleSurfaceColors.japandi.light).toEqual({
+      wall: 0xede5d7,
+      wallTop: 0xdfd5c3,
+      timberFloor: 0xdec9a8,
+      stoneTile: 0xdbd3c5,
+      plinth: 0xc4b8a5,
+    });
+    expect(openingStyleSurfaceColors.japandi.dark).toEqual({
+      wall: 0x34302a,
+      wallTop: 0x423c34,
+      timberFloor: 0x73644e,
+      stoneTile: 0x4f4b43,
+      plinth: 0x443f38,
+    });
+    expect(openingStyleSurfaceColors["mid-century"].light).toEqual({
+      wall: 0xf4efe6,
+      wallTop: 0xe3dacb,
+      timberFloor: 0xb8845a,
+      stoneTile: 0xdfc8af,
+      plinth: 0xc6b49d,
+    });
+    expect(openingStyleSurfaceColors["mid-century"].dark).toEqual({
+      wall: 0x322f2b,
+      wallTop: 0x403a33,
+      timberFloor: 0x5f432e,
+      stoneTile: 0x594a3d,
+      plinth: 0x473f36,
+    });
+    expect(Object.keys(openingStyleSurfaceColors)).toEqual([
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ]);
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const) {
+      const roughness = openingStyleSurfaceRoughness[style];
+      for (const value of Object.values(roughness)) {
+        expect(value).toBeGreaterThan(0.4);
+        expect(value).toBeLessThanOrEqual(1);
+      }
+      expect(roughness.timberFloor).not.toBe(0.89);
+      expect(roughness.wall).not.toBe(0.89);
+    }
   });
 
   it("gives glazed doors style-accurate transoms, French grids and stile-flush hardware", () => {
