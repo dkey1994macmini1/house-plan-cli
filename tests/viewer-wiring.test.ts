@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -168,10 +168,14 @@ describe("3D viewer wiring", () => {
   });
 
   it("keeps the hand-written viewer script free of duplicated solar math and style catalogs", async () => {
-    const source = await readFile(
-      join(process.cwd(), "src/modules/comments/html-viewer.ts"),
-      "utf8",
+    const viewerDirectory = join(process.cwd(), "src/modules/viewer");
+    const files = (await readdir(viewerDirectory)).filter((name) =>
+      name.endsWith(".ts"),
     );
+    const sources = await Promise.all(
+      files.map((name) => readFile(join(viewerDirectory, name), "utf8")),
+    );
+    const source = sources.join("\n");
     for (const duplicated of [
       "function solarEphemeris",
       "function solarJulianDay",

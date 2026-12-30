@@ -14,7 +14,7 @@ import {
   type ProjectSwitcherEntry,
   renderHtmlDocument,
   renderPlanViewUpdate,
-} from "./html-viewer.js";
+} from "../viewer/index.js";
 import {
   type CommentAuthor,
   CommentsError,

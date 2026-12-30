@@ -20,6 +20,7 @@ import {
   renderPng,
   renderSvg,
 } from "../render/index.js";
+import { type RenderHtmlResult, renderHtmlToFile } from "../viewer/index.js";
 import { AreaDrawing } from "./area-drawing.js";
 import {
   type AreaNoteAssetPorts,
@@ -45,7 +46,6 @@ import {
   type ReplyInput,
   type ThreadStatusInput,
 } from "./domain.js";
-import { type RenderHtmlResult, renderHtmlToFile } from "./html-viewer.js";
 import {
   type CommentContext,
   type CommentEvent,

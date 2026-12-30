@@ -16,11 +16,6 @@ import {
   renderHtmlToFile,
 } from "../src/modules/comments/index.js";
 import {
-  type FreehandStrokeOptions,
-  perfectFreehandBrowserSource,
-  strokeToSvgPath,
-} from "../src/modules/comments/perfect-freehand.js";
-import {
   MessageIdSchema,
   ProposalIdSchema,
   ThreadIdSchema,
@@ -28,6 +23,11 @@ import {
 import { ArtifactSafetyError } from "../src/modules/filesystem/index.js";
 import type { HousePlan } from "../src/modules/plan/index.js";
 import { parseRenderSettings } from "../src/modules/render/render-options.js";
+import {
+  type FreehandStrokeOptions,
+  perfectFreehandBrowserSource,
+  strokeToSvgPath,
+} from "../src/modules/viewer/index.js";
 import {
   computeSolarDaySummary,
   computeSolarPosition,

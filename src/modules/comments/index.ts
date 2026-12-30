@@ -1,4 +1,14 @@
 export {
+  type PlanLevelViewUpdate,
+  type PlanViewUpdate,
+  type RenderHtmlFileInput,
+  type RenderHtmlInput,
+  type RenderHtmlResult,
+  renderHtmlDocument,
+  renderHtmlToFile,
+  renderPlanViewUpdate,
+} from "../viewer/index.js";
+export {
   type ApplyProposalInput,
   appendReply,
   applyProposalChange,
@@ -18,16 +28,6 @@ export {
   type ReplyInput,
   type ThreadStatusInput,
 } from "./domain.js";
-export {
-  type PlanLevelViewUpdate,
-  type PlanViewUpdate,
-  type RenderHtmlFileInput,
-  type RenderHtmlInput,
-  type RenderHtmlResult,
-  renderHtmlDocument,
-  renderHtmlToFile,
-  renderPlanViewUpdate,
-} from "./html-viewer.js";
 export {
   type CommentAuthor,
   type CommentContext,

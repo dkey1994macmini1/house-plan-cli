@@ -2,6 +2,12 @@ import * as Either from "effect/Either";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { OperationSchema } from "../plan/index.js";
+import {
+  maxAreaDrawingPoints,
+  maxAreaDrawingStrokes,
+} from "../viewer/index.js";
+
+export { maxAreaDrawingPoints, maxAreaDrawingStrokes };
 
 const GridCentimetre = Schema.Number.pipe(
   Schema.filter((value) =>
@@ -25,9 +31,6 @@ const FiniteDrawingCoordinate = Schema.Number.pipe(
     Number.isFinite(value) ? undefined : "must be a finite number",
   ),
 );
-
-export const maxAreaDrawingStrokes = 100;
-export const maxAreaDrawingPoints = 2000;
 
 export const DrawingPointSchema = Schema.Struct({
   x: FiniteDrawingCoordinate,
