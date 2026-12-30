@@ -19,6 +19,7 @@ import {
   Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { createDropMarker } from "./drop-marker.js";
 import { furnitureParts } from "./furniture.js";
 import { horizontalAngleFromY } from "./geometry.js";
 import type {
@@ -373,6 +374,7 @@ export const createDiorama = (
   background: Color,
 ) => {
   const lighting = createLighting(scene);
+  const dropMarker = createDropMarker(scene);
   const materials = createMaterials();
   const unitBox = new BoxGeometry();
   const edges = new EdgesGeometry(unitBox, 25);
@@ -577,6 +579,7 @@ export const createDiorama = (
   };
 
   const rebuild = (storey: Storey3dScene): void => {
+    dropMarker.hide();
     group.clear();
     cuts.length = 0;
     openingAnimators.length = 0;
@@ -640,6 +643,7 @@ export const createDiorama = (
 
   const setTheme = (theme: Viewer3dTheme): void => {
     palette = palettes[theme];
+    dropMarker.setTheme(theme);
     background.setHex(palette.background);
     for (const [finish, material] of materials)
       material.color.setHex(palette[finish]);
@@ -721,5 +725,9 @@ export const createDiorama = (
     orientLabels,
     setOpeningsClosed,
     advanceOpenings,
+    setDropPreview: (point: HorizontalPoint | null): void => {
+      if (point === null) dropMarker.hide();
+      else dropMarker.show(point);
+    },
   };
 };

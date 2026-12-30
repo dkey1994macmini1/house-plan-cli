@@ -61,6 +61,8 @@ export type Viewer3dRuntime = Readonly<{
   resetView: () => void;
   enterFirstPerson: (point?: HorizontalPoint) => void;
   enterFirstPersonAtScreen: (clientX: number, clientY: number) => boolean;
+  previewFirstPersonDropAtScreen: (clientX: number, clientY: number) => boolean;
+  clearFirstPersonDropPreview: () => void;
   exitFirstPerson: () => void;
   isFirstPerson: () => boolean;
   setOpeningsClosed: (closed: boolean) => void;
@@ -493,6 +495,7 @@ export const createViewer3dRuntime = (
   let orbitView: OrbitViewState | null = null;
   let lastFirstPersonFrame = 0;
   let lookDrag: LookDrag | null = null;
+  let dropPreviewShown = false;
   let openingsClosed = false;
   let refreshOrbitZoomReadout = (): void => {};
   const walkerWallModes = new FirstPersonWallModeMemory();
@@ -767,8 +770,39 @@ export const createViewer3dRuntime = (
     return point;
   };
 
+  const hideDropPreview = (): void => {
+    if (!dropPreviewShown) return;
+    dropPreviewShown = false;
+    diorama.setDropPreview(null);
+    requestFrame();
+  };
+
+  const previewFirstPersonDropAtScreen = (
+    clientX: number,
+    clientY: number,
+  ): boolean => {
+    if (isFirstPersonView() || !currentStorey) {
+      hideDropPreview();
+      return false;
+    }
+    const point = floorPointAtScreen(clientX, clientY);
+    if (!point) {
+      hideDropPreview();
+      return false;
+    }
+    dropPreviewShown = true;
+    diorama.setDropPreview(point);
+    requestFrame();
+    return true;
+  };
+
+  const clearFirstPersonDropPreview = (): void => {
+    hideDropPreview();
+  };
+
   function enterFirstPerson(point?: HorizontalPoint): void {
     if (firstPerson || !currentStorey) return;
+    hideDropPreview();
     const storey = currentStorey;
     const placement = interiorFloorPoint(
       storey,
@@ -855,6 +889,8 @@ export const createViewer3dRuntime = (
 
   const setStorey = (storey: Storey3dScene): void => {
     orbit = null;
+    dropPreviewShown = false;
+    diorama.setDropPreview(null);
     currentStorey = storey;
     wallMotion.reset();
     diorama.rebuild(storey);
@@ -1069,6 +1105,8 @@ export const createViewer3dRuntime = (
     rotateQuarterTurn,
     enterFirstPerson,
     enterFirstPersonAtScreen,
+    previewFirstPersonDropAtScreen,
+    clearFirstPersonDropPreview,
     exitFirstPerson,
     isFirstPerson: () => firstPerson,
     setOpeningsClosed,

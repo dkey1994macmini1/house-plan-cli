@@ -380,6 +380,22 @@ const sceneObjectsNamed = (prefix: string): import("three").Object3D[] => {
   return found;
 };
 
+const dropMarkerObject = (): import("three").Object3D | null =>
+  sceneObjectsNamed("drop-marker").find(
+    (object) => object.name === "drop-marker",
+  ) ?? null;
+
+const screenPointForWorld = (
+  camera: import("three").PerspectiveCamera,
+  point: { x: number; y: number; z: number },
+): { clientX: number; clientY: number } => {
+  const projected = new Vector3(point.x, point.y, point.z).project(camera);
+  return {
+    clientX: ((projected.x + 1) / 2) * 1000,
+    clientY: ((1 - projected.y) / 2) * 700,
+  };
+};
+
 const glazedDoorsStorey = (): Storey3dScene => {
   const operations = [
     { kind: "level.upsert" as const, name: "glazed", elevationCm: 0, order: 0 },
@@ -789,6 +805,218 @@ describe("3D first-person runtime", () => {
         z: camera.position.z,
       }),
     ).toBe(true);
+  });
+
+  it("previews the lifted 3D floor drop target at valid interior spots and hides it for voids, outside floor and outside canvas", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    const storeys = storeysOf(twoStoreyOperations());
+    const upper = storeys[1];
+    if (!upper) throw new Error("Expected an upper storey");
+    const exterior = storeys[0];
+    if (!exterior) throw new Error("Expected a ground storey");
+    runtime.setStorey(upper);
+    flushFrame(600);
+    const orbitCamera = runtimeHarness.camera;
+    if (!orbitCamera) throw new Error("Expected an orbit camera snapshot");
+
+    const firstSpot = screenPointForWorld(orbitCamera, {
+      x: 250,
+      y: 0,
+      z: -200,
+    });
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        firstSpot.clientX,
+        firstSpot.clientY,
+      ),
+    ).toBe(true);
+    const marker = dropMarkerObject();
+    if (!marker) throw new Error("Expected the 3D drop marker");
+    expect(marker.visible).toBe(true);
+    expect(marker.position.x).toBeCloseTo(250, 0);
+    expect(marker.position.z).toBeCloseTo(-200, 0);
+    const ring = sceneObjectsNamed("drop-marker-ring")[0];
+    if (!ring) throw new Error("Expected the drop target ring");
+    expect(ring.position.y).toBeGreaterThan(1);
+
+    const secondSpot = screenPointForWorld(orbitCamera, {
+      x: 180,
+      y: 0,
+      z: -140,
+    });
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        secondSpot.clientX,
+        secondSpot.clientY,
+      ),
+    ).toBe(true);
+    expect(marker.visible).toBe(true);
+    expect(marker.position.x).toBeCloseTo(180, 0);
+    expect(marker.position.z).toBeCloseTo(-140, 0);
+
+    const stairVoidSpot = screenPointForWorld(orbitCamera, {
+      x: 530,
+      y: 0,
+      z: -170,
+    });
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        stairVoidSpot.clientX,
+        stairVoidSpot.clientY,
+      ),
+    ).toBe(false);
+    expect(marker.visible).toBe(false);
+
+    const lawnSpot = screenPointForWorld(orbitCamera, {
+      x: 950,
+      y: 0,
+      z: -900,
+    });
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        lawnSpot.clientX,
+        lawnSpot.clientY,
+      ),
+    ).toBe(false);
+    expect(marker.visible).toBe(false);
+    expect(runtime.previewFirstPersonDropAtScreen(1001, 350)).toBe(false);
+    expect(marker.visible).toBe(false);
+
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        firstSpot.clientX,
+        firstSpot.clientY,
+      ),
+    ).toBe(true);
+    expect(marker.visible).toBe(true);
+    runtime.clearFirstPersonDropPreview();
+    expect(marker.visible).toBe(false);
+
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        firstSpot.clientX,
+        firstSpot.clientY,
+      ),
+    ).toBe(true);
+    runtime.setStorey(exterior);
+    expect(marker.visible).toBe(false);
+    flushFrame(600);
+    const groundCamera = runtimeHarness.camera;
+    if (!groundCamera) throw new Error("Expected a ground camera snapshot");
+    const groundSpot = screenPointForWorld(groundCamera, {
+      x: 300,
+      y: 0,
+      z: -200,
+    });
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        groundSpot.clientX,
+        groundSpot.clientY,
+      ),
+    ).toBe(true);
+    expect(marker.visible).toBe(true);
+    runtime.enterFirstPerson();
+    expect(marker.visible).toBe(false);
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        groundSpot.clientX,
+        groundSpot.clientY,
+      ),
+    ).toBe(false);
+  });
+
+  it("enters first person at two distinct dropped interior floor points instead of the default center", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    const storey = groundStorey();
+    runtime.setStorey(storey);
+    flushFrame(600);
+    const orbitCamera = runtimeHarness.camera;
+    if (!orbitCamera) throw new Error("Expected an orbit camera snapshot");
+    const defaultPoint = defaultPersonPosition(storey);
+    const firstDrop = { x: 180, y: 0, z: -160 };
+    const secondDrop = { x: 430, y: 0, z: -300 };
+    expect(pointLiesOnStoreyFloor(storey, firstDrop)).toBe(true);
+    expect(pointLiesOnStoreyFloor(storey, secondDrop)).toBe(true);
+
+    const firstScreen = screenPointForWorld(orbitCamera, firstDrop);
+    expect(
+      runtime.previewFirstPersonDropAtScreen(
+        firstScreen.clientX,
+        firstScreen.clientY,
+      ),
+    ).toBe(true);
+    expect(
+      runtime.enterFirstPersonAtScreen(
+        firstScreen.clientX,
+        firstScreen.clientY,
+      ),
+    ).toBe(true);
+    flushFrame(600);
+    const firstCamera = runtimeHarness.camera;
+    if (!firstCamera) throw new Error("Expected the first dropped camera");
+    expect(firstCamera.position.x).toBeCloseTo(firstDrop.x, 0);
+    expect(firstCamera.position.z).toBeCloseTo(firstDrop.z, 0);
+    expect(firstCamera.position.y).toBeCloseTo(168, 4);
+    expect(
+      Math.hypot(
+        firstCamera.position.x - defaultPoint.x,
+        firstCamera.position.z - defaultPoint.z,
+      ),
+    ).toBeGreaterThan(50);
+
+    runtime.exitFirstPerson();
+    flushFrame(600);
+    const secondScreen = screenPointForWorld(orbitCamera, secondDrop);
+    expect(
+      runtime.enterFirstPersonAtScreen(
+        secondScreen.clientX,
+        secondScreen.clientY,
+      ),
+    ).toBe(true);
+    flushFrame(600);
+    const secondCamera = runtimeHarness.camera;
+    if (!secondCamera) throw new Error("Expected the second dropped camera");
+    expect(secondCamera.position.x).toBeCloseTo(secondDrop.x, 0);
+    expect(secondCamera.position.z).toBeCloseTo(secondDrop.z, 0);
+    expect(
+      Math.hypot(
+        secondCamera.position.x - firstCamera.position.x,
+        secondCamera.position.z - firstCamera.position.z,
+      ),
+    ).toBeGreaterThan(100);
+  });
+
+  it("cancels a drop on the lawn or a stair void without entering walk mode", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    const storeys = storeysOf(twoStoreyOperations());
+    const upper = storeys[1];
+    if (!upper) throw new Error("Expected an upper storey");
+    runtime.setStorey(upper);
+    flushFrame(600);
+    const orbitCamera = runtimeHarness.camera;
+    if (!orbitCamera) throw new Error("Expected an orbit camera snapshot");
+    const lawn = screenPointForWorld(orbitCamera, { x: 950, y: 0, z: -900 });
+    expect(runtime.enterFirstPersonAtScreen(lawn.clientX, lawn.clientY)).toBe(
+      false,
+    );
+    const stairVoid = screenPointForWorld(orbitCamera, {
+      x: 530,
+      y: 0,
+      z: -170,
+    });
+    expect(
+      runtime.enterFirstPersonAtScreen(stairVoid.clientX, stairVoid.clientY),
+    ).toBe(false);
+    expect(runtime.isFirstPerson()).toBe(false);
   });
 
   it("preserves the saved orbit camera when re-entering first person during the exit animation", () => {

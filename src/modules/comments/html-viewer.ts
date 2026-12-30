@@ -87,6 +87,7 @@ export const escapeJsonForScript = (value: unknown): string =>
 
 const viewerCss = `
 :root{--bg:#F5F3EF;--ink:#2f3c40;--body:#465659;--muted:#6d7a7d;--subtle:#94a0a2;--line:rgba(110,116,112,0.16);--line-soft:rgba(110,116,112,0.10);--line-strong:rgba(110,116,112,0.28);--accent:#4c7480;--accent-hover:#3f626d;--active-ink:#2d4d56;--active-tint:#e7f0f2;--active-soft:#e7f0f2;--active-line:rgba(76,116,128,0.28);--hover-tint:rgba(76,116,128,0.06);--track:rgba(110,116,112,0.08);--scrollbar:rgba(110,116,112,0.24);--on-accent:#fbfdfd;--glass:#fbfaf6;--surface:#fbfaf6;--surface-2:#fcfbf8;--card:#fcfbf8;--field:#f1f0ea;--selection-fill:rgba(76,116,128,0.15);--selected:#426873;--text-selection:rgba(76,116,128,0.24);--focus-ring:rgba(76,116,128,0.18);--shadow:rgba(70,80,82,0.07);--shadow-lg:rgba(70,80,82,0.13);--scrim:rgba(36,44,46,0.24);--wait:#c08d5e;--open:#4c7480;--done:#7f968e;--agent-line:rgba(76,116,128,0.38);--error-bg:#f6eae6;--error-ink:#8c4a38;--error-line:rgba(150,74,54,0.22)}
+:root{--walk-drop-accent:#b77355;--walk-drop-tint:rgba(183,115,85,0.20);--walk-drop-line:rgba(183,115,85,0.46)}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px}
 .stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}
@@ -164,9 +165,16 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .dock-btn[hidden],.mode-group[hidden]{display:none}
 .wall-modes{white-space:nowrap}
 .walk-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.walk-btn{cursor:grab}
+.walk-btn.active,.walk-btn[aria-pressed="true"]{cursor:pointer}
 .walk-btn svg{width:17px;height:17px;display:block}
 .walk-btn.active,.walk-btn[aria-pressed="true"]{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow)}
 .walk-btn.dragging{cursor:grabbing;opacity:.75}
+.walk-drag-ghost{position:fixed;left:0;top:0;z-index:60;display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:999px;border:1.5px solid var(--walk-drop-line);background:var(--surface);color:var(--walk-drop-accent);box-shadow:0 14px 26px var(--shadow-lg),0 2px 6px var(--shadow);pointer-events:none;user-select:none;-webkit-user-select:none;transform:translate(-50%,-118%);transition:box-shadow .12s ease,border-color .12s ease,color .12s ease,background-color .12s ease,opacity .12s ease}
+.walk-drag-ghost[hidden]{display:none}
+.walk-drag-ghost svg{width:21px;height:21px;display:block}
+.walk-drag-ghost.valid{box-shadow:0 14px 26px var(--shadow-lg),0 0 0 5px var(--walk-drop-tint);border-color:var(--walk-drop-accent);background:var(--surface)}
+.walk-drag-ghost.invalid{opacity:.58;color:var(--muted);border-color:var(--line);box-shadow:0 6px 14px var(--shadow)}
 .openings-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px}
 .openings-btn svg{width:17px;height:17px;display:block}
 .openings-btn.active,.openings-btn[aria-pressed="true"]{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow)}
@@ -440,6 +448,7 @@ const darkChromeRules: readonly string[] = [
   ".minimap-fov{fill:rgba(224,160,120,0.26);stroke:#d99570}",
   ".minimap-person-pin{fill:#d99570;stroke:#241f1a}",
   ".minimap-person-core{fill:#241f1a}",
+  ":root{--walk-drop-accent:#d99570;--walk-drop-tint:rgba(217,149,112,0.24);--walk-drop-line:rgba(217,149,112,0.55)}",
 ];
 
 const scopedDarkChromeRule = (rule: string, scope: string): string => {
@@ -3005,6 +3014,7 @@ const viewer3dScript = (
   var viewer3dFactoryCache = null;
   var viewer3dFactoryResolved = false;
   var suppressNextWalkClick = false;
+  var walkDrag = null;
   var storeyScenesByLevel = {};
   (state.scene3d && Array.isArray(state.scene3d.storeys) ? state.scene3d.storeys : []).forEach(function(storey){
     if (storey && storey.levelId) storeyScenesByLevel[storey.levelId] = storey;
@@ -3050,11 +3060,12 @@ const viewer3dScript = (
   function handleFirstPersonChange(active, wallMode){
     app.walking = !!active;
     if (wallMode) app.wallMode = wallMode;
+    if (app.walking) cancelWalkDrag(false);
     var walkBtn = document.getElementById("walk-person");
     if (walkBtn) {
       walkBtn.setAttribute("aria-pressed", app.walking ? "true" : "false");
       walkBtn.setAttribute("aria-label", app.walking ? "Exit first-person walk" : "Walk through in first person");
-      walkBtn.setAttribute("title", app.walking ? "Exit walk (Esc)" : "Walk through — drag onto the floor or click");
+      walkBtn.setAttribute("title", app.walking ? "Exit walk (Esc)" : "Drag onto the 3D floor to place, or click to walk");
       if (walkBtn.classList) walkBtn.classList.toggle("active", app.walking);
     }
     updateViewModeControls();
@@ -3082,52 +3093,123 @@ const viewer3dScript = (
     if (typeof runtime.enterFirstPerson === "function") runtime.enterFirstPerson();
   }
 
+  function walkDragGhost(){
+    return document.getElementById("walk-drag-ghost");
+  }
+
+  function showWalkDragGhost(clientX, clientY, valid){
+    var ghost = walkDragGhost();
+    if (!ghost) return;
+    ghost.style.left = clientX + "px";
+    ghost.style.top = clientY + "px";
+    ghost.setAttribute("data-valid", valid ? "true" : "false");
+    if (ghost.classList) {
+      ghost.classList.toggle("valid", !!valid);
+      ghost.classList.toggle("invalid", !valid);
+    }
+    setNodeHidden(ghost, false);
+  }
+
+  function hideWalkDragGhost(){
+    var ghost = walkDragGhost();
+    if (!ghost) return;
+    setNodeHidden(ghost, true);
+    if (ghost.classList) {
+      ghost.classList.remove("valid");
+      ghost.classList.remove("invalid");
+    }
+    ghost.removeAttribute("data-valid");
+  }
+
+  function previewWalkDrop(runtime, clientX, clientY){
+    if (!runtime || typeof runtime.previewFirstPersonDropAtScreen !== "function") return false;
+    return runtime.previewFirstPersonDropAtScreen(clientX, clientY) === true;
+  }
+
+  function clearWalkDropPreview(runtime){
+    if (runtime && typeof runtime.clearFirstPersonDropPreview === "function") runtime.clearFirstPersonDropPreview();
+  }
+
+  function removeWalkDragClass(){
+    var walkBtn = document.getElementById("walk-person");
+    if (walkBtn && walkBtn.classList) walkBtn.classList.remove("dragging");
+  }
+
+  function suppressWalkClickOnce(){
+    suppressNextWalkClick = true;
+    setTimeout(function(){ suppressNextWalkClick = false; }, 0);
+  }
+
+  function cancelWalkDrag(suppressClick){
+    if (!walkDrag) return;
+    var pointerId = walkDrag.pointerId;
+    var dragging = walkDrag.dragging;
+    walkDrag = null;
+    var walkBtn = document.getElementById("walk-person");
+    if (walkBtn && pointerId !== undefined) releasePointer(walkBtn, pointerId);
+    removeWalkDragClass();
+    hideWalkDragGhost();
+    clearWalkDropPreview(viewer3dRuntime || ensureViewer3dRuntime());
+    if (suppressClick || dragging) suppressWalkClickOnce();
+  }
+
   function wireWalkPersonControl(){
     var walkBtn = document.getElementById("walk-person");
     if (!walkBtn) return;
-    var drag = null;
     walkBtn.addEventListener("pointerdown", function(event){
       if (!event || app.viewMode !== "3d") return;
+      if (app.walking) return;
       suppressNextWalkClick = false;
       cancelEvent(event);
       var startX = typeof event.clientX === "number" ? event.clientX : 0;
       var startY = typeof event.clientY === "number" ? event.clientY : 0;
-      drag = { pointerId: event.pointerId, startX: startX, startY: startY, dragging: false };
+      walkDrag = { pointerId: event.pointerId, startX: startX, startY: startY, dragging: false };
       if (event.pointerId !== undefined) capturePointer(walkBtn, event.pointerId);
     });
     walkBtn.addEventListener("pointermove", function(event){
-      if (!drag || !event || event.pointerId !== drag.pointerId) return;
+      if (!walkDrag || !event || event.pointerId !== walkDrag.pointerId) return;
       cancelEvent(event);
-      var dx = (typeof event.clientX === "number" ? event.clientX : 0) - drag.startX;
-      var dy = (typeof event.clientY === "number" ? event.clientY : 0) - drag.startY;
-      if (!drag.dragging && Math.sqrt(dx * dx + dy * dy) > 6) {
-        drag.dragging = true;
+      var clientX = typeof event.clientX === "number" ? event.clientX : walkDrag.startX;
+      var clientY = typeof event.clientY === "number" ? event.clientY : walkDrag.startY;
+      var dx = clientX - walkDrag.startX;
+      var dy = clientY - walkDrag.startY;
+      if (!walkDrag.dragging && Math.sqrt(dx * dx + dy * dy) > 6) {
+        walkDrag.dragging = true;
         if (walkBtn.classList) walkBtn.classList.add("dragging");
       }
+      if (!walkDrag.dragging) return;
+      var runtime = viewer3dRuntime || ensureViewer3dRuntime();
+      var valid = previewWalkDrop(runtime, clientX, clientY);
+      showWalkDragGhost(clientX, clientY, valid);
     });
     walkBtn.addEventListener("pointerup", function(event){
-      if (!drag || !event || event.pointerId !== drag.pointerId) return;
-      var pointerId = drag.pointerId;
-      var clientX = typeof event.clientX === "number" ? event.clientX : drag.startX;
-      var clientY = typeof event.clientY === "number" ? event.clientY : drag.startY;
-      var dx = clientX - drag.startX;
-      var dy = clientY - drag.startY;
-      var wasDragging = drag.dragging || Math.sqrt(dx * dx + dy * dy) > 6;
-      drag = null;
-      if (walkBtn.classList) walkBtn.classList.remove("dragging");
+      if (!walkDrag || !event || event.pointerId !== walkDrag.pointerId) return;
+      var pointerId = walkDrag.pointerId;
+      var clientX = typeof event.clientX === "number" ? event.clientX : walkDrag.startX;
+      var clientY = typeof event.clientY === "number" ? event.clientY : walkDrag.startY;
+      var dx = clientX - walkDrag.startX;
+      var dy = clientY - walkDrag.startY;
+      var wasDragging = walkDrag.dragging || Math.sqrt(dx * dx + dy * dy) > 6;
+      walkDrag = null;
+      removeWalkDragClass();
+      hideWalkDragGhost();
       if (pointerId !== undefined) releasePointer(walkBtn, pointerId);
-      if (!wasDragging) return;
-      suppressNextWalkClick = true;
-      setTimeout(function(){ suppressNextWalkClick = false; }, 0);
-      if (app.walking) return;
       var runtime = viewer3dRuntime || ensureViewer3dRuntime();
+      clearWalkDropPreview(runtime);
+      if (!wasDragging) return;
+      suppressWalkClickOnce();
+      if (app.walking) return;
       if (!runtime || typeof runtime.enterFirstPersonAtScreen !== "function") return;
       runtime.enterFirstPersonAtScreen(clientX, clientY);
     });
     walkBtn.addEventListener("pointercancel", function(){
-      if (drag && drag.pointerId !== undefined) releasePointer(walkBtn, drag.pointerId);
-      drag = null;
-      if (walkBtn.classList) walkBtn.classList.remove("dragging");
+      cancelWalkDrag(false);
+    });
+    document.addEventListener("keydown", function(event){
+      if (!walkDrag || !event) return;
+      if (event.key !== "Escape" && event.code !== "Escape") return;
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      cancelWalkDrag(true);
     });
     walkBtn.addEventListener("click", function(){
       if (suppressNextWalkClick) {
@@ -3172,7 +3254,7 @@ const viewer3dScript = (
     if (walkBtn) {
       walkBtn.setAttribute("aria-pressed", walking ? "true" : "false");
       walkBtn.setAttribute("aria-label", walking ? "Exit first-person walk" : "Walk through in first person");
-      walkBtn.setAttribute("title", walking ? "Exit walk (Esc)" : "Walk through — drag onto the floor or click");
+      walkBtn.setAttribute("title", walking ? "Exit walk (Esc)" : "Drag onto the 3D floor to place, or click to walk");
       if (walkBtn.classList) walkBtn.classList.toggle("active", walking);
     }
     ["cutaway", "section", "full"].forEach(function(mode){
@@ -3260,6 +3342,8 @@ const viewer3dScript = (
       updateViewModeControls();
       return;
     }
+    cancelWalkDrag(false);
+    if (nextMode === "2d") clearWalkDropPreview(viewer3dRuntime);
     if (nextMode === "2d" && app.walking && viewer3dRuntime && typeof viewer3dRuntime.exitFirstPerson === "function") {
       viewer3dRuntime.exitFirstPerson();
     }
@@ -3429,6 +3513,7 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
 ${views.join("")}
 <div id="viewer-3d" class="viewer-3d" aria-label="3D view" hidden><div id="viewer-3d-notice" class="viewer-3d-notice" role="status" aria-live="polite" hidden></div></div>
 </section>
+<div id="walk-drag-ghost" class="walk-drag-ghost" aria-hidden="true" hidden><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4.6" r="2.1"/><path d="M12 8.2v5.2"/><path d="M12 13.4 8.8 19.8"/><path d="M12 13.4 15.2 19.8"/><path d="M8.4 10.2 12 9l3.6 1.2"/></svg></div>
 <div class="float-title-anchor">
 <div class="float-title">${projectTitle}${versionsToggleMarkup}${singleLevel ? "" : `<div id="level-pill" class="level-pills" role="tablist" aria-label="Levels">${levelButtons}</div>`}</div>
 ${versionsPopoverMarkup}
@@ -3451,7 +3536,7 @@ ${versionsPopoverMarkup}
 <button id="walls-section" type="button" class="dock-btn mode-btn" aria-pressed="false">Section 120cm</button>
 <button id="walls-full" type="button" class="dock-btn mode-btn" aria-pressed="false">Full</button>
 </div>
-<button id="walk-person" type="button" class="dock-btn walk-btn" aria-label="Walk through in first person" title="Walk through — drag onto the floor or click" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4.6" r="2.1"/><path d="M12 8.2v5.2"/><path d="M12 13.4 8.8 19.8"/><path d="M12 13.4 15.2 19.8"/><path d="M8.4 10.2 12 9l3.6 1.2"/></svg></button>
+<button id="walk-person" type="button" class="dock-btn walk-btn" aria-label="Walk through in first person" title="Drag onto the 3D floor to place, or click to walk" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4.6" r="2.1"/><path d="M12 8.2v5.2"/><path d="M12 13.4 8.8 19.8"/><path d="M12 13.4 15.2 19.8"/><path d="M8.4 10.2 12 9l3.6 1.2"/></svg></button>
 <button id="toggle-openings" type="button" class="dock-btn openings-btn" aria-label="Close all doors and windows" title="Close all doors and windows" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 21h18"/><path d="M5 21V4h7v17"/><path d="M9.6 12.4v1.2"/><rect x="15" y="6.5" width="5" height="8" rx="0.6"/><path d="M17.5 6.5v8"/></svg></button>
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
