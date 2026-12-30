@@ -1,5 +1,10 @@
 import { guardedWriteFile } from "../filesystem/index.js";
-import { type HousePlan, resolvePlan } from "../plan/index.js";
+import {
+  cardinalDirections,
+  defaultSiteLocation,
+  type HousePlan,
+  resolvePlan,
+} from "../plan/index.js";
 import {
   type AreaMode,
   darkPlanThemeCss,
@@ -14,6 +19,13 @@ import {
 } from "../render/index.js";
 import {
   buildPlan3dScene,
+  defaultOpeningStyle,
+  type OpeningStyle,
+  openingStyleAliases,
+  openingStyleDescriptions,
+  openingStyleLabels,
+  openingStyleSwatches,
+  openingStyles,
   type Plan3dScene,
   viewer3dBundleSource,
 } from "../viewer3d/index.js";
@@ -89,10 +101,48 @@ export const escapeJsonForScript = (value: unknown): string =>
     .replaceAll("\u2028", "\\u2028")
     .replaceAll("\u2029", "\\u2029");
 
+const openingStyleSwatchVariables = (theme: "light" | "dark"): string =>
+  `:root{${openingStyles
+    .map(
+      (style) =>
+        `--opening-swatch-${style}:${openingStyleSwatches[style][theme]}`,
+    )
+    .join(";")}}`;
+
+const openingStyleSwatchRules = openingStyles
+  .map(
+    (style) =>
+      `.opening-style-swatch[data-style="${style}"]{background:var(--opening-swatch-${style})}`,
+  )
+  .join("");
+
+const formatSiteCoordinates = (lat: number, lon: number): string => {
+  const latText = `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? "N" : "S"}`;
+  const lonText = `${Math.abs(lon).toFixed(1)}°${lon >= 0 ? "E" : "W"}`;
+  return `${latText} ${lonText}`;
+};
+
+const defaultSunLocationText = `Default · ${formatSiteCoordinates(defaultSiteLocation.lat, defaultSiteLocation.lon)} (set via CLI)`;
+
+const viewerSiteConfig = {
+  defaultSiteLocation: {
+    lat: defaultSiteLocation.lat,
+    lon: defaultSiteLocation.lon,
+    timezone: defaultSiteLocation.timezone,
+  },
+  cardinalDirections,
+};
+
+const viewerOpeningStyleConfig = {
+  defaultStyle: defaultOpeningStyle,
+  styles: openingStyles,
+  aliases: openingStyleAliases,
+};
+
 const viewerCss = `
 :root{--bg:#F5F3EF;--ink:#2f3c40;--body:#465659;--muted:#6d7a7d;--subtle:#94a0a2;--line:rgba(110,116,112,0.16);--line-soft:rgba(110,116,112,0.10);--line-strong:rgba(110,116,112,0.28);--accent:#4c7480;--accent-hover:#3f626d;--active-ink:#2d4d56;--active-tint:#e7f0f2;--active-soft:#e7f0f2;--active-line:rgba(76,116,128,0.28);--hover-tint:rgba(76,116,128,0.06);--track:rgba(110,116,112,0.08);--scrollbar:rgba(110,116,112,0.24);--on-accent:#fbfdfd;--glass:#fbfaf6;--surface:#fbfaf6;--surface-2:#fcfbf8;--card:#fcfbf8;--field:#f1f0ea;--selection-fill:rgba(76,116,128,0.15);--selected:#426873;--text-selection:rgba(76,116,128,0.24);--focus-ring:rgba(76,116,128,0.18);--shadow:rgba(70,80,82,0.07);--shadow-lg:rgba(70,80,82,0.13);--scrim:rgba(36,44,46,0.24);--wait:#c08d5e;--open:#4c7480;--done:#7f968e;--agent-line:rgba(76,116,128,0.38);--error-bg:#f6eae6;--error-ink:#8c4a38;--error-line:rgba(150,74,54,0.22)}
 :root{--walk-drop-accent:#b77355;--walk-drop-tint:rgba(183,115,85,0.20);--walk-drop-line:rgba(183,115,85,0.46)}
-:root{--opening-swatch-original:linear-gradient(135deg,#8f5e38 0 50%,#b47d4f 50% 100%);--opening-swatch-farmhouse:linear-gradient(135deg,#f2ede3 0 55%,#c5a47e 55% 100%);--opening-swatch-japandi:#d6be9b;--opening-swatch-modern-barn:#2a2e33;--opening-swatch-mid-century:#9b5b36}
+:root{${openingStyleSwatchVariables("light")}}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px}
 .stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}
@@ -164,11 +214,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .opening-style-option:hover{background:var(--hover-tint)}
 .opening-style-option.active,.opening-style-option[aria-pressed="true"]{background:var(--active-tint);color:var(--active-ink);font-weight:600}
 .opening-style-swatch{width:16px;height:16px;border-radius:5px;border:1px solid var(--line-soft);flex:none}
-.opening-style-swatch[data-style="original"]{background:var(--opening-swatch-original)}
-.opening-style-swatch[data-style="farmhouse"]{background:var(--opening-swatch-farmhouse)}
-.opening-style-swatch[data-style="japandi"]{background:var(--opening-swatch-japandi)}
-.opening-style-swatch[data-style="modern-barn"]{background:var(--opening-swatch-modern-barn)}
-.opening-style-swatch[data-style="mid-century"]{background:var(--opening-swatch-mid-century)}
+${openingStyleSwatchRules}
 .opening-style-name{display:flex;flex-direction:column;gap:1px;min-width:0}
 .opening-style-name small{font-size:10.5px;font-weight:500;color:var(--muted)}
 .opening-style-note{font-size:11px;color:var(--muted)}
@@ -538,7 +584,7 @@ const darkChromeRules: readonly string[] = [
   ".minimap-person-pin{fill:#d99570;stroke:#241f1a}",
   ".minimap-person-core{fill:#241f1a}",
   ":root{--walk-drop-accent:#d99570;--walk-drop-tint:rgba(217,149,112,0.24);--walk-drop-line:rgba(217,149,112,0.55)}",
-  ":root{--opening-swatch-original:linear-gradient(135deg,#9a6842 0 50%,#c0885a 50% 100%);--opening-swatch-farmhouse:linear-gradient(135deg,#dcd6ca 0 55%,#9a7d5c 55% 100%);--opening-swatch-japandi:#c9b08c;--opening-swatch-modern-barn:#383d43;--opening-swatch-mid-century:#ad6a42}",
+  openingStyleSwatchVariables("dark"),
 ];
 
 const scopedDarkChromeRule = (rule: string, scope: string): string => {
@@ -570,7 +616,7 @@ const watcherPrompt = [
 const sunPopoverMarkup = `<div id="sun-popover" class="sun-popover" role="dialog" aria-label="Sun lighting" hidden>
 <div id="sun-head" class="sun-head"><strong>Sun</strong><button id="sun-close" type="button" class="btn" aria-label="Close sun panel">×</button></div>
 <div class="sun-modes" role="group" aria-label="Lighting mode"><button id="sun-mode-studio" type="button" class="sun-seg active" aria-pressed="true">Studio</button><button id="sun-mode-sun" type="button" class="sun-seg" aria-pressed="false">Sun</button></div>
-<div id="sun-location" class="sun-location">Default · 52.0°N 19.5°E (set via CLI)</div>
+<div id="sun-location" class="sun-location">${defaultSunLocationText}</div>
 <label class="sun-date-row"><span>Date</span><input id="sun-date" type="date" value=""></label>
 <div class="sun-seasons" role="group" aria-label="Season"><button id="sun-season-spring" type="button" class="sun-pill" data-season="spring" aria-pressed="false">Spring</button><button id="sun-season-summer" type="button" class="sun-pill" data-season="summer" aria-pressed="false">Summer</button><button id="sun-season-autumn" type="button" class="sun-pill" data-season="autumn" aria-pressed="false">Autumn</button><button id="sun-season-winter" type="button" class="sun-pill" data-season="winter" aria-pressed="false">Winter</button></div>
 <div class="sun-times"><span>Sunrise<b id="sun-sunrise">--:--</b></span><span>Noon<b id="sun-noon">--:--</b></span><span>Sunset<b id="sun-sunset">--:--</b></span></div>
@@ -581,14 +627,15 @@ const sunPopoverMarkup = `<div id="sun-popover" class="sun-popover" role="dialog
 <div class="sun-footer"><span id="sun-top">Top: N (0°)</span><label class="sun-roof-toggle"><input id="sun-roof-shadow" type="checkbox" checked><span>Roof shadow</span></label></div>
 </div>`;
 
+const openingStyleOptionMarkup = (style: OpeningStyle): string => {
+  const active = style === defaultOpeningStyle;
+  return `<button id="opening-style-${style}" type="button" class="opening-style-option${active ? " active" : ""}" data-opening-style="${style}" aria-pressed="${active ? "true" : "false"}"><span class="opening-style-swatch" data-style="${style}" aria-hidden="true"></span><span class="opening-style-name">${escapeXml(openingStyleLabels[style])}<small>${escapeXml(openingStyleDescriptions[style])}</small></span></button>`;
+};
+
 const openingStylePopoverMarkup = `<div id="opening-style-popover" class="opening-style-popover" role="dialog" aria-label="3D opening style" hidden>
 <div id="opening-style-head" class="opening-style-head"><strong>Opening style</strong><button id="opening-style-close" type="button" class="btn" aria-label="Close opening style panel">×</button></div>
 <div class="opening-style-list" role="group" aria-label="Window and door style">
-<button id="opening-style-original" type="button" class="opening-style-option active" data-opening-style="original" aria-pressed="true"><span class="opening-style-swatch" data-style="original" aria-hidden="true"></span><span class="opening-style-name">Original<small>Default light wood</small></span></button>
-<button id="opening-style-farmhouse" type="button" class="opening-style-option" data-opening-style="farmhouse" aria-pressed="false"><span class="opening-style-swatch" data-style="farmhouse" aria-hidden="true"></span><span class="opening-style-name">Modern Farmhouse<small>Warm cream · linen plaster & oak</small></span></button>
-<button id="opening-style-modern-barn" type="button" class="opening-style-option" data-opening-style="modern-barn" aria-pressed="false"><span class="opening-style-swatch" data-style="modern-barn" aria-hidden="true"></span><span class="opening-style-name">Modern Barn<small>Anthracite · mineral & brushed oak</small></span></button>
-<button id="opening-style-japandi" type="button" class="opening-style-option" data-opening-style="japandi" aria-pressed="false"><span class="opening-style-swatch" data-style="japandi" aria-hidden="true"></span><span class="opening-style-name">Japandi<small>Pale ash · sand limewash</small></span></button>
-<button id="opening-style-mid-century" type="button" class="opening-style-option" data-opening-style="mid-century" aria-pressed="false"><span class="opening-style-swatch" data-style="mid-century" aria-hidden="true"></span><span class="opening-style-name">Mid-Century<small>Warm teak · walnut & travertine</small></span></button>
+${openingStyles.map((style) => openingStyleOptionMarkup(style)).join("\n")}
 </div>
 <div class="opening-style-note">Appearance only · saved on this device</div>
 </div>`;
@@ -3625,6 +3672,7 @@ const viewerInitScript = `  function updateLevelSummary(){
 const viewer3dScript = (
   bundleSource: string,
 ): string => `  var VIEWER_3D_BUNDLE_SOURCE = ${escapeJsonForScript(bundleSource)};
+  var VIEWER_SITE_CONFIG = ${escapeJsonForScript(viewerSiteConfig)};
   var viewer3dRuntime = null;
   var viewer3dFactoryCache = null;
   var viewer3dFactoryResolved = false;
@@ -3635,8 +3683,9 @@ const viewer3dScript = (
     if (storey && storey.levelId) storeyScenesByLevel[storey.levelId] = storey;
   });
   var OPENING_STYLE_STORAGE_KEY = "house-plan.viewer3d.openingStyle";
-  var OPENING_STYLE_DEFAULT = "original";
-  var OPENING_STYLE_IDS = ["original", "farmhouse", "modern-barn", "japandi", "mid-century"];
+  var OPENING_STYLE_DEFAULT = ${escapeJsonForScript(viewerOpeningStyleConfig.defaultStyle)};
+  var OPENING_STYLE_IDS = ${escapeJsonForScript(viewerOpeningStyleConfig.styles)};
+  var OPENING_STYLE_ALIASES = ${escapeJsonForScript(viewerOpeningStyleConfig.aliases)};
   var openingStylePopoverOpen = false;
   var openingStylePopoverDragController = null;
 
@@ -3645,7 +3694,8 @@ const viewer3dScript = (
   }
 
   function normalizeOpeningStyleId(value){
-    if (value === "soft-classic") return "farmhouse";
+    if (typeof value !== "string") return null;
+    if (Object.prototype.hasOwnProperty.call(OPENING_STYLE_ALIASES, value)) return OPENING_STYLE_ALIASES[value];
     return isOpeningStyleId(value) ? value : null;
   }
 
@@ -4084,101 +4134,14 @@ const viewer3dScript = (
     }
   }
 
-  function solarRad(value){ return value * Math.PI / 180; }
-  function solarDeg(value){ return value * 180 / Math.PI; }
+  function solarApi(){
+    var factory = viewer3dFactoryCache;
+    if (!factory || typeof factory.computeSolarPosition !== "function" || typeof factory.computeSolarDaySummary !== "function" || typeof factory.resolveTimezoneOffsetMinutes !== "function" || typeof factory.solarDirectionVector3 !== "function" || typeof factory.isValidSolarDate !== "function") return null;
+    return factory;
+  }
   function solarClamp(value, min, max){ return Math.min(max, Math.max(min, value)); }
   function solarMod360(value){ return ((value % 360) + 360) % 360; }
   function solarPad(value){ return (value < 10 ? "0" : "") + value; }
-  function solarParseDate(date){
-    var match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(String(date || "").trim());
-    if (!match) return null;
-    var year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    return { year: year, month: month, day: day };
-  }
-  function solarJulianDay(parts, minutesOfDay, offsetMinutes){
-    var utcMillis = Date.UTC(parts.year, parts.month - 1, parts.day, 0, 0, 0) + (minutesOfDay - offsetMinutes) * 60000;
-    return utcMillis / 86400000 + 2440587.5;
-  }
-  function solarEphemeris(julianDay){
-    var t = (julianDay - 2451545) / 36525;
-    var meanLongitude = solarMod360(280.46646 + t * (36000.76983 + t * 0.0003032));
-    var meanAnomalyDeg = 357.52911 + t * (35999.05029 - 0.0001537 * t);
-    var eccentricity = 0.016708634 - t * (0.000042037 + 0.0000001267 * t);
-    var meanAnomaly = solarRad(meanAnomalyDeg);
-    var equationOfCenter = Math.sin(meanAnomaly) * (1.914602 - t * (0.004817 + 0.000014 * t)) + Math.sin(2 * meanAnomaly) * (0.019993 - 0.000101 * t) + Math.sin(3 * meanAnomaly) * 0.000289;
-    var trueLongitude = meanLongitude + equationOfCenter;
-    var omega = solarRad(125.04 - 1934.136 * t);
-    var apparentLongitude = trueLongitude - 0.00569 - 0.00478 * Math.sin(omega);
-    var meanObliquity = 23 + (26 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60) / 60;
-    var obliquity = meanObliquity + 0.00256 * Math.cos(omega);
-    var declinationRad = Math.asin(Math.sin(solarRad(obliquity)) * Math.sin(solarRad(apparentLongitude)));
-    var halfObliquity = Math.tan(solarRad(obliquity) / 2);
-    var y = halfObliquity * halfObliquity;
-    var meanLongitudeRad = solarRad(meanLongitude);
-    var eot = 4 * solarDeg(y * Math.sin(2 * meanLongitudeRad) - 2 * eccentricity * Math.sin(meanAnomaly) + 4 * eccentricity * y * Math.sin(meanAnomaly) * Math.cos(2 * meanLongitudeRad) - 0.5 * y * y * Math.sin(4 * meanLongitudeRad) - 1.25 * eccentricity * eccentricity * Math.sin(2 * meanAnomaly));
-    return { declinationRad: declinationRad, equationOfTimeMinutes: eot };
-  }
-  function solarComputePosition(lat, lon, date, minutesOfDay, offsetMinutes){
-    var parts = solarParseDate(date);
-    if (!parts) return { azimuthDeg: 180, elevationDeg: -90, isDaylight: false };
-    var julianDay = solarJulianDay(parts, minutesOfDay, offsetMinutes);
-    var ephemeris = solarEphemeris(julianDay);
-    var latitude = solarRad(lat);
-    var localSolarTime = minutesOfDay - offsetMinutes + 4 * lon + ephemeris.equationOfTimeMinutes;
-    var hourAngle = solarRad(localSolarTime / 4 - 180);
-    var sinElevation = Math.sin(latitude) * Math.sin(ephemeris.declinationRad) + Math.cos(latitude) * Math.cos(ephemeris.declinationRad) * Math.cos(hourAngle);
-    var elevationRad = Math.asin(solarClamp(sinElevation, -1, 1));
-    var elevationDeg = solarDeg(elevationRad);
-    var eastComponent = -Math.cos(ephemeris.declinationRad) * Math.sin(hourAngle);
-    var northComponent = (Math.sin(ephemeris.declinationRad) - Math.sin(elevationRad) * Math.sin(latitude)) / Math.cos(latitude);
-    return { azimuthDeg: solarMod360(solarDeg(Math.atan2(eastComponent, northComponent))), elevationDeg: elevationDeg, isDaylight: elevationDeg > 0 };
-  }
-  function solarDaySummary(lat, lon, date, offsetMinutes){
-    var parts = solarParseDate(date);
-    if (!parts) return { sunriseMinutes: null, solarNoonMinutes: 720, sunsetMinutes: null, dayLengthMinutes: 720, polarState: "normal" };
-    var noonEphemeris = solarEphemeris(solarJulianDay(parts, 720, offsetMinutes));
-    var solarNoon = 720 + offsetMinutes - 4 * lon - noonEphemeris.equationOfTimeMinutes;
-    var transit = solarEphemeris(solarJulianDay(parts, solarNoon, offsetMinutes));
-    var latitude = solarRad(lat);
-    var cosHourAngle = (Math.cos(solarRad(90.833)) - Math.sin(latitude) * Math.sin(transit.declinationRad)) / (Math.cos(latitude) * Math.cos(transit.declinationRad));
-    if (cosHourAngle > 1) return { sunriseMinutes: null, solarNoonMinutes: solarNoon, sunsetMinutes: null, dayLengthMinutes: 0, polarState: "polar-night" };
-    if (cosHourAngle < -1) return { sunriseMinutes: null, solarNoonMinutes: solarNoon, sunsetMinutes: null, dayLengthMinutes: 1440, polarState: "polar-day" };
-    var hourAngleDeg = solarDeg(Math.acos(solarClamp(cosHourAngle, -1, 1)));
-    return { sunriseMinutes: solarNoon - 4 * hourAngleDeg, solarNoonMinutes: solarNoon, sunsetMinutes: solarNoon + 4 * hourAngleDeg, dayLengthMinutes: 8 * hourAngleDeg, polarState: "normal" };
-  }
-  function solarResolveOffsetMinutes(timezone, date, lon, isDefault){
-    function via(tz){
-      try {
-        var parts = solarParseDate(date);
-        if (!parts) return null;
-        var utcMillis = Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0);
-        var formatter = new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-        var arr = formatter.formatToParts(new Date(utcMillis));
-        var map = {};
-        arr.forEach(function(part){ map[part.type] = part.value; });
-        var localAsUtc = Date.UTC(Number(map.year), Number(map.month) - 1, Number(map.day), Number(map.hour), Number(map.minute), Number(map.second));
-        if (!isFinite(localAsUtc)) return null;
-        return Math.round((localAsUtc - utcMillis) / 60000);
-      } catch (error) {
-        return null;
-      }
-    }
-    if (timezone && String(timezone).trim()) {
-      var direct = via(timezone);
-      if (direct !== null) return direct;
-    }
-    if (!isDefault) return isFinite(lon) ? Math.round(lon / 15) * 60 : 0;
-    var fallback = via("Europe/Warsaw");
-    if (fallback !== null) return fallback;
-    return isFinite(lon) ? Math.round(lon / 15) * 60 : 0;
-  }
-  function solarDirectionVector(azimuthDeg, elevationDeg, topAzimuthDeg){
-    var relative = solarRad(azimuthDeg - topAzimuthDeg);
-    var elevation = solarRad(elevationDeg);
-    var horizontal = Math.cos(elevation);
-    return { x: horizontal * Math.sin(relative), y: Math.sin(elevation), z: -horizontal * Math.cos(relative) };
-  }
   function solarFormatMinutes(minutes){
     if (minutes === null || minutes === undefined || !isFinite(minutes)) return "--:--";
     var total = ((Math.round(minutes) % 1440) + 1440) % 1440;
@@ -4188,9 +4151,9 @@ const viewer3dScript = (
     var total = Math.max(0, Math.round(minutes));
     return Math.floor(total / 60) + "h " + solarPad(total % 60) + "m";
   }
-  var solarCompassLabels = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
   function solarCompassLabel(degrees){
-    return solarCompassLabels[Math.round(solarMod360(degrees) / 45) % 8];
+    var labels = VIEWER_SITE_CONFIG.cardinalDirections;
+    return labels[Math.round(solarMod360(degrees) / 45) % labels.length];
   }
   function solarFormatDegrees(degrees){
     return Number.isInteger(degrees) ? String(degrees) : String(Math.round(degrees * 10) / 10);
@@ -4210,8 +4173,8 @@ const viewer3dScript = (
     return {
       topAzimuthDeg: typeof orientation.topAzimuthDeg === "number" && isFinite(orientation.topAzimuthDeg) ? orientation.topAzimuthDeg : 0,
       isExplicit: orientation.isExplicit === true,
-      lat: typeof location.lat === "number" && isFinite(location.lat) ? location.lat : 52.0,
-      lon: typeof location.lon === "number" && isFinite(location.lon) ? location.lon : 19.5,
+      lat: typeof location.lat === "number" && isFinite(location.lat) ? location.lat : VIEWER_SITE_CONFIG.defaultSiteLocation.lat,
+      lon: typeof location.lon === "number" && isFinite(location.lon) ? location.lon : VIEWER_SITE_CONFIG.defaultSiteLocation.lon,
       label: typeof location.label === "string" && location.label.length > 0 ? location.label : null,
       timezone: typeof location.timezone === "string" && location.timezone.length > 0 ? location.timezone : null,
       isDefault: location.isDefault === true
@@ -4227,11 +4190,13 @@ const viewer3dScript = (
     return latText + " " + lonText;
   }
   function sunRender(){
-    if (!sunState.date || !solarParseDate(sunState.date)) sunState.date = solarToday();
+    var api = solarApi();
+    if (!api) return;
+    if (!sunState.date || !api.isValidSolarDate(sunState.date)) sunState.date = solarToday();
     var site = sunSite();
-    var offset = solarResolveOffsetMinutes(site.timezone, sunState.date, site.lon, site.isDefault);
-    var summary = solarDaySummary(site.lat, site.lon, sunState.date, offset);
-    var position = solarComputePosition(site.lat, site.lon, sunState.date, sunState.minutes, offset);
+    var offset = api.resolveTimezoneOffsetMinutes(site.timezone, sunState.date, { lon: site.lon, isDefault: site.isDefault });
+    var summary = api.computeSolarDaySummary({ lat: site.lat, lon: site.lon, date: sunState.date, timezoneOffsetMinutes: offset });
+    var position = api.computeSolarPosition({ lat: site.lat, lon: site.lon, date: sunState.date, minutesOfDay: sunState.minutes, timezoneOffsetMinutes: offset });
     var coordinates = sunCoordinatesLabel(site);
     var locationLabel = site.isDefault ? "Default · " + coordinates + " (set via CLI)" : (site.label ? site.label + " · " + coordinates : coordinates);
     sunSetText("sun-location", locationLabel);
@@ -4294,16 +4259,18 @@ const viewer3dScript = (
   }
   function applySunToRuntime(force){
     var runtime = viewer3dRuntime;
-    if (!runtime) return;
+    var api = solarApi();
+    if (!runtime || !api) return;
     var site = sunSite();
     var key = site.topAzimuthDeg + "|" + sunState.mode + "|" + sunState.date + "|" + sunState.minutes + "|" + (sunState.roofShadow ? "1" : "0");
     if (!force && key === sunRuntimeKey) return;
     sunRuntimeKey = key;
     if (typeof runtime.setSiteOrientation === "function") runtime.setSiteOrientation(site.topAzimuthDeg);
     if (sunState.mode === "sun") {
-      var offset = solarResolveOffsetMinutes(site.timezone, sunState.date, site.lon, site.isDefault);
-      var position = solarComputePosition(site.lat, site.lon, sunState.date, sunState.minutes, offset);
-      var vector = solarDirectionVector(position.azimuthDeg, position.elevationDeg, site.topAzimuthDeg);
+      if (!sunState.date || !api.isValidSolarDate(sunState.date)) sunState.date = solarToday();
+      var offset = api.resolveTimezoneOffsetMinutes(site.timezone, sunState.date, { lon: site.lon, isDefault: site.isDefault });
+      var position = api.computeSolarPosition({ lat: site.lat, lon: site.lon, date: sunState.date, minutesOfDay: sunState.minutes, timezoneOffsetMinutes: offset });
+      var vector = api.solarDirectionVector3({ azimuthDeg: position.azimuthDeg, elevationDeg: position.elevationDeg, topAzimuthDeg: site.topAzimuthDeg });
       if (typeof runtime.setLightingMode === "function") runtime.setLightingMode("sun");
       if (typeof runtime.setSolarLighting === "function") runtime.setSolarLighting({ sunDirection: vector, elevationDeg: position.elevationDeg });
       if (typeof runtime.setRoofShadowEnabled === "function") runtime.setRoofShadowEnabled(sunState.roofShadow);
@@ -4313,7 +4280,6 @@ const viewer3dScript = (
     }
   }
   function sunSyncSite(forceRuntime){
-    if (!sunState.date || !solarParseDate(sunState.date)) sunState.date = solarToday();
     sunRender();
     applySunToRuntime(forceRuntime === true);
   }
@@ -4395,7 +4361,8 @@ const viewer3dScript = (
     var dateInput = document.getElementById("sun-date");
     if (dateInput) dateInput.addEventListener("change", function(){
       var value = String(dateInput.value || "");
-      if (solarParseDate(value)) {
+      var api = solarApi();
+      if (api && api.isValidSolarDate(value)) {
         sunState.date = value;
         stopSunPlayback();
         sunRender();
@@ -4438,7 +4405,7 @@ const viewer3dScript = (
       if (!sunState.open) return;
       if (event && event.key === "Escape") setSunPopoverOpen(false);
     });
-    if (!sunState.date || !solarParseDate(sunState.date)) sunState.date = solarToday();
+    if (!sunState.date) sunState.date = solarToday();
     sunRender();
   }`;
 const viewerScriptFor = (bundleSource: string): string =>
