@@ -19,7 +19,7 @@ const openingStyleSwatchRules = openingStyles
 export const viewerCss = `
 :root{--bg:#F5F3EF;--ink:#2f3c40;--body:#465659;--muted:#6d7a7d;--subtle:#94a0a2;--line:rgba(110,116,112,0.16);--line-soft:rgba(110,116,112,0.10);--line-strong:rgba(110,116,112,0.28);--accent:#4c7480;--accent-hover:#3f626d;--active-ink:#2d4d56;--active-tint:#e7f0f2;--active-soft:#e7f0f2;--active-line:rgba(76,116,128,0.28);--hover-tint:rgba(76,116,128,0.06);--track:rgba(110,116,112,0.08);--scrollbar:rgba(110,116,112,0.24);--on-accent:#fbfdfd;--glass:#fbfaf6;--surface:#fbfaf6;--surface-2:#fcfbf8;--card:#fcfbf8;--field:#f1f0ea;--selection-fill:rgba(76,116,128,0.15);--selected:#426873;--text-selection:rgba(76,116,128,0.24);--focus-ring:rgba(76,116,128,0.18);--shadow:rgba(70,80,82,0.07);--shadow-lg:rgba(70,80,82,0.13);--scrim:rgba(36,44,46,0.24);--wait:#c08d5e;--open:#4c7480;--done:#7f968e;--agent-line:rgba(76,116,128,0.38);--error-bg:#f6eae6;--error-ink:#8c4a38;--error-line:rgba(150,74,54,0.22)}
 :root{--walk-drop-accent:#b77355;--walk-drop-tint:rgba(183,115,85,0.20);--walk-drop-line:rgba(183,115,85,0.46)}
-:root{${openingStyleSwatchVariables("light")}}
+${openingStyleSwatchVariables("light")}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px}
 .stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}

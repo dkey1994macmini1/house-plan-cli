@@ -67,6 +67,8 @@ describe("3D viewer wiring", () => {
         `.opening-style-swatch[data-style="${style}"]{background:var(--opening-swatch-${style})}`,
       );
     }
+    expect(html).toContain(":root{--opening-swatch-original:");
+    expect(html).not.toContain(":root{:root{");
     expect(html).toContain(
       `id="opening-style-${defaultOpeningStyle}" type="button" class="opening-style-option active"`,
     );

@@ -15,9 +15,13 @@ type ImportReference = Readonly<{
 
 type BoundaryViolation = ImportReference &
   Readonly<{
-    targetModule: string;
     reason: string;
   }>;
+
+type ImportScan = Readonly<{
+  references: readonly ImportReference[];
+  violations: readonly BoundaryViolation[];
+}>;
 
 type BoundaryAnalysis = Readonly<{
   violations: readonly BoundaryViolation[];
@@ -41,17 +45,22 @@ const collectSourceFiles = async (directory: string): Promise<string[]> => {
   return files.sort();
 };
 
-const importSpecifiersOf = (
+const lineOf = (sourceFile: ts.SourceFile, node: ts.Node): number =>
+  sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+
+const importReferencesOf = (
   sourceFile: ts.SourceFile,
   file: string,
-): ImportReference[] => {
+): ImportScan => {
   const references: ImportReference[] = [];
+  const violations: BoundaryViolation[] = [];
   const record = (node: ts.Node | undefined): void => {
     if (node === undefined || !ts.isStringLiteralLike(node)) return;
-    const { line } = sourceFile.getLineAndCharacterOfPosition(
-      node.getStart(sourceFile),
-    );
-    references.push({ file, line: line + 1, specifier: node.text });
+    references.push({
+      file,
+      line: lineOf(sourceFile, node),
+      specifier: node.text,
+    });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
@@ -65,7 +74,17 @@ const importSpecifiersOf = (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword
     ) {
-      record(node.arguments[0]);
+      const [argument] = node.arguments;
+      if (argument !== undefined && ts.isStringLiteralLike(argument)) {
+        record(argument);
+      } else {
+        violations.push({
+          file,
+          line: lineOf(sourceFile, node),
+          specifier: argument?.getText(sourceFile) ?? "(missing argument)",
+          reason: "dynamic import must use a string-literal specifier",
+        });
+      }
     } else if (
       ts.isImportTypeNode(node) &&
       ts.isLiteralTypeNode(node.argument)
@@ -75,7 +94,7 @@ const importSpecifiersOf = (
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  return references;
+  return { references, violations };
 };
 
 const moduleNameOf = (absolutePath: string): string | undefined => {
@@ -95,6 +114,19 @@ const isModuleEntryPoint = (absolutePath: string): boolean => {
   return parts.length === 2 && parts[1] === "index.js";
 };
 
+const isOutsideModulesAndShared = (absolutePath: string): boolean => {
+  const pathFromSrc = relative(srcRoot, absolutePath);
+  if (
+    pathFromSrc.length === 0 ||
+    pathFromSrc.startsWith("..") ||
+    pathFromSrc.includes(`..${sep}`)
+  ) {
+    return false;
+  }
+  const [topLevel] = pathFromSrc.split(sep);
+  return topLevel !== "modules" && topLevel !== "shared";
+};
+
 const recordEdges = (
   references: readonly ImportReference[],
   fileModules: ReadonlyMap<string, string>,
@@ -105,9 +137,17 @@ const recordEdges = (
     if (!reference.specifier.startsWith(".")) continue;
     const sourcePath = resolve(repoRoot, reference.file);
     const targetPath = resolve(dirname(sourcePath), reference.specifier);
-    const targetModule = moduleNameOf(targetPath);
-    if (targetModule === undefined) continue;
     const sourceModule = fileModules.get(sourcePath);
+    const targetModule = moduleNameOf(targetPath);
+    if (targetModule === undefined) {
+      if (sourceModule !== undefined && isOutsideModulesAndShared(targetPath)) {
+        violations.push({
+          ...reference,
+          reason: "module code may import only src/modules and src/shared",
+        });
+      }
+      continue;
+    }
     if (sourceModule === targetModule) continue;
     if (sourceModule !== undefined) {
       const edges = graph.get(sourceModule) ?? new Set<string>();
@@ -117,7 +157,6 @@ const recordEdges = (
     if (!isModuleEntryPoint(targetPath)) {
       violations.push({
         ...reference,
-        targetModule,
         reason: `cross-module import must target "${targetModule}/index.js"`,
       });
     }
@@ -175,8 +214,9 @@ const analyzeBoundaries = async (): Promise<BoundaryAnalysis> => {
       ts.ScriptTarget.Latest,
       true,
     );
-    const references = importSpecifiersOf(sourceFile, relativeFromRepo(file));
-    recordEdges(references, fileModules, graph, violations);
+    const scan = importReferencesOf(sourceFile, relativeFromRepo(file));
+    violations.push(...scan.violations);
+    recordEdges(scan.references, fileModules, graph, violations);
   }
   return { violations, cycles: findSimpleCycles(graph) };
 };
