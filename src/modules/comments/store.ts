@@ -3,12 +3,12 @@ import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import * as Either from "effect/Either";
 import * as Option from "effect/Option";
-import { decodeHousePlan, type HousePlan } from "../plan/index.js";
 import {
   ArtifactSafetyError,
   confinedJoin,
   guardedWriteFile,
-} from "../render/artifact-fs.js";
+} from "../filesystem/index.js";
+import { decodeHousePlan, type HousePlan } from "../plan/index.js";
 import {
   assetFilenameSegment,
   type CommentSidecar,

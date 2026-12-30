@@ -1,8 +1,7 @@
 import * as Data from "effect/Data";
 import * as Either from "effect/Either";
 import * as Schema from "effect/Schema";
-import type { Operation } from "../plan/index.js";
-import type { PresetObjectOperation } from "../plan/schema.js";
+import type { Operation, PresetObjectOperation } from "../plan/index.js";
 import { builtInPresets } from "./built-ins.js";
 import {
   CatalogDocument,

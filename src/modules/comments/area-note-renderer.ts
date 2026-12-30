@@ -2,21 +2,17 @@ import * as Option from "effect/Option";
 import type { Bounds, HousePlan, Storey } from "../plan/index.js";
 import {
   defaultCropWidth,
-  renderCroppedPresentationSvg,
-  type SvgRasterViewport,
-} from "../render/crop-renderer.js";
-import { svgY } from "../render/plan-graphics.js";
-import {
-  renderPng,
-  renderPngViewport,
-} from "../render/raster/resvg-adapter.js";
-import {
   fitRasterToWidth,
   maxPngHeight,
   maxPngWidth,
   minPngHeight,
   minPngWidth,
-} from "../render/render-options.js";
+  renderCroppedPresentationSvg,
+  renderPng,
+  renderPngViewport,
+  type SvgRasterViewport,
+  svgY,
+} from "../render/index.js";
 import type { AreaDrawing } from "./area-drawing.js";
 import {
   type CommentsResult,

@@ -45,6 +45,8 @@ export {
   type EntityHit,
   emptySidecar,
   eventRingCapacity,
+  type ProjectIdentity,
+  type ProjectPathSet,
   type ResolvedElement,
   type ResolvedTarget,
   type ResolvedThread,
@@ -62,6 +64,7 @@ export {
   decodeImportedThreads,
   type ProposalId,
   type ThreadId,
+  ThreadStatusSchema,
   WebhookConfigSchema,
 } from "./schema.js";
 export {
@@ -122,6 +125,7 @@ export {
   resolveThread,
   resolveThreads,
 } from "./targeting.js";
+export { waitForWatchLog } from "./wait-log.js";
 export {
   type WatchOptions,
   type WatchResult,

@@ -1,6 +1,10 @@
-import type { SiteFeature } from "../plan/domain-objects.js";
-import { faceVertices, isGridCentimetre } from "../plan/geometry.js";
-import type { Point, Wall } from "../plan/model.js";
+import {
+  faceVertices,
+  isGridCentimetre,
+  type Point,
+  type SiteFeature,
+  type Wall,
+} from "../plan/index.js";
 
 type Edge = Readonly<{ start: Point; end: Point }>;
 type Span = Readonly<{ left: number; right: number }>;

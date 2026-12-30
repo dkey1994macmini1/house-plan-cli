@@ -1,13 +1,14 @@
-import { SiteFeature, WallSegment } from "../plan/domain-objects.js";
-import type {
-  Bounds,
-  Dimension,
-  Opening,
-  Point,
-  SiteElement,
-  Storey,
-  Wall,
-} from "../plan/model.js";
+import {
+  type Bounds,
+  type Dimension,
+  type Opening,
+  type Point,
+  type SiteElement,
+  SiteFeature,
+  type Storey,
+  type Wall,
+  WallSegment,
+} from "../plan/index.js";
 import {
   type OpeningThemeRoles,
   technicalOpeningRoles,

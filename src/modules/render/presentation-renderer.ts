@@ -1,17 +1,15 @@
-import type {
-  Bounds,
-  Dimension,
-  HousePlan,
-  ResolvedRoom,
-  Storey,
-} from "../plan/model.js";
-import { resolvePlan } from "../plan/resolution.js";
-import { compassDirectionFor } from "../plan/site.js";
 import {
+  type Bounds,
+  compassDirectionFor,
   type DerivedFace,
   DerivedTopology,
+  type Dimension,
+  type HousePlan,
   pointStrictlyInsideFace,
-} from "../plan/topology.js";
+  type ResolvedRoom,
+  resolvePlan,
+  type Storey,
+} from "../plan/index.js";
 import {
   renderStairsLayer,
   renderVoidsLayer,

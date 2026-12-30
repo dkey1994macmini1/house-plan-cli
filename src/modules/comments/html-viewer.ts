@@ -1,19 +1,17 @@
+import { guardedWriteFile } from "../filesystem/index.js";
 import { type HousePlan, resolvePlan } from "../plan/index.js";
-import type { ProjectIdentity } from "../projects/index.js";
-import { guardedWriteFile } from "../render/artifact-fs.js";
 import {
+  type AreaMode,
   darkPlanThemeCss,
   darkThemeForcedScope,
   darkThemeOsScope,
-} from "../render/dark-plan-theme.js";
-import {
+  escapeXml,
   extractLevelLegend,
   type LevelLegendData,
-} from "../render/level-legend.js";
-import { escapeXml } from "../render/plan-graphics.js";
-import type { AreaMode, RenderStyle } from "../render/render-options.js";
-import { UnknownLevelError } from "../render/render-service.js";
-import { renderSvg } from "../render/svg-renderer.js";
+  type RenderStyle,
+  renderSvg,
+  UnknownLevelError,
+} from "../render/index.js";
 import {
   buildPlan3dScene,
   type Plan3dScene,
@@ -23,7 +21,7 @@ import {
   areaStrokeAttributes,
   areaStrokeOptionsForBounds,
 } from "./area-note-renderer.js";
-import type { CommentSidecar } from "./model.js";
+import type { CommentSidecar, ProjectIdentity } from "./model.js";
 import { perfectFreehandBrowserSource } from "./perfect-freehand.js";
 import { maxAreaDrawingPoints, maxAreaDrawingStrokes } from "./schema.js";
 import { buildEntityIndex } from "./targeting.js";

@@ -20,14 +20,6 @@ import * as Deferred from "effect/Deferred";
 import * as Either from "effect/Either";
 import * as Option from "effect/Option";
 import { agentSkillManual } from "./cli-manual.js";
-import type {
-  CommentsPaths,
-  CommentThreadField,
-  ListedThreadView,
-  ServedProject,
-  VersionsServicePort,
-  WatchResult,
-} from "./modules/comments/index.js";
 import {
   type CommentAuthor,
   type CommentEventType,
@@ -35,13 +27,21 @@ import {
   type CommentProposal,
   CommentsError,
   type CommentsErrorType,
-  type ResolvedThread,
-} from "./modules/comments/model.js";
-import {
+  type CommentsPaths,
+  type CommentThreadField,
   commentEventTypes,
+  type ListedThreadView,
+  type ResolvedThread,
+  type ServedProject,
   ThreadStatusSchema,
-} from "./modules/comments/schema.js";
-import { loadPlan, savePlan } from "./modules/filesystem/plan-file.js";
+  type VersionsServicePort,
+  type WatchResult,
+} from "./modules/comments/index.js";
+import {
+  ArtifactSafetyError,
+  loadPlan,
+  savePlan,
+} from "./modules/filesystem/index.js";
 import {
   allPresetFields,
   FurnitureError,
@@ -49,11 +49,16 @@ import {
   updateFurnitureCatalog,
 } from "./modules/furniture/index.js";
 import {
+  type ApplyOperationList,
   apply,
+  decodeApplyOperations,
   emptyPlan,
   failure,
   isValidIanaTimezone,
   type Operation,
+  operationJsonSchema,
+  operationKinds,
+  type PresetObjectOperation,
   parseTopAzimuthInput,
   resolvePlan,
   success,
@@ -62,38 +67,28 @@ import {
   transformModes,
   transformPlan,
   validate,
-} from "./modules/plan/index.js";
-import {
-  type ApplyOperationList,
-  decodeApplyOperations,
-  operationJsonSchema,
-  operationKinds,
-  type PresetObjectOperation,
   validateOpeningVariants,
-} from "./modules/plan/schema.js";
+} from "./modules/plan/index.js";
 import type {
   AddProjectInput,
   ProjectChanges,
   ProjectEntry,
   ProjectListField,
   ProjectPathSet,
+  ProjectsErrorType,
   ProjectWatcherDraft,
 } from "./modules/projects/index.js";
-import {
-  ProjectsError,
-  type ProjectsErrorType,
-} from "./modules/projects/model.js";
-import { ArtifactSafetyError } from "./modules/render/artifact-fs.js";
+import { ProjectsError } from "./modules/projects/index.js";
 import {
   PlanValidationError,
+  parseRenderSettings,
   UnknownLevelError,
-} from "./modules/render/render-errors.js";
-import { parseRenderSettings } from "./modules/render/render-options.js";
-import type { VersionSummaryField } from "./modules/versions/index.js";
+} from "./modules/render/index.js";
 import {
+  type VersionSummaryField,
   VersionsError,
   type VersionsErrorType,
-} from "./modules/versions/model.js";
+} from "./modules/versions/index.js";
 
 /** Tagged error used in the `E` channel of CLI handlers. */
 class CommandError extends Data.TaggedError("CommandError")<{
@@ -1141,16 +1136,14 @@ const loadComments = () =>
     () => (commentsModulePromise ??= import("./modules/comments/index.js")),
   );
 
-type RenderServiceModule = typeof import("./modules/render/render-service.js");
+type RenderServiceModule = typeof import("./modules/render/index.js");
 
 let renderServiceModulePromise: Promise<RenderServiceModule> | undefined;
 
 const loadRenderService = () =>
   Effect.tryPromise({
     try: () =>
-      (renderServiceModulePromise ??= import(
-        "./modules/render/render-service.js"
-      )),
+      (renderServiceModulePromise ??= import("./modules/render/index.js")),
     catch: (cause) =>
       new CommandError({
         type: "internal",
@@ -2029,9 +2022,7 @@ const commentsWaitLogHandler = Effect.fn("Comments.waitLog")(function* ({
   readonly cursorFile: string;
   readonly author: string;
 }) {
-  const { waitForWatchLog } = yield* commentsEffect(
-    () => import("./modules/comments/wait-log.js"),
-  );
+  const { waitForWatchLog } = yield* loadComments();
   const result = yield* Effect.tryPromise({
     try: (signal) => waitForWatchLog({ log, cursorFile, author, signal }),
     catch: commandErrorFromComments,

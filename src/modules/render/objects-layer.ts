@@ -1,4 +1,4 @@
-import type { ObjectBox } from "../plan/model.js";
+import type { ObjectBox } from "../plan/index.js";
 import { themeRoleAttr } from "./dark-plan-theme.js";
 import { elementAttrs } from "./plan-graphics.js";
 

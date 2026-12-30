@@ -34,6 +34,25 @@ export type {
 
 export const eventRingCapacity = 500;
 
+/**
+ * Consumer-owned project identity and filesystem paths. Declared locally with
+ * the same shape as the projects registry entries so comments never imports
+ * the projects module.
+ */
+export type ProjectIdentity = Readonly<{
+  slug: string;
+  name: string;
+  agentLabel: string;
+  agentInstructions?: string;
+}>;
+
+export type ProjectPathSet = Readonly<{
+  planPath: string;
+  sidecarPath: string;
+  assetsDir: string;
+  versionsDir: string;
+}>;
+
 /** Safe filename segment shared by generated comment asset names. */
 export const assetFilenameSegment = (value: string): string => {
   const safe = value.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48);

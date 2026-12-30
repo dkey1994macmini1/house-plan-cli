@@ -1,7 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import type { HousePlan } from "../plan/model.js";
-import { decodeHousePlan } from "../plan/schema.js";
+import { decodeHousePlan, type HousePlan } from "../plan/index.js";
 
 export const loadPlan = async (path: string): Promise<HousePlan> =>
   decodeHousePlan(JSON.parse(await readFile(path, "utf8")) as unknown);

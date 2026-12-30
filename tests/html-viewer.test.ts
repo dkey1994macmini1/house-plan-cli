@@ -25,8 +25,8 @@ import {
   ProposalIdSchema,
   ThreadIdSchema,
 } from "../src/modules/comments/schema.js";
+import { ArtifactSafetyError } from "../src/modules/filesystem/index.js";
 import type { HousePlan } from "../src/modules/plan/index.js";
-import { ArtifactSafetyError } from "../src/modules/render/artifact-fs.js";
 import { parseRenderSettings } from "../src/modules/render/render-options.js";
 import { fixedClock, groundPlan, twoStoreyPlan } from "./comments-fixture.js";
 

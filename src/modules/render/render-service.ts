@@ -1,11 +1,10 @@
 import { basename, join } from "node:path";
-import type { HousePlan } from "../plan/model.js";
-import { validate } from "../plan/validation.js";
 import {
   guardedWriteFile,
   safeLevelSlug,
   stagePublishAll,
-} from "./artifact-fs.js";
+} from "../filesystem/index.js";
+import { type HousePlan, validate } from "../plan/index.js";
 import type { RasterizationConfigError } from "./raster/resvg-adapter.js";
 import { renderPng } from "./raster/resvg-adapter.js";
 import { PlanValidationError, UnknownLevelError } from "./render-errors.js";
