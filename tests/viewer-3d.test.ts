@@ -1629,3 +1629,210 @@ describe("overhead and glazed door derivation", () => {
     }
   });
 });
+
+describe("openings open and closed poses", () => {
+  const openingsPlan = (): ResolvedPlan =>
+    appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 600, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "single-solid",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 40,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "double-solid",
+          wall: "shell-north",
+          type: "door",
+          variant: "double",
+          offset: 100,
+          width: 100,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "slider-glazed",
+          wall: "shell-east",
+          type: "door",
+          variant: "sliding",
+          offset: 60,
+          width: 100,
+          glazed: true,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "overhead-glazed",
+          wall: "shell-west",
+          type: "door",
+          variant: "overhead",
+          offset: 40,
+          width: 180,
+          glazed: true,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "fixed-window",
+          wall: "shell-south",
+          type: "window",
+          variant: "fixed",
+          offset: 300,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "casement-window",
+          wall: "shell-east",
+          type: "window",
+          variant: "casement",
+          offset: 220,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "tilt-window",
+          wall: "shell-north",
+          type: "window",
+          variant: "tilt-turn",
+          offset: 300,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "sliding-window",
+          wall: "shell-west",
+          type: "window",
+          variant: "sliding",
+          offset: 240,
+          width: 100,
+        },
+      },
+    ]);
+
+  it("derives flush closed poses for hinged single and double leaves while preserving open bounds", () => {
+    const ground = storey3d(buildPlan3dScene(openingsPlan()), "ground");
+    const single = doorByName(ground, "single-solid");
+    expect(single.leaves).toHaveLength(1);
+    const singleLeaf = single.leaves[0];
+    if (!singleLeaf) throw new Error("Expected the single door leaf");
+    expect(singleLeaf.openEnd).toEqual({ x: 40, z: -90 });
+    expect(singleLeaf.closedEnd).toEqual({ x: 130, z: 0 });
+    expect(singleLeaf.bounds).toEqual({
+      min: { x: 38, y: 0, z: -90 },
+      max: { x: 42, y: 210, z: 0 },
+    });
+    expect(singleLeaf.closed.bounds).toEqual({
+      min: { x: 40, y: 0, z: -2 },
+      max: { x: 130, y: 210, z: 2 },
+    });
+    expect(singleLeaf.closed.panels).toEqual([]);
+    expect(singleLeaf.closed.frame).toEqual([]);
+    expect(singleLeaf.closed.glass).toEqual([]);
+
+    const doubleDoor = doorByName(ground, "double-solid");
+    expect(doubleDoor.leaves).toHaveLength(2);
+    const [leftLeaf, rightLeaf] = doubleDoor.leaves;
+    if (!leftLeaf || !rightLeaf)
+      throw new Error("Expected both double door leaves");
+    expect(leftLeaf.closedEnd).toEqual({ x: 450, z: -400 });
+    expect(rightLeaf.closedEnd).toEqual({ x: 450, z: -400 });
+    expect(leftLeaf.closed.bounds).toEqual({
+      min: { x: 450, y: 0, z: -402 },
+      max: { x: 500, y: 210, z: -398 },
+    });
+    expect(rightLeaf.closed.bounds).toEqual({
+      min: { x: 400, y: 0, z: -402 },
+      max: { x: 450, y: 210, z: -398 },
+    });
+    expect(leftLeaf.closed.bounds.min.x).toBe(rightLeaf.closed.bounds.max.x);
+  });
+
+  it("derives sealed closed poses for sliding and overhead doors without changing open leaves", () => {
+    const ground = storey3d(buildPlan3dScene(openingsPlan()), "ground");
+    const slider = doorByName(ground, "slider-glazed");
+    expect(slider.leaves).toHaveLength(2);
+    for (const leaf of slider.leaves) {
+      expect(leaf.kind).toBe("sliding");
+      expect(leaf.closedEnd).toBeNull();
+      expect(leaf.closed.bounds).toEqual(leaf.bounds);
+      expect(leaf.closed.frame).toHaveLength(4);
+      expect(leaf.closed.glass).toHaveLength(1);
+    }
+    const sliderBounds = slider.leaves.map((leaf) => leaf.closed.bounds);
+    expect(Math.min(...sliderBounds.map((bounds) => bounds.min.z))).toBe(-160);
+    expect(Math.max(...sliderBounds.map((bounds) => bounds.max.z))).toBe(-60);
+
+    const overhead = doorByName(ground, "overhead-glazed");
+    const overheadLeaf = overhead.leaves[0];
+    if (!overheadLeaf) throw new Error("Expected the overhead leaf");
+    expect(overheadLeaf.kind).toBe("overhead");
+    expect(overheadLeaf.closedEnd).toBeNull();
+    expect(overheadLeaf.closed.bounds).toEqual({
+      min: { x: -2, y: 0, z: -360 },
+      max: { x: 2, y: 210, z: -180 },
+    });
+    expect(overheadLeaf.closed.bounds).toEqual(overheadLeaf.bounds);
+    expect(overheadLeaf.closed.panels).toHaveLength(3);
+    expect(overheadLeaf.closed.glass).toHaveLength(3);
+  });
+
+  it("keeps window glazing flush and closed while openable variants expose sash motion", () => {
+    const ground = storey3d(buildPlan3dScene(openingsPlan()), "ground");
+    const fixed = windowByName(ground, "fixed-window");
+    expect(fixed.sashMotion).toBeNull();
+    expect(fixed.pane.min.y).toBe(94);
+    expect(fixed.pane.max.y).toBe(206);
+
+    const casement = windowByName(ground, "casement-window");
+    const casementMotion = casement.sashMotion;
+    if (!casementMotion) throw new Error("Expected casement sash motion");
+    expect(Math.abs(casementMotion.openRotationYRadians)).toBeGreaterThan(0.1);
+    expect(casementMotion.openTranslation).toEqual({ x: 0, y: 0, z: 0 });
+    expect(casementMotion.pivot.x).toBeGreaterThanOrEqual(casement.pane.min.x);
+    expect(casementMotion.pivot.x).toBeLessThanOrEqual(casement.pane.max.x);
+    expect(casementMotion.pivot.z).toBe(casement.pane.max.z);
+
+    const tilt = windowByName(ground, "tilt-window");
+    const tiltMotion = tilt.sashMotion;
+    if (!tiltMotion) throw new Error("Expected tilt-turn sash motion");
+    expect(tiltMotion.openRotationYRadians).toBe(0);
+    expect(Math.abs(tiltMotion.openTranslation.z)).toBeGreaterThan(0);
+    expect(tiltMotion.openTranslation.y).toBe(0);
+
+    const sliding = windowByName(ground, "sliding-window");
+    const slidingMotion = sliding.sashMotion;
+    if (!slidingMotion) throw new Error("Expected sliding sash motion");
+    expect(slidingMotion.openRotationYRadians).toBe(0);
+    expect(Math.abs(slidingMotion.openTranslation.z)).toBeGreaterThan(0);
+  });
+});

@@ -459,6 +459,8 @@ const runViewerScript = (
     "walls-section",
     "walls-full",
     "orbit-quarter",
+    "walk-person",
+    "toggle-openings",
     "viewer-3d",
     "viewer-3d-notice",
     "level-pill",
@@ -557,6 +559,14 @@ const runViewerScript = (
   view3dElement?.setAttribute("aria-pressed", "false");
   elements.get("wall-modes")?.setAttribute("hidden", "");
   elements.get("orbit-quarter")?.setAttribute("hidden", "");
+  const walkPersonElement = elements.get("walk-person");
+  walkPersonElement?.setAttribute("class", "dock-btn walk-btn");
+  walkPersonElement?.setAttribute("aria-pressed", "false");
+  walkPersonElement?.setAttribute("hidden", "");
+  const openingsToggleElement = elements.get("toggle-openings");
+  openingsToggleElement?.setAttribute("class", "dock-btn openings-btn");
+  openingsToggleElement?.setAttribute("aria-pressed", "false");
+  openingsToggleElement?.setAttribute("hidden", "");
   const viewer3dElement = elements.get("viewer-3d");
   viewer3dElement?.setAttribute("hidden", "");
   const viewer3dNoticeElement = elements.get("viewer-3d-notice");
@@ -7268,6 +7278,16 @@ describe("3D viewer HTML shell", () => {
     expect(dock).toContain(">Section 120cm</button>");
     expect(dock).toContain(">Full</button>");
     expect(dock).toContain(">Cutaway</button>");
+    expect(dock).toMatch(
+      /<button id="walk-person"[^>]*aria-label="Walk through in first person"[^>]*aria-pressed="false"[^>]*hidden/,
+    );
+    expect(dock).toContain('id="walk-person"');
+    expect(dock).toContain("Walk through");
+    expect(dock).toMatch(
+      /<button id="toggle-openings"[^>]*aria-label="Close all doors and windows"[^>]*title="Close all doors and windows"[^>]*aria-pressed="false"[^>]*hidden/,
+    );
+    expect(dock).toContain('id="toggle-openings"');
+    expect(dock).toContain("Close all doors and windows");
     expect(html).toContain('id="viewer-3d"');
     expect(html).toMatch(/id="viewer-3d"[^>]*hidden/);
     expect(html).toContain('id="viewer-3d-notice"');
@@ -7275,6 +7295,19 @@ describe("3D viewer HTML shell", () => {
     expect(html).toContain(".viewer-3d-notice{");
     expect(html).toContain(".mode-group{");
     expect(html).toContain(".mode-btn.active{");
+    expect(html).toContain(".walk-btn.active,");
+    expect(html).toContain(".openings-btn.active,");
+    expect(html).toContain(
+      ".openings-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px}",
+    );
+    expect(html).toContain(
+      ".walk-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 9px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}",
+    );
+    expect(html).toContain(
+      ".dock-btn:disabled,.mode-btn.locked{opacity:.55;cursor:default}",
+    );
+    expect(html).toContain(".viewer-3d-minimap{");
+    expect(html).toContain(".minimap-svg{");
 
     const state = stateOf(html);
     const scene3d = state.scene3d as {
@@ -7354,29 +7387,43 @@ type Viewer3dStubCalls = {
   setStorey: unknown[];
   setTheme: string[];
   setWallMode: string[];
+  setOpeningsClosed: boolean[];
   rotateQuarterTurn: number;
   zoomBy: number[];
   resetView: number;
+  enterFirstPerson: unknown[];
+  enterFirstPersonAtScreen: Array<{ clientX: number; clientY: number }>;
+  exitFirstPerson: number;
   onZoomChange?: (zoomPercent: number) => void;
+  onFirstPersonChange?: (active: boolean, wallMode: string) => void;
 };
 
-const makeViewer3dStub = () => {
+const makeViewer3dStub = (
+  stubOptions: Readonly<{ placementResult?: boolean }> = {},
+) => {
   const calls: Viewer3dStubCalls = {
     containers: [],
     setStorey: [],
     setTheme: [],
     setWallMode: [],
+    setOpeningsClosed: [],
     rotateQuarterTurn: 0,
     zoomBy: [],
     resetView: 0,
+    enterFirstPerson: [],
+    enterFirstPersonAtScreen: [],
+    exitFirstPerson: 0,
   };
   const factory = {
     createViewer3dRuntime(options: {
       container: unknown;
       onZoomChange?: (zoomPercent: number) => void;
+      onFirstPersonChange?: (active: boolean, wallMode: string) => void;
     }) {
       calls.containers.push(options.container);
       if (options.onZoomChange) calls.onZoomChange = options.onZoomChange;
+      if (options.onFirstPersonChange)
+        calls.onFirstPersonChange = options.onFirstPersonChange;
       return {
         setStorey(storey: unknown) {
           calls.setStorey.push(storey);
@@ -7387,6 +7434,12 @@ const makeViewer3dStub = () => {
         setWallMode(mode: string) {
           calls.setWallMode.push(mode);
         },
+        setOpeningsClosed(closed: boolean) {
+          calls.setOpeningsClosed.push(closed);
+        },
+        areOpeningsClosed() {
+          return calls.setOpeningsClosed.at(-1) ?? false;
+        },
         rotateQuarterTurn() {
           calls.rotateQuarterTurn += 1;
         },
@@ -7395,6 +7448,19 @@ const makeViewer3dStub = () => {
         },
         resetView() {
           calls.resetView += 1;
+        },
+        enterFirstPerson(point?: unknown) {
+          calls.enterFirstPerson.push(point);
+        },
+        enterFirstPersonAtScreen(clientX: number, clientY: number) {
+          calls.enterFirstPersonAtScreen.push({ clientX, clientY });
+          return stubOptions.placementResult !== false;
+        },
+        exitFirstPerson() {
+          calls.exitFirstPerson += 1;
+        },
+        isFirstPerson() {
+          return false;
         },
       };
     },
@@ -7779,5 +7845,275 @@ describe("3D viewer controls, theming and fallbacks", () => {
       levelId: ground.id,
       hasGeometry: true,
     });
+  });
+});
+
+describe("3D viewer openings toggle", () => {
+  it("shows the doors and windows toggle only in 3D, updates its label/state, and persists across storeys and walk mode", () => {
+    const plan = twoStoreyPlan();
+    const upper = plan.levels.find((level) => level.name === "upper");
+    expect(upper).toBeTruthy();
+    if (!upper) return;
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const toggle = getElement("toggle-openings");
+    expect(toggle.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Close all doors and windows",
+    );
+
+    getElement("view-3d").dispatch("click");
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Close all doors and windows",
+    );
+    expect(toggle.getAttribute("title")).toBe("Close all doors and windows");
+    expect(toggle.classList.contains("active")).toBe(false);
+    expect(stub.calls.setOpeningsClosed).toEqual([false]);
+
+    toggle.dispatch("click");
+    expect(stub.calls.setOpeningsClosed.at(-1)).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Open all doors and windows",
+    );
+    expect(toggle.getAttribute("title")).toBe("Open all doors and windows");
+    expect(toggle.classList.contains("active")).toBe(true);
+
+    stub.calls.onFirstPersonChange?.(true, "full");
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    const pill = getElement("level-pill");
+    const upperPill = pill.children.find(
+      (child) => child.textContent === "upper",
+    );
+    upperPill?.dispatch("click");
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: upper.id,
+      levelName: "upper",
+    });
+    expect(stub.calls.setOpeningsClosed.at(-1)).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    getElement("view-2d").dispatch("click");
+    expect(toggle.hidden).toBe(true);
+    getElement("view-3d").dispatch("click");
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    toggle.dispatch("click");
+    expect(stub.calls.setOpeningsClosed.at(-1)).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.getAttribute("aria-label")).toBe(
+      "Close all doors and windows",
+    );
+    expect(toggle.classList.contains("active")).toBe(false);
+  });
+});
+
+describe("3D viewer first-person walk control", () => {
+  it("toggles first-person walk, locks full walls, restores the prior wall mode and supports drag placement", () => {
+    const plan = twoStoreyPlan();
+    const upper = plan.levels.find((level) => level.name === "upper");
+    expect(upper).toBeTruthy();
+    if (!upper) return;
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    expect(walk.hidden).toBe(true);
+    expect(walk.getAttribute("aria-pressed")).toBe("false");
+
+    getElement("view-3d").dispatch("click");
+    expect(walk.hidden).toBe(false);
+    expect(walk.getAttribute("aria-label")).toBe(
+      "Walk through in first person",
+    );
+
+    getElement("walls-section").dispatch("click");
+    expect(stub.calls.setWallMode.at(-1)).toBe("section");
+
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(1);
+    stub.calls.onFirstPersonChange?.(true, "full");
+    expect(walk.getAttribute("aria-pressed")).toBe("true");
+    expect(walk.classList.contains("active")).toBe(true);
+    expect(walk.getAttribute("aria-label")).toBe("Exit first-person walk");
+    expect(getElement("walls-full").getAttribute("aria-pressed")).toBe("true");
+    expect(getElement("walls-full").disabled).toBe(true);
+    expect(getElement("walls-cutaway").disabled).toBe(true);
+    expect(getElement("walls-section").disabled).toBe(true);
+
+    getElement("walls-cutaway").dispatch("click");
+    expect(stub.calls.setWallMode.at(-1)).toBe("section");
+
+    const pill = getElement("level-pill");
+    const upperPill = pill.children.find(
+      (child) => child.textContent === "upper",
+    );
+    upperPill?.dispatch("click");
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: upper.id,
+      levelName: "upper",
+    });
+    expect(walk.getAttribute("aria-pressed")).toBe("true");
+
+    walk.dispatch("click");
+    expect(stub.calls.exitFirstPerson).toBe(1);
+    stub.calls.onFirstPersonChange?.(false, "section");
+    expect(walk.getAttribute("aria-pressed")).toBe("false");
+    expect(getElement("walls-section").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(getElement("walls-full").getAttribute("aria-pressed")).toBe("false");
+    expect(getElement("walls-full").disabled).toBe(false);
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 9,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 300,
+      clientY: 420,
+      pointerId: 9,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 9,
+    });
+    expect(stub.calls.enterFirstPersonAtScreen).toEqual([
+      { clientX: 500, clientY: 350 },
+    ]);
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(1);
+
+    stub.calls.onFirstPersonChange?.(true, "full");
+    getElement("view-2d").dispatch("click");
+    expect(stub.calls.exitFirstPerson).toBe(2);
+    stub.calls.onFirstPersonChange?.(false, "section");
+    expect(walk.hidden).toBe(true);
+    expect(getElement("walls-section").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+});
+
+describe("3D viewer first-person walk drag edge cases", () => {
+  it("treats a fast pointerup without pointermove as a drag and releases capture on cancel", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    getElement("view-3d").dispatch("click");
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 31,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 31,
+    });
+    expect(walk.capturedPointers).toEqual([31]);
+    expect(walk.releasedPointers).toEqual([31]);
+    expect(stub.calls.enterFirstPersonAtScreen).toEqual([
+      { clientX: 500, clientY: 350 },
+    ]);
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 41,
+    });
+    walk.dispatch("pointercancel", { pointerId: 41 });
+    expect(walk.releasedPointers).toEqual([31, 41]);
+  });
+
+  it("suppresses the synthetic click after a failed out-of-canvas drop and allows the next real click", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub({ placementResult: false });
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    getElement("view-3d").dispatch("click");
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 51,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 51,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 51,
+    });
+    expect(stub.calls.enterFirstPersonAtScreen).toEqual([
+      { clientX: 1200, clientY: 350 },
+    ]);
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 52,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 52,
+    });
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(1);
+  });
+
+  it("clears drag click suppression after the current task for programmatic clicks", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub({ placementResult: false });
+    const scheduled: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      schedule: (callback) => scheduled.push(callback),
+    });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    getElement("view-3d").dispatch("click");
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 61,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 61,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 1200,
+      clientY: 350,
+      pointerId: 61,
+    });
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+    while (scheduled.length > 0) scheduled.shift()?.();
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(1);
   });
 });

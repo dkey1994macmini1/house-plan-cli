@@ -1,5 +1,7 @@
 /** Public 3D scene data shapes. All lengths are centimetres in world space (Y-up, X = plan x, Z = -plan y). */
 
+export type WallMode = "cutaway" | "section" | "full";
+
 export type Vec3 = Readonly<{ x: number; y: number; z: number }>;
 export type HorizontalPoint = Readonly<{ x: number; z: number }>;
 export type HorizontalDirection = Readonly<{ x: number; z: number }>;
@@ -22,6 +24,16 @@ export type WallPiece3d = Readonly<{
   bounds: AxisAlignedBox3d;
 }>;
 
+export type DoorLeafGeometry3d = Readonly<{
+  bounds: AxisAlignedBox3d;
+  /** Horizontal wood panel segments for overhead doors; empty for hinged and sliding leaves. */
+  panels: readonly AxisAlignedBox3d[];
+  /** Wooden perimeter frame and mullion bars for glazed leaves; empty for solid leaves. */
+  frame: readonly AxisAlignedBox3d[];
+  /** Translucent glass panes, including overhead top-panel lites; empty for solid leaves. */
+  glass: readonly AxisAlignedBox3d[];
+}>;
+
 export type DoorLeaf3d = Readonly<{
   id: string;
   kind: "hinged" | "sliding" | "overhead";
@@ -29,6 +41,9 @@ export type DoorLeaf3d = Readonly<{
   hingeSide: "left" | "right" | null;
   hinge: HorizontalPoint | null;
   openEnd: HorizontalPoint | null;
+  /** Closed-position endpoint for hinged leaves; null for sliding and overhead leaves. */
+  closedEnd: HorizontalPoint | null;
+  /** Open-pose geometry (the default scene derivation). */
   bounds: AxisAlignedBox3d;
   thicknessCm: number;
   /** Horizontal wood panel segments for overhead doors; empty for hinged and sliding leaves. */
@@ -37,6 +52,8 @@ export type DoorLeaf3d = Readonly<{
   frame: readonly AxisAlignedBox3d[];
   /** Translucent glass panes, including overhead top-panel lites; empty for solid leaves. */
   glass: readonly AxisAlignedBox3d[];
+  /** Closed-pose geometry flush inside the door opening. */
+  closed: DoorLeafGeometry3d;
 }>;
 
 export type Door3d = Readonly<{
@@ -61,6 +78,15 @@ export type Door3d = Readonly<{
 
 export type MullionCue = "none" | "vertical" | "horizontal";
 
+export type WindowSashMotion3d = Readonly<{
+  /** Hinge pivot for swinging sashes, or closed reference point for sliding/tilting panes. */
+  pivot: HorizontalPoint;
+  /** Rotation about the vertical axis at `pivot` when the sash is fully open. */
+  openRotationYRadians: number;
+  /** Translation applied to the sash when fully open, in world centimetres. */
+  openTranslation: Vec3;
+}>;
+
 export type Window3d = Readonly<{
   /** Opening id. */
   id: string;
@@ -81,6 +107,8 @@ export type Window3d = Readonly<{
   frame: readonly AxisAlignedBox3d[];
   pane: AxisAlignedBox3d;
   mullions: readonly AxisAlignedBox3d[];
+  /** Openable sash motion; null for fixed windows whose glazing never moves. */
+  sashMotion: WindowSashMotion3d | null;
 }>;
 
 export type FloorFinish = "oak" | "stone" | "terracotta";

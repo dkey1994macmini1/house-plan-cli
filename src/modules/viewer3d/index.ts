@@ -9,6 +9,7 @@ export type {
   CutawayState,
   Door3d,
   DoorLeaf3d,
+  DoorLeafGeometry3d,
   ExteriorWallSegment3d,
   FloorRectangle3d,
   HorizontalDirection,
@@ -21,5 +22,6 @@ export type {
   WallPiece3d,
   WallPieceRole,
   Window3d,
+  WindowSashMotion3d,
 } from "./model.js";
 export { buildPlan3dScene } from "./scene.js";

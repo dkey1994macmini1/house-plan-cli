@@ -12,13 +12,17 @@ import {
   roundCm,
   worldPointFromPlan,
 } from "./coordinates.js";
+import { horizontalAngleFromY } from "./geometry.js";
 import type {
   AxisAlignedBox3d,
   Door3d,
   DoorLeaf3d,
+  DoorLeafGeometry3d,
   HorizontalPoint,
   MullionCue,
+  Vec3,
   Window3d,
+  WindowSashMotion3d,
 } from "./model.js";
 import {
   hostedOpeningsForWall,
@@ -349,20 +353,33 @@ const doorLeaf = (
   id: string,
   kind: DoorLeaf3d["kind"],
   glazed: boolean,
-  bounds: AxisAlignedBox3d,
-  axis: LeafAxis,
+  openBounds: AxisAlignedBox3d,
+  openAxis: LeafAxis,
+  closedGeometry: DoorLeafGeometry3d,
   placement: Readonly<{
     hingeSide: "left" | "right" | null;
     hinge: HorizontalPoint | null;
     openEnd: HorizontalPoint | null;
+    closedEnd: HorizontalPoint | null;
   }>,
 ): DoorLeaf3d => ({
   id,
   kind,
   glazed,
   ...placement,
-  bounds,
+  bounds: openBounds,
   thicknessCm: doorLeafThicknessCm,
+  ...leafDetailsFor(kind, glazed, openBounds, openAxis),
+  closed: closedGeometry,
+});
+
+const leafGeometryFor = (
+  kind: DoorLeaf3d["kind"],
+  glazed: boolean,
+  bounds: AxisAlignedBox3d,
+  axis: LeafAxis,
+): DoorLeafGeometry3d => ({
+  bounds,
   ...leafDetailsFor(kind, glazed, bounds, axis),
 });
 
@@ -371,10 +388,16 @@ const hingedLeaf = (
   hingeSide: "left" | "right",
   hinge: Point,
   openEnd: Point,
+  closedEnd: Point,
   heightCm: number,
   glazed: boolean,
-): DoorLeaf3d =>
-  doorLeaf(
+): DoorLeaf3d => {
+  const closedBounds = planRectToBox3d(
+    leafPlanRect(hinge, closedEnd, doorLeafThicknessCm),
+    0,
+    heightCm,
+  );
+  return doorLeaf(
     id,
     "hinged",
     glazed,
@@ -384,12 +407,20 @@ const hingedLeaf = (
       heightCm,
     ),
     leafAxisBetween(hinge, openEnd),
+    leafGeometryFor(
+      "hinged",
+      glazed,
+      closedBounds,
+      leafAxisBetween(hinge, closedEnd),
+    ),
     {
       hingeSide,
       hinge: worldPointFromPlan(hinge),
       openEnd: worldPointFromPlan(openEnd),
+      closedEnd: worldPointFromPlan(closedEnd),
     },
   );
+};
 
 const pointAlong = (from: Point, to: Point, share: number): Point => ({
   x: from.x + (to.x - from.x) * share,
@@ -435,16 +466,28 @@ const slidingLeaves = (
       shiftedOffWall(wall, end, -1, offset),
     ],
   ];
-  return panels.map(([from, to], index) =>
-    doorLeaf(
+  return panels.map(([from, to], index) => {
+    const bounds = planRectToBox3d(
+      leafPlanRect(from, to, doorLeafThicknessCm),
+      0,
+      heightCm,
+    );
+    const axis = leafAxisBetween(from, to);
+    return doorLeaf(
       `${opening.id}:leaf:${index + 1}`,
       "sliding",
       glazed,
-      planRectToBox3d(leafPlanRect(from, to, doorLeafThicknessCm), 0, heightCm),
-      leafAxisBetween(from, to),
-      { hingeSide: null, hinge: null, openEnd: null },
-    ),
-  );
+      bounds,
+      axis,
+      leafGeometryFor("sliding", glazed, bounds, axis),
+      {
+        hingeSide: null,
+        hinge: null,
+        openEnd: null,
+        closedEnd: null,
+      },
+    );
+  });
 };
 
 const overheadLeaf = (
@@ -454,13 +497,20 @@ const overheadLeaf = (
   glazed: boolean,
 ): DoorLeaf3d => {
   const { start, end } = segment.openingEndpoints(opening);
+  const bounds = planRectToBox3d(
+    leafPlanRect(start, end, doorLeafThicknessCm),
+    0,
+    heightCm,
+  );
+  const axis = leafAxisBetween(start, end);
   return doorLeaf(
     `${opening.id}:leaf`,
     "overhead",
     glazed,
-    planRectToBox3d(leafPlanRect(start, end, doorLeafThicknessCm), 0, heightCm),
-    leafAxisBetween(start, end),
-    { hingeSide: null, hinge: null, openEnd: null },
+    bounds,
+    axis,
+    leafGeometryFor("overhead", glazed, bounds, axis),
+    { hingeSide: null, hinge: null, openEnd: null, closedEnd: null },
   );
 };
 
@@ -485,12 +535,14 @@ const doubleHingedLeaves = (
     x: end.x + openDirection.x * halfWidth,
     y: end.y + openDirection.y * halfWidth,
   };
+  const midpoint = pointAlong(start, end, 0.5);
   return [
     hingedLeaf(
       `${opening.id}:leaf:left`,
       "left",
       start,
       leftOpenEnd,
+      midpoint,
       heightCm,
       glazed,
     ),
@@ -499,6 +551,7 @@ const doubleHingedLeaves = (
       "right",
       end,
       rightOpenEnd,
+      midpoint,
       heightCm,
       glazed,
     ),
@@ -528,6 +581,7 @@ const doorLeavesFor = (
       hingeSide,
       geometry.hinge,
       geometry.openLeaf,
+      geometry.closedLeaf,
       heightCm,
       glazed,
     ),
@@ -614,6 +668,79 @@ const windowPaneBox = (
     inner.yMin,
     inner.yMax,
   );
+
+const wallWorldAxis = (wall: Wall): HorizontalPoint => {
+  if (wall.a.y === wall.b.y) {
+    const direction = Math.sign(wall.b.x - wall.a.x) || 1;
+    return { x: direction, z: 0 };
+  }
+  const direction = Math.sign(wall.b.y - wall.a.y) || 1;
+  return { x: 0, z: -direction };
+};
+
+const perpendicularWorldAxis = (axis: HorizontalPoint): HorizontalPoint => ({
+  x: -axis.z,
+  z: axis.x,
+});
+
+const scaledPoint = (
+  point: HorizontalPoint,
+  scale: number,
+): HorizontalPoint => ({
+  x: roundCm(point.x * scale),
+  z: roundCm(point.z * scale),
+});
+
+const translationOf = (point: HorizontalPoint): Vec3 => ({
+  x: point.x,
+  y: 0,
+  z: point.z,
+});
+
+const windowSashMotionFor = (
+  wall: Wall,
+  inner: WindowAperture,
+  pane: AxisAlignedBox3d,
+  variant: string,
+): WindowSashMotion3d | null => {
+  if (variant === "fixed") return null;
+  const axis = wallWorldAxis(wall);
+  const normal = perpendicularWorldAxis(axis);
+  const center: HorizontalPoint = {
+    x: roundCm((pane.min.x + pane.max.x) / 2),
+    z: roundCm((pane.min.z + pane.max.z) / 2),
+  };
+  if (variant === "sliding") {
+    const paneWidthCm = inner.tEnd - inner.tStart;
+    return {
+      pivot: center,
+      openRotationYRadians: 0,
+      openTranslation: translationOf(scaledPoint(axis, 0.32 * paneWidthCm)),
+    };
+  }
+  if (variant === "tilt-turn") {
+    return {
+      pivot: center,
+      openRotationYRadians: 0,
+      openTranslation: translationOf(scaledPoint(normal, 5)),
+    };
+  }
+  const horizontalWall = wall.a.y === wall.b.y;
+  const pivot: HorizontalPoint = horizontalWall
+    ? {
+        x: axis.x >= 0 ? pane.min.x : pane.max.x,
+        z: center.z,
+      }
+    : {
+        x: center.x,
+        z: axis.z >= 0 ? pane.min.z : pane.max.z,
+      };
+  return {
+    pivot,
+    openRotationYRadians: horizontalAngleFromY(axis, normal) * 0.55,
+    openTranslation: { x: 0, y: 0, z: 0 },
+  };
+};
 
 const windowMullions = (
   inner: WindowAperture,
@@ -731,6 +858,7 @@ const deriveWindowForOpening = (
   const aperture = windowApertureFor(wall, opening, sillHeightCm, topHeightCm);
   const inner = insetWindowAperture(aperture, bar);
   const mullionCue = mullionCueFor(opening.variant);
+  const pane = windowPaneBox(inner, paneThickness);
   const window: Window3d = {
     id: opening.id,
     name: opening.name,
@@ -757,8 +885,9 @@ const deriveWindowForOpening = (
       topHeightCm,
     ),
     frame: windowFrameBoxes(aperture, frameDepth, bar),
-    pane: windowPaneBox(inner, paneThickness),
+    pane,
     mullions: windowMullions(inner, mullionCue, frameDepth, bar),
+    sashMotion: windowSashMotionFor(wall, inner, pane, opening.variant),
   };
   return [window];
 };
