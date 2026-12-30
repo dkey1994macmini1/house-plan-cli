@@ -79,6 +79,8 @@ describe("house-plan --skill and discovery contract", () => {
     expect(result.stdout).toContain("wallHeightCm");
     expect(result.stdout).toContain("sillHeightCm");
     expect(result.stdout).toContain("3D");
+    expect(result.stdout).toContain("preview-first");
+    expect(result.stdout).toContain("comments reply --attach FILE.png");
   });
 
   it("only references real commands listed by `house-plan commands`", async () => {

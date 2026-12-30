@@ -1,8 +1,8 @@
 import {
   DirectionalLight,
   Mesh,
-  type MeshBasicMaterial,
-  type MeshStandardMaterial,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
   Vector3,
 } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,8 @@ import {
 } from "../src/modules/viewer3d/first-person.js";
 import {
   buildPlan3dScene,
+  openingStyleSurfaceColors,
+  openingStyleSurfaceRoughness,
   type Storey3dScene,
   windowGeometryForStyle,
 } from "../src/modules/viewer3d/index.js";
@@ -379,6 +381,112 @@ const openingsStorey = (): Storey3dScene => {
   return storey;
 };
 
+const materialsStorey = (): Storey3dScene => {
+  const operations = [
+    {
+      kind: "level.upsert" as const,
+      name: "materials",
+      elevationCm: 0,
+      order: 0,
+    },
+    ...outerWalls("materials", "materials", 900, 400),
+    {
+      kind: "wall.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "materials-divider-a",
+        a: { x: 300, y: 0 },
+        b: { x: 300, y: 400 },
+        thickness: 12,
+        kind: "interior" as const,
+      },
+    },
+    {
+      kind: "wall.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "materials-divider-b",
+        a: { x: 600, y: 0 },
+        b: { x: 600, y: 400 },
+        thickness: 12,
+        kind: "interior" as const,
+      },
+    },
+    {
+      kind: "room.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "hall",
+        type: "living",
+        seed: { x: 150, y: 200 },
+      },
+    },
+    {
+      kind: "room.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "bath",
+        type: "bathroom",
+        seed: { x: 450, y: 200 },
+      },
+    },
+    {
+      kind: "room.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "porch",
+        type: "porch",
+        seed: { x: 750, y: 200 },
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "materials-entry",
+        wall: "materials-south",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 100,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "hall-bath-door",
+        wall: "materials-divider-a",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 150,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "materials",
+      entity: {
+        name: "bath-porch-door",
+        wall: "materials-divider-b",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 150,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+  ];
+  const storey = storeysOf(operations)[0];
+  if (!storey) throw new Error("Expected a materials storey");
+  return storey;
+};
+
 const sceneObjectsNamed = (prefix: string): import("three").Object3D[] => {
   const found: import("three").Object3D[] = [];
   runtimeHarness.scene?.traverse((object) => {
@@ -456,6 +564,77 @@ const leafMeshes = (groups: import("three").Object3D[]): Mesh[] =>
   groups.flatMap((group) =>
     group.children.filter((child): child is Mesh => child instanceof Mesh),
   );
+
+const patioStorey = (): Storey3dScene => {
+  const operations = [
+    { kind: "level.upsert" as const, name: "patio", elevationCm: 0, order: 0 },
+    ...outerWalls("patio", "patio", 1000, 700),
+    {
+      kind: "wall.upsert" as const,
+      level: "patio",
+      entity: {
+        name: "patio-partition",
+        a: { x: 700, y: 0 },
+        b: { x: 700, y: 700 },
+        thickness: 12,
+        kind: "interior" as const,
+      },
+    },
+    {
+      kind: "room.upsert" as const,
+      level: "patio",
+      entity: {
+        name: "hall",
+        type: "living" as const,
+        seed: { x: 250, y: 350 },
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "patio",
+      entity: {
+        name: "patio-slider",
+        wall: "patio-south",
+        type: "door" as const,
+        variant: "sliding" as const,
+        offset: 300,
+        width: 240,
+        glazed: true,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "patio",
+      entity: {
+        name: "exterior-solid",
+        wall: "patio-west",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 250,
+        width: 100,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "patio",
+      entity: {
+        name: "interior-solid",
+        wall: "patio-partition",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 250,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+  ];
+  const storey = storeysOf(operations)[0];
+  if (!storey) throw new Error("Expected a patio storey");
+  return storey;
+};
 
 describe("3D first-person runtime", () => {
   beforeEach(() => {
@@ -1487,6 +1666,47 @@ describe("3D first-person runtime", () => {
   const materialColorOf = (mesh: Mesh): number =>
     (mesh.material as MeshStandardMaterial).color.getHex();
 
+  const sceneStandardMaterials = (): MeshStandardMaterial[] => {
+    const found: MeshStandardMaterial[] = [];
+    runtimeHarness.scene?.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const list = Array.isArray(object.material)
+        ? object.material
+        : [object.material];
+      for (const material of list)
+        if (
+          material instanceof MeshStandardMaterial &&
+          !found.includes(material)
+        )
+          found.push(material);
+    });
+    return found;
+  };
+
+  const wallTopColors = (): number[] => {
+    const found = new Set<number>();
+    runtimeHarness.scene?.traverse((object) => {
+      if (!(object instanceof Mesh) || !Array.isArray(object.material)) return;
+      const wallTop = object.material[2];
+      if (wallTop instanceof MeshBasicMaterial)
+        found.add(wallTop.color.getHex());
+    });
+    return [...found];
+  };
+
+  const expectSurfaceMaterial = (
+    color: number,
+    roughness: number,
+    label: string,
+  ): void => {
+    const matches = sceneStandardMaterials().filter(
+      (material) =>
+        material.color.getHex() === color &&
+        Math.abs(material.roughness - roughness) < 1e-6,
+    );
+    expect(matches.length, label).toBeGreaterThan(0);
+  };
+
   const cameraSnapshot = (): {
     position: Vector3;
     quaternion: import("three").Quaternion;
@@ -1518,10 +1738,8 @@ describe("3D first-person runtime", () => {
     runtime.setStorey(glazedDoorsStorey());
     flushFrame(600);
     const originalColor = 0xb47d4f;
-    const farmhouseColor = 0x2e3236;
-    const farmhouseHardware = 0x6b5233;
-    const softClassicFrame = 0xf4efe5;
-    const softClassicHardware = 0xb8935a;
+    const farmhouseColor = 0xf2ede3;
+    const farmhouseHardware = 0x3b342c;
     const modernBarnFrame = 0x2a2e33;
     expect(runtime.currentOpeningStyle()).toBe("original");
 
@@ -1558,21 +1776,6 @@ describe("3D first-person runtime", () => {
     ).toBe(true);
     for (const mesh of farmhouseFrames) expect(mesh.castShadow).toBe(true);
 
-    runtime.setOpeningStyle("soft-classic");
-    flushFrame(600);
-    expectCameraUnchanged(snapshot);
-    const softClassicMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
-    expect(
-      softClassicMeshes.some(
-        (mesh) => materialColorOf(mesh) === softClassicFrame,
-      ),
-    ).toBe(true);
-    expect(
-      softClassicMeshes.some(
-        (mesh) => materialColorOf(mesh) === softClassicHardware,
-      ),
-    ).toBe(true);
-
     runtime.setOpeningStyle("modern-barn");
     flushFrame(600);
     expectCameraUnchanged(snapshot);
@@ -1594,6 +1797,169 @@ describe("3D first-person runtime", () => {
     expect(
       restoredMeshes.some((mesh) => materialColorOf(mesh) === farmhouseColor),
     ).toBe(false);
+  });
+
+  it("applies cohesive natural wall, floor, stone and plinth materials per architectural style across themes", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(materialsStorey());
+    flushFrame(600);
+
+    const originalLightDefaultRoughness = 0.89;
+    for (const color of [
+      0xf2e9d8, 0xf7f0e2, 0xdfc298, 0xd2d6cc, 0xd9b7a3, 0xb19a75, 0xded4b9,
+    ])
+      expectSurfaceMaterial(
+        color,
+        originalLightDefaultRoughness,
+        `original light ${color.toString(16)}`,
+      );
+    expect(wallTopColors()).toEqual([0x4a4137]);
+
+    const snapshot = cameraSnapshot();
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const) {
+      runtime.setOpeningStyle(style);
+      flushFrame(600);
+      expectCameraUnchanged(snapshot);
+      const colors = openingStyleSurfaceColors[style].light;
+      const roughness = openingStyleSurfaceRoughness[style];
+      expectSurfaceMaterial(colors.wall, roughness.wall, `${style} wall`);
+      expectSurfaceMaterial(
+        colors.timberFloor,
+        roughness.timberFloor,
+        `${style} timber floor`,
+      );
+      expectSurfaceMaterial(
+        colors.stoneTile,
+        roughness.stoneTile,
+        `${style} stone floor`,
+      );
+      expectSurfaceMaterial(colors.plinth, roughness.plinth, `${style} plinth`);
+      expect(wallTopColors(), `${style} wall top`).toEqual([colors.wallTop]);
+    }
+
+    runtime.setOpeningStyle("original");
+    flushFrame(600);
+    expectCameraUnchanged(snapshot);
+    for (const color of [
+      0xf2e9d8, 0xf7f0e2, 0xdfc298, 0xd2d6cc, 0xd9b7a3, 0xb19a75, 0xded4b9,
+    ])
+      expectSurfaceMaterial(
+        color,
+        originalLightDefaultRoughness,
+        `restored original light ${color.toString(16)}`,
+      );
+    expect(wallTopColors()).toEqual([0x4a4137]);
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const)
+      expect(
+        sceneStandardMaterials().some(
+          (material) =>
+            material.color.getHex() ===
+            openingStyleSurfaceColors[style].light.timberFloor,
+        ),
+      ).toBe(false);
+
+    runtime.setTheme("dark");
+    flushFrame(16);
+    for (const color of [
+      0x91859a, 0xa999a6, 0x9b7557, 0x788681, 0x9a6b60, 0x494050, 0x63576a,
+    ])
+      expectSurfaceMaterial(
+        color,
+        originalLightDefaultRoughness,
+        `original dark ${color.toString(16)}`,
+      );
+    expect(wallTopColors()).toEqual([0x342939]);
+
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const) {
+      runtime.setOpeningStyle(style);
+      flushFrame(600);
+      const colors = openingStyleSurfaceColors[style].dark;
+      const roughness = openingStyleSurfaceRoughness[style];
+      expectSurfaceMaterial(colors.wall, roughness.wall, `${style} dark wall`);
+      expectSurfaceMaterial(
+        colors.timberFloor,
+        roughness.timberFloor,
+        `${style} dark timber floor`,
+      );
+      expectSurfaceMaterial(
+        colors.stoneTile,
+        roughness.stoneTile,
+        `${style} dark stone floor`,
+      );
+      expectSurfaceMaterial(
+        colors.plinth,
+        roughness.plinth,
+        `${style} dark plinth`,
+      );
+      expect(wallTopColors(), `${style} dark wall top`).toEqual([
+        colors.wallTop,
+      ]);
+    }
+
+    runtime.setOpeningStyle("farmhouse");
+    flushFrame(600);
+    runtime.setTheme("light");
+    flushFrame(16);
+    const farmhouseLight = openingStyleSurfaceColors.farmhouse.light;
+    const farmhouseRoughness = openingStyleSurfaceRoughness.farmhouse;
+    expectSurfaceMaterial(
+      farmhouseLight.wall,
+      farmhouseRoughness.wall,
+      "farmhouse light wall after theme toggle",
+    );
+    expectSurfaceMaterial(
+      farmhouseLight.timberFloor,
+      farmhouseRoughness.timberFloor,
+      "farmhouse light timber after theme toggle",
+    );
+    expectSurfaceMaterial(
+      farmhouseLight.plinth,
+      farmhouseRoughness.plinth,
+      "farmhouse light plinth after theme toggle",
+    );
+    expect(wallTopColors()).toEqual([farmhouseLight.wallTop]);
+
+    runtime.setTheme("dark");
+    flushFrame(16);
+    const farmhouseDark = openingStyleSurfaceColors.farmhouse.dark;
+    expectSurfaceMaterial(
+      farmhouseDark.wall,
+      farmhouseRoughness.wall,
+      "farmhouse dark wall after theme toggle",
+    );
+    expect(wallTopColors()).toEqual([farmhouseDark.wallTop]);
+
+    runtime.setOpeningStyle("original");
+    flushFrame(600);
+    expectSurfaceMaterial(
+      0x91859a,
+      originalLightDefaultRoughness,
+      "original dark wall restored",
+    );
+    expectSurfaceMaterial(
+      0x9b7557,
+      originalLightDefaultRoughness,
+      "original dark oak restored",
+    );
+    expect(wallTopColors()).toEqual([0x342939]);
   });
 
   it("preserves the openings closed state while switching opening styles", () => {
@@ -1619,15 +1985,15 @@ describe("3D first-person runtime", () => {
     ).toBeGreaterThan(0.5);
   });
 
-  it("renders farmhouse paneled solid doors and glazed doors with shadow-casting style meshes", () => {
+  it("renders farmhouse exterior Craftsman and glazed doors with shadow-casting style meshes", () => {
     const container = setupDom();
     const runtime = createViewer3dRuntime({
       container: container as unknown as HTMLElement,
     });
     runtime.setOpeningStyle("farmhouse");
-    const frameColor = 0x2e3236;
-    const panelColor = 0x23272b;
-    const hardwareColor = 0x6b5233;
+    const frameColor = 0xf2ede3;
+    const hardwareColor = 0x3b342c;
+    const exteriorOak = 0xc5a47e;
 
     runtime.setStorey(glazedDoorsStorey());
     flushFrame(600);
@@ -1645,10 +2011,12 @@ describe("3D first-person runtime", () => {
     flushFrame(600);
     const solidMeshes = leafMeshes(sceneObjectsNamed("door-leaf:"));
     const solidColors = solidMeshes.map(materialColorOf);
-    expect(solidColors).toContain(frameColor);
-    expect(solidColors).toContain(panelColor);
+    expect(solidColors).toContain(exteriorOak);
     expect(solidColors).toContain(hardwareColor);
-    for (const mesh of solidMeshes) expect(mesh.castShadow).toBe(true);
+    for (const mesh of solidMeshes)
+      expect(mesh.castShadow).toBe(
+        !(mesh.material as MeshStandardMaterial).transparent,
+      );
 
     runtime.setOpeningsClosed(true);
     flushFrame(500);
@@ -1689,7 +2057,7 @@ describe("3D first-person runtime", () => {
     const paneGroup = sceneObjectsNamed(`window-pane:${casement.id}`)[0];
     if (!paneGroup) throw new Error("Expected the casement pane group");
     expect(Math.abs(paneGroup.rotation.y)).toBeGreaterThan(0.1);
-    const frameColor = 0x2e3236;
+    const frameColor = 0xf2ede3;
     const muntinMeshes = paneGroup.children.filter(
       (child): child is Mesh =>
         child instanceof Mesh && materialColorOf(child) === frameColor,
@@ -1722,6 +2090,116 @@ describe("3D first-person runtime", () => {
       expect(
         position.distanceTo(openPositions[index] ?? position),
       ).toBeLessThan(0.01);
+  });
+
+  it("renders style-specific wide patio compositions and animates only the operable leaves", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setOpeningStyle("farmhouse");
+    const storey = patioStorey();
+    const patioDoor = storey.doors.find((door) => door.name === "patio-slider");
+    const exteriorDoor = storey.doors.find(
+      (door) => door.name === "exterior-solid",
+    );
+    const interiorDoor = storey.doors.find(
+      (door) => door.name === "interior-solid",
+    );
+    if (!patioDoor || !exteriorDoor || !interiorDoor)
+      throw new Error("Expected the patio fixture doors");
+    const patioId = patioDoor.id;
+    runtime.setStorey(storey);
+    flushFrame(600);
+
+    const fixedGroup = sceneObjectsNamed(`door-fixed:${patioId}`)[0];
+    if (!fixedGroup) throw new Error("Expected fixed farmhouse patio frame");
+    const fixedMeshes = fixedGroup.children.filter(
+      (child): child is Mesh => child instanceof Mesh,
+    );
+    expect(fixedMeshes.length).toBeGreaterThan(8);
+    expect(fixedMeshes.some((mesh) => materialColorOf(mesh) === 0xf2ede3)).toBe(
+      true,
+    );
+    for (const mesh of fixedMeshes)
+      expect(mesh.castShadow).toBe(
+        !(mesh.material as MeshStandardMaterial).transparent,
+      );
+
+    const leftLeaf = sceneObjectsNamed(`door-leaf:${patioId}:french-left`)[0];
+    const rightLeaf = sceneObjectsNamed(`door-leaf:${patioId}:french-right`)[0];
+    if (!leftLeaf || !rightLeaf)
+      throw new Error("Expected two farmhouse French leaves");
+    expect(Math.abs(leftLeaf.rotation.y)).toBeGreaterThan(0.5);
+    expect(Math.abs(rightLeaf.rotation.y)).toBeGreaterThan(0.5);
+    expect(Math.sign(leftLeaf.rotation.y)).toBe(
+      -Math.sign(rightLeaf.rotation.y),
+    );
+    runtimeHarness.scene?.updateMatrixWorld(true);
+    const fixedPositionsOpen = fixedMeshes.map((mesh) =>
+      mesh.getWorldPosition(new Vector3()),
+    );
+    runtime.setOpeningsClosed(true);
+    flushFrame(500);
+    expect(leftLeaf.rotation.y).toBeCloseTo(0, 5);
+    expect(rightLeaf.rotation.y).toBeCloseTo(0, 5);
+    runtimeHarness.scene?.updateMatrixWorld(true);
+    for (const [index, mesh] of fixedMeshes.entries())
+      expect(
+        mesh
+          .getWorldPosition(new Vector3())
+          .distanceTo(fixedPositionsOpen[index] ?? new Vector3()),
+      ).toBeLessThan(0.001);
+    runtime.setOpeningsClosed(false);
+    flushFrame(500);
+    expect(Math.abs(leftLeaf.rotation.y)).toBeGreaterThan(0.5);
+
+    runtime.setOpeningStyle("modern-barn");
+    flushFrame(600);
+    expect(sceneObjectsNamed(`door-fixed:${patioId}`)).toHaveLength(0);
+    const modernPanels = sceneObjectsNamed(`door-leaf:${patioId}:panel-`);
+    expect(modernPanels).toHaveLength(2);
+    for (const panel of modernPanels)
+      expect(
+        Math.abs(panel.position.x) + Math.abs(panel.position.z),
+      ).toBeGreaterThan(0);
+    runtime.setOpeningsClosed(true);
+    flushFrame(500);
+    const closedPanel = modernPanels[0];
+    if (!closedPanel) throw new Error("Expected a modern barn panel");
+    const closedPanelPosition = closedPanel.position.clone();
+    runtime.setOpeningsClosed(false);
+    flushFrame(500);
+    expect(
+      closedPanel.position.distanceTo(closedPanelPosition),
+    ).toBeGreaterThan(10);
+
+    runtime.setOpeningStyle("japandi");
+    flushFrame(600);
+    expect(sceneObjectsNamed(`door-leaf:${patioId}:panel-`)).toHaveLength(3);
+    expect(sceneObjectsNamed(`door-fixed:${patioId}`)).toHaveLength(0);
+
+    runtime.setOpeningStyle("mid-century");
+    flushFrame(600);
+    expect(sceneObjectsNamed(`door-fixed:${patioId}`)).toHaveLength(1);
+    expect(sceneObjectsNamed(`door-leaf:${patioId}:panel-`)).toHaveLength(2);
+
+    runtime.setOpeningStyle("farmhouse");
+    flushFrame(600);
+    const exteriorGroup = sceneObjectsNamed(
+      `door-leaf:${exteriorDoor.id}:leaf`,
+    )[0];
+    const interiorGroup = sceneObjectsNamed(
+      `door-leaf:${interiorDoor.id}:leaf`,
+    )[0];
+    if (!exteriorGroup || !interiorGroup)
+      throw new Error("Expected exterior and interior solid door groups");
+    const exteriorColors = leafMeshes([exteriorGroup]).map(materialColorOf);
+    const interiorColors = leafMeshes([interiorGroup]).map(materialColorOf);
+    expect(exteriorColors).toContain(0xc5a47e);
+    expect(exteriorColors).not.toContain(0xf2ede3);
+    expect(interiorColors).toContain(0xf2ede3);
+    expect(interiorColors).toContain(0xe8e1d3);
   });
 });
 

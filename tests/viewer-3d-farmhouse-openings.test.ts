@@ -8,6 +8,12 @@ import {
   leafGeometryForStyle,
   type OpeningStyle,
   openingStyleColors,
+  openingStyleDarkColors,
+  openingStyleSurfaceColors,
+  openingStyleSurfaceColorsFor,
+  openingStyleSurfaceRoughness,
+  openingStyles,
+  patioDoorCompositionForStyle,
   type Storey3dScene,
   type Window3d,
   windowGeometryForStyle,
@@ -153,6 +159,31 @@ const farmhousePlan = (): ResolvedPlan =>
       },
     },
     {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "interior-partition",
+        a: { x: 400, y: 0 },
+        b: { x: 400, y: 600 },
+        thickness: 12,
+        kind: "interior",
+      },
+    },
+    {
+      kind: "opening.upsert",
+      level: "ground",
+      entity: {
+        name: "solid-interior",
+        wall: "interior-partition",
+        type: "door",
+        variant: "single",
+        offset: 240,
+        width: 90,
+        hinge: "left",
+        swing: "in",
+      },
+    },
+    {
       kind: "opening.upsert",
       level: "ground",
       entity: {
@@ -216,7 +247,11 @@ const styledOpenLeafFor = (leaf: DoorLeaf3d, style: OpeningStyle) =>
     style,
   );
 
-const styledClosedLeafFor = (leaf: DoorLeaf3d, style: OpeningStyle) =>
+const styledClosedLeafFor = (
+  leaf: DoorLeaf3d,
+  style: OpeningStyle,
+  options: Readonly<{ isExterior?: boolean }> = {},
+) =>
   leafGeometryForStyle(
     {
       kind: leaf.kind,
@@ -224,6 +259,9 @@ const styledClosedLeafFor = (leaf: DoorLeaf3d, style: OpeningStyle) =>
       bounds: leaf.closed.bounds,
       widthAxis: leaf.closed.widthAxis,
       latchSide: leaf.closed.latchSide,
+      ...(options.isExterior === undefined
+        ? {}
+        : { isExterior: options.isExterior }),
     },
     style,
   );
@@ -381,7 +419,6 @@ const styleIdsWithFixedHardware: readonly OpeningStyle[] = [
   "japandi",
   "modern-barn",
   "mid-century",
-  "soft-classic",
 ];
 
 describe("3D opening styles — original default", () => {
@@ -527,33 +564,18 @@ describe("3D opening styles — popular current styles", () => {
     const tall = windowByName(ground, "tall-window");
 
     const farmhouse = styledWindowFor(tall, "farmhouse");
-    const softClassic = styledWindowFor(tall, "soft-classic");
     const midCentury = styledWindowFor(tall, "mid-century");
     const japandi = styledWindowFor(tall, "japandi");
     const modernBarn = styledWindowFor(tall, "modern-barn");
 
-    for (const [name, styled, expectedHeight] of [
-      ["farmhouse", farmhouse, 8.5],
-      ["soft-classic", softClassic, 8.5],
-    ] as const) {
-      expect(styled.transoms, name).toHaveLength(1);
-      const transom = styled.transoms[0];
-      if (!transom) throw new Error(`Expected a ${name} transom bar`);
-      expect(verticalExtent(transom)).toBeCloseTo(expectedHeight, 0);
-      expect(styled.muntins.length, name).toBeGreaterThan(0);
-    }
+    expect(farmhouse.transoms).toHaveLength(1);
+    const farmhouseTransom = farmhouse.transoms[0];
+    if (!farmhouseTransom) throw new Error("Expected a farmhouse transom bar");
+    expect(verticalExtent(farmhouseTransom)).toBeCloseTo(8.5, 0);
+    expect(farmhouse.muntins.length).toBeGreaterThan(0);
     expect(
       farmhouse.muntins.some(
-        (member) => member.max.y <= (farmhouse.transoms[0]?.min.y ?? 0),
-      ),
-    ).toBe(true);
-    const softTransom = softClassic.transoms[0];
-    if (!softTransom) throw new Error("Expected a soft-classic transom");
-    expect(
-      softClassic.muntins.every(
-        (member) =>
-          member.min.y >= softTransom.max.y - 0.01 &&
-          member.max.y <= tall.topHeightCm,
+        (member) => member.max.y <= farmhouseTransom.min.y,
       ),
     ).toBe(true);
 
@@ -584,10 +606,6 @@ describe("3D opening styles — popular current styles", () => {
 
     const farmhouseFrameFace = verticalExtent(farmhouse.frame[0] ?? tall.pane);
     expect(farmhouseFrameFace).toBeCloseTo(4, 1);
-    const softClassicFrameFace = verticalExtent(
-      softClassic.frame[0] ?? tall.pane,
-    );
-    expect(softClassicFrameFace).toBeCloseTo(4.5, 1);
     const midCenturyFrameFace = verticalExtent(
       midCentury.frame[0] ?? tall.pane,
     );
@@ -599,13 +617,111 @@ describe("3D opening styles — popular current styles", () => {
     );
     expect(modernBarnFrameFace).toBeCloseTo(3.5, 1);
 
-    expect(openingStyleColors.farmhouse.windowFrame).toBe(0x2e3236);
+    expect(openingStyles).toEqual([
+      "original",
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ]);
+    expect(openingStyleColors.farmhouse.windowFrame).toBe(0xf2ede3);
+    expect(openingStyleColors.farmhouse.doorGlazedFrame).toBe(0xf2ede3);
+    expect(openingStyleColors.farmhouse.doorSolidFrame).toBe(0xf2ede3);
+    expect(openingStyleColors.farmhouse.doorPanel).toBe(0xe8e1d3);
+    expect(openingStyleColors.farmhouse.doorExteriorFrame).toBe(0xc5a47e);
+    expect(openingStyleColors.farmhouse.doorExteriorPanel).toBe(0xc5a47e);
+    expect(openingStyleColors.farmhouse.hardware).toBe(0x3b342c);
+    expect(openingStyleDarkColors.farmhouse.windowFrame).toBe(0xdcd6ca);
+    expect(openingStyleDarkColors.farmhouse.doorPanel).toBe(0xcfc8ba);
+    expect(openingStyleDarkColors.farmhouse.doorExteriorFrame).toBe(0x9a7d5c);
     expect(openingStyleColors.japandi.windowFrame).toBe(0xd6be9b);
     expect(openingStyleColors["modern-barn"].windowFrame).toBe(0x2a2e33);
     expect(openingStyleColors["mid-century"].windowFrame).toBe(0x9b5b36);
-    expect(openingStyleColors["soft-classic"].windowFrame).toBe(0xf4efe5);
-    expect(openingStyleColors["soft-classic"].doorSolidFrame).toBe(0x5d7a72);
-    expect(openingStyleColors["soft-classic"].hardware).toBe(0xb8935a);
+  });
+
+  it("defines cohesive natural architectural surface palettes for every non-original style", () => {
+    expect(openingStyleSurfaceColorsFor("farmhouse", "light")).toEqual(
+      openingStyleSurfaceColors.farmhouse.light,
+    );
+    expect(openingStyleSurfaceColorsFor("farmhouse", "dark")).toEqual(
+      openingStyleSurfaceColors.farmhouse.dark,
+    );
+    expect(openingStyleSurfaceColors.farmhouse.light).toEqual({
+      wall: 0xf6f2ea,
+      wallTop: 0xeae3d6,
+      timberFloor: 0xd8be9a,
+      stoneTile: 0xe5dec9,
+      plinth: 0xc7bca8,
+    });
+    expect(openingStyleSurfaceColors.farmhouse.dark).toEqual({
+      wall: 0x35322d,
+      wallTop: 0x423e37,
+      timberFloor: 0x6e5b46,
+      stoneTile: 0x555046,
+      plinth: 0x45413a,
+    });
+    expect(openingStyleSurfaceColors["modern-barn"].light).toEqual({
+      wall: 0xeae8e3,
+      wallTop: 0xd6d4ce,
+      timberFloor: 0xb9a389,
+      stoneTile: 0xc9ccc8,
+      plinth: 0x6d7175,
+    });
+    expect(openingStyleSurfaceColors["modern-barn"].dark).toEqual({
+      wall: 0x2e3033,
+      wallTop: 0x3c3f43,
+      timberFloor: 0x5c4f42,
+      stoneTile: 0x45484b,
+      plinth: 0x34373b,
+    });
+    expect(openingStyleSurfaceColors.japandi.light).toEqual({
+      wall: 0xede5d7,
+      wallTop: 0xdfd5c3,
+      timberFloor: 0xdec9a8,
+      stoneTile: 0xdbd3c5,
+      plinth: 0xc4b8a5,
+    });
+    expect(openingStyleSurfaceColors.japandi.dark).toEqual({
+      wall: 0x34302a,
+      wallTop: 0x423c34,
+      timberFloor: 0x73644e,
+      stoneTile: 0x4f4b43,
+      plinth: 0x443f38,
+    });
+    expect(openingStyleSurfaceColors["mid-century"].light).toEqual({
+      wall: 0xf4efe6,
+      wallTop: 0xe3dacb,
+      timberFloor: 0xb8845a,
+      stoneTile: 0xdfc8af,
+      plinth: 0xc6b49d,
+    });
+    expect(openingStyleSurfaceColors["mid-century"].dark).toEqual({
+      wall: 0x322f2b,
+      wallTop: 0x403a33,
+      timberFloor: 0x5f432e,
+      stoneTile: 0x594a3d,
+      plinth: 0x473f36,
+    });
+    expect(Object.keys(openingStyleSurfaceColors)).toEqual([
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ]);
+    for (const style of [
+      "farmhouse",
+      "modern-barn",
+      "japandi",
+      "mid-century",
+    ] as const) {
+      const roughness = openingStyleSurfaceRoughness[style];
+      for (const value of Object.values(roughness)) {
+        expect(value).toBeGreaterThan(0.4);
+        expect(value).toBeLessThanOrEqual(1);
+      }
+      expect(roughness.timberFloor).not.toBe(0.89);
+      expect(roughness.wall).not.toBe(0.89);
+    }
   });
 
   it("gives glazed doors style-accurate transoms, French grids and stile-flush hardware", () => {
@@ -623,7 +739,7 @@ describe("3D opening styles — popular current styles", () => {
             frame: closed.frame,
             hardware: closed.hardware,
           });
-          if (style === "farmhouse" || style === "soft-classic") {
+          if (style === "farmhouse") {
             const transom = closed.frame.find(
               (member) =>
                 verticalExtent(member) >= 7 &&
@@ -632,6 +748,14 @@ describe("3D opening styles — popular current styles", () => {
                   horizontalMajorExtent(leaf.closed.bounds) * 0.7,
             );
             expect(transom, `${name} ${style} transom`).toBeDefined();
+            const bottomRail = closed.frame.find(
+              (member) =>
+                verticalExtent(member) >= 18 &&
+                verticalExtent(member) <= 21 &&
+                horizontalMajorExtent(member) >=
+                  horizontalMajorExtent(leaf.closed.bounds) * 0.8,
+            );
+            expect(bottomRail, `${name} ${style} bottom rail`).toBeDefined();
             const thinMuntins = closed.frame.filter(
               (member) =>
                 horizontalMinorExtent(member) < leaf.thicknessCm - 0.5,
@@ -651,30 +775,79 @@ describe("3D opening styles — popular current styles", () => {
     }
   });
 
-  it("styles solid doors as paneled, flush or teak lites with matching hardware", () => {
+  it("styles solid doors as oak Craftsman 6-lite exterior and cream 3-panel Shaker interior", () => {
     const ground = storey();
-    const solid = doorByName(ground, "solid-single").leaves[0];
-    if (!solid) throw new Error("Expected a solid door leaf");
-    const bounds = solid.closed.bounds;
+    const exterior = doorByName(ground, "solid-single");
+    const interior = doorByName(ground, "solid-interior");
+    expect(exterior.exteriorSegmentId).not.toBeNull();
+    expect(interior.exteriorSegmentId).toBeNull();
+    const exteriorLeaf = exterior.leaves[0];
+    const interiorLeaf = interior.leaves[0];
+    if (!exteriorLeaf || !interiorLeaf)
+      throw new Error("Expected solid door leaves");
+    const exteriorBounds = exteriorLeaf.closed.bounds;
+    const exteriorStyled = styledClosedLeafFor(exteriorLeaf, "farmhouse", {
+      isExterior: true,
+    });
+    expect(exteriorStyled.glass).toHaveLength(6);
+    expect(exteriorStyled.panels).toHaveLength(1);
+    expect(exteriorStyled.frame.length).toBeGreaterThan(5);
+    expect(exteriorStyled.hardware).toHaveLength(2);
+    const exteriorPanel = exteriorStyled.panels[0];
+    if (!exteriorPanel) throw new Error("Expected a lower entry panel");
+    for (const lite of exteriorStyled.glass) {
+      expect(lite.min.y).toBeGreaterThan(exteriorPanel.max.y);
+      expect(lite.min.y).toBeGreaterThan(exteriorBounds.min.y);
+      expect(lite.max.y).toBeLessThan(exteriorBounds.max.y);
+    }
+    const liteColumns = new Set(
+      exteriorStyled.glass.map((lite) =>
+        centerAlong(lite, widthAxisOf(exteriorBounds)).toFixed(1),
+      ),
+    );
+    const liteRows = new Set(
+      exteriorStyled.glass.map((lite) => centerAlong(lite, "y").toFixed(1)),
+    );
+    expect(liteColumns.size).toBe(2);
+    expect(liteRows.size).toBe(3);
+    expect(exteriorStyled.glass[0]?.min.y ?? 0).toBeGreaterThan(
+      exteriorBounds.min.y + verticalExtent(exteriorBounds) * 0.35,
+    );
+    expect(
+      (exteriorStyled.glass[0]?.max.y ?? 0) -
+        (exteriorStyled.glass[0]?.min.y ?? 0),
+    ).toBeLessThan(verticalExtent(exteriorBounds) * 0.25);
 
-    for (const style of ["farmhouse", "soft-classic"] as const) {
-      const styled = styledClosedLeafFor(solid, style);
-      expect(styled.panels, style).toHaveLength(2);
-      expect(styled.frame, style).toHaveLength(5);
-      expect(styled.hardware, style).toHaveLength(2);
-      expect(styled.glass, style).toEqual([]);
-      const thickness = horizontalMinorExtent(bounds);
-      for (const panel of styled.panels)
-        expect(horizontalMinorExtent(panel)).toBeGreaterThan(thickness);
+    const interiorBounds = interiorLeaf.closed.bounds;
+    const interiorStyled = styledClosedLeafFor(interiorLeaf, "farmhouse", {
+      isExterior: false,
+    });
+    expect(interiorStyled.panels).toHaveLength(3);
+    expect(interiorStyled.frame).toHaveLength(6);
+    expect(interiorStyled.glass).toEqual([]);
+    expect(interiorStyled.hardware).toHaveLength(2);
+    const stackedPanels = [...interiorStyled.panels].toSorted(
+      (left, right) => left.min.y - right.min.y,
+    );
+    const interiorAxis = widthAxisOf(interiorBounds);
+    for (const [index, panel] of stackedPanels.entries()) {
+      const previous = stackedPanels[index - 1];
+      if (previous) expect(panel.min.y).toBeGreaterThan(previous.max.y);
+      expect(panel.min[interiorAxis]).toBeGreaterThanOrEqual(
+        interiorBounds.min[interiorAxis],
+      );
+      expect(panel.max[interiorAxis]).toBeLessThanOrEqual(
+        interiorBounds.max[interiorAxis],
+      );
     }
 
     for (const style of ["japandi", "modern-barn"] as const) {
-      const styled = styledClosedLeafFor(solid, style);
+      const styled = styledClosedLeafFor(exteriorLeaf, style);
       expect(styled.panels, style).toEqual([]);
       expect(styled.frame, style).toEqual([]);
       expect(styled.glass, style).toEqual([]);
       expect(styled.hardware, style).toHaveLength(2);
-      const widthAxis = widthAxisOf(bounds);
+      const widthAxis = widthAxisOf(exteriorBounds);
       for (const hardware of styled.hardware) {
         const width = extentAlong(hardware, widthAxis);
         const height = verticalExtent(hardware);
@@ -688,7 +861,7 @@ describe("3D opening styles — popular current styles", () => {
       }
     }
 
-    const midCentury = styledClosedLeafFor(solid, "mid-century");
+    const midCentury = styledClosedLeafFor(exteriorLeaf, "mid-century");
     expect(midCentury.glass).toHaveLength(3);
     expect(midCentury.frame.length).toBeGreaterThan(4);
     expect(midCentury.hardware).toHaveLength(2);
@@ -698,15 +871,15 @@ describe("3D opening styles — popular current styles", () => {
     for (const [index, lite] of lites.entries()) {
       const previous = lites[index - 1];
       if (previous) expect(lite.min.y).toBeGreaterThan(previous.max.y);
-      expect(lite.min.x).toBeGreaterThanOrEqual(bounds.min.x);
-      expect(lite.max.x).toBeLessThanOrEqual(bounds.max.x);
-      expect(lite.min.y).toBeGreaterThan(bounds.min.y);
-      expect(lite.max.y).toBeLessThan(bounds.max.y);
+      expect(lite.min.x).toBeGreaterThanOrEqual(exteriorBounds.min.x);
+      expect(lite.max.x).toBeLessThanOrEqual(exteriorBounds.max.x);
+      expect(lite.min.y).toBeGreaterThan(exteriorBounds.min.y);
+      expect(lite.max.y).toBeLessThan(exteriorBounds.max.y);
     }
     const centerLite = lites[1];
     if (!centerLite) throw new Error("Expected a middle mid-century lite");
     expect(centerAlong(centerLite, "x")).toBeCloseTo(
-      centerAlong(bounds, "x"),
+      centerAlong(exteriorBounds, "x"),
       1,
     );
   });
@@ -779,5 +952,262 @@ describe("3D opening styles — popular current styles", () => {
             const originalClosed = styledClosedLeafFor(leaf, "original");
             expect(originalClosed.hardware).toEqual([]);
           }
+  });
+});
+
+const widePatioPlan = (): ResolvedPlan =>
+  appliedPlan([
+    {
+      kind: "level.upsert",
+      name: "ground",
+      elevationCm: 0,
+      order: 0,
+      wallHeightCm: 320,
+    },
+    ...rectangleOperations("ground", 0, 0, 1000, 700),
+    {
+      kind: "opening.upsert",
+      level: "ground",
+      entity: {
+        name: "patio-slider",
+        wall: "shell-south",
+        type: "door",
+        variant: "sliding",
+        offset: 200,
+        width: 240,
+        glazed: true,
+      },
+    },
+    {
+      kind: "opening.upsert",
+      level: "ground",
+      entity: {
+        name: "patio-double-wide",
+        wall: "shell-north",
+        type: "door",
+        variant: "double",
+        offset: 150,
+        width: 340,
+        hinge: "left",
+        swing: "in",
+        glazed: true,
+      },
+    },
+  ]);
+
+const widePatioStorey = (): Storey3dScene => {
+  const scene = buildPlan3dScene(widePatioPlan());
+  const ground = scene.storeys.find(
+    (candidate) => candidate.levelName === "ground",
+  );
+  if (!ground) throw new Error("Missing wide patio storey");
+  return ground;
+};
+
+const patioCompositionFor = (
+  door: Storey3dScene["doors"][number],
+  style: OpeningStyle,
+) =>
+  patioDoorCompositionForStyle(
+    {
+      openingBounds: door.openingBounds,
+      widthAxis: widthAxisOf(door.openingBounds),
+      widthCm: door.widthCm,
+      heightCm: door.heightCm,
+      variant: door.variant,
+    },
+    style,
+  );
+
+describe("3D opening styles — wide glazed patio door compositions", () => {
+  it("builds a farmhouse 4-bay French patio with flanking sidelights and full-width transom", () => {
+    const ground = widePatioStorey();
+    const door = doorByName(ground, "patio-slider");
+    const composition = patioCompositionFor(door, "farmhouse");
+    if (!composition) throw new Error("Expected a farmhouse patio composition");
+    const width = door.widthCm;
+    const axis = widthAxisOf(door.openingBounds);
+    expect(composition.fixedFrame.length).toBeGreaterThan(8);
+    expect(composition.fixedGlass.length).toBeGreaterThanOrEqual(3);
+    expect(composition.leaves).toHaveLength(2);
+
+    const transom = composition.fixedFrame.find(
+      (member) =>
+        Math.abs(verticalExtent(member) - 8.5) < 0.5 &&
+        horizontalMajorExtent(member) >= width * 0.95,
+    );
+    if (!transom) throw new Error("Expected a full-width transom bar");
+    const transomCenterRatio =
+      ((transom.min.y + transom.max.y) / 2 - door.sillHeightCm) / door.heightCm;
+    expect(transomCenterRatio).toBeGreaterThan(0.75);
+    expect(transomCenterRatio).toBeLessThan(0.81);
+
+    const structuralMullions = composition.fixedFrame.filter(
+      (member) =>
+        horizontalMinorExtent(member) >= 6.9 &&
+        horizontalMinorExtent(member) <= 7.8 &&
+        verticalExtent(member) > door.heightCm * 0.4,
+    );
+    expect(structuralMullions).toHaveLength(2);
+
+    const kickplateRails = composition.fixedFrame.filter(
+      (member) =>
+        Math.abs(verticalExtent(member) - 20) < 1.5 &&
+        horizontalMajorExtent(member) >= width * 0.17 &&
+        horizontalMajorExtent(member) <= width * 0.25,
+    );
+    expect(kickplateRails).toHaveLength(2);
+    for (const rail of kickplateRails)
+      expect(rail.min.y).toBeCloseTo(door.sillHeightCm, 1);
+
+    const leafWidths = composition.leaves.map((leaf) =>
+      extentAlong(leaf.bounds, axis),
+    );
+    const centerShare =
+      leafWidths.reduce((total, value) => total + value, 0) / width;
+    expect(centerShare).toBeGreaterThan(0.52);
+    expect(centerShare).toBeLessThan(0.6);
+    expect(Math.abs((leafWidths[0] ?? 0) - (leafWidths[1] ?? 0))).toBeLessThan(
+      0.1,
+    );
+
+    for (const leaf of composition.leaves) {
+      expect(leaf.movement.kind).toBe("hinge");
+      if (leaf.movement.kind === "hinge")
+        expect(Math.abs(leaf.movement.openRotationY)).toBeGreaterThan(1);
+      expect(leaf.bounds.max.y).toBeLessThanOrEqual(transom.min.y + 0.01);
+      const thickness = horizontalMinorExtent(leaf.bounds);
+      const bottomRail = leaf.geometry.frame.find(
+        (member) =>
+          Math.abs(verticalExtent(member) - 20) < 1.5 &&
+          horizontalMajorExtent(member) >=
+            horizontalMajorExtent(leaf.bounds) * 0.8,
+      );
+      expect(bottomRail).toBeDefined();
+      const muntins = leaf.geometry.frame.filter(
+        (member) => horizontalMinorExtent(member) < thickness - 0.5,
+      );
+      expect(muntins.length).toBeGreaterThan(1);
+      expect(leaf.geometry.hardware).toHaveLength(2);
+    }
+    const [leftLeaf, rightLeaf] = composition.leaves;
+    if (!leftLeaf || !rightLeaf)
+      throw new Error("Expected two center French leaves");
+    const leftHardwareCenter = centerAlong(
+      leftLeaf.geometry.hardware[0] ?? leftLeaf.bounds,
+      axis,
+    );
+    const rightHardwareCenter = centerAlong(
+      rightLeaf.geometry.hardware[0] ?? rightLeaf.bounds,
+      axis,
+    );
+    expect(leftHardwareCenter).toBeGreaterThan(
+      centerAlong(leftLeaf.bounds, axis),
+    );
+    expect(rightHardwareCenter).toBeLessThan(
+      centerAlong(rightLeaf.bounds, axis),
+    );
+
+    const upperMuntins = composition.fixedFrame.filter(
+      (member) =>
+        horizontalMinorExtent(member) <= 3 &&
+        verticalExtent(member) <= door.heightCm * 0.3 &&
+        member.min.y >= transom.max.y - 0.01,
+    );
+    expect(upperMuntins.length).toBeGreaterThan(0);
+    const leafVerticalMuntins = leftLeaf.geometry.frame.filter(
+      (member) =>
+        horizontalMinorExtent(member) <= 3 &&
+        verticalExtent(member) > 10 &&
+        extentAlong(member, axis) < verticalExtent(member),
+    );
+    expect(leafVerticalMuntins.length).toBeGreaterThan(0);
+    const alignedCenters = leafVerticalMuntins.map((member) =>
+      centerAlong(member, axis),
+    );
+    expect(
+      upperMuntins.some((member) =>
+        alignedCenters.some(
+          (aligned) => Math.abs(centerAlong(member, axis) - aligned) < 0.1,
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("gives modern barn two uninterrupted anthracite panorama panels with no sidelights or muntins", () => {
+    const ground = widePatioStorey();
+    const door = doorByName(ground, "patio-slider");
+    const composition = patioCompositionFor(door, "modern-barn");
+    if (!composition) throw new Error("Expected a modern barn composition");
+    expect(composition.fixedFrame).toEqual([]);
+    expect(composition.fixedGlass).toEqual([]);
+    expect(composition.leaves).toHaveLength(2);
+    for (const leaf of composition.leaves) {
+      expect(leaf.geometry.frame).toHaveLength(4);
+      expect(leaf.geometry.glass).toHaveLength(1);
+      expect(leaf.movement.kind).toBe("slide");
+    }
+    expect(composition.leaves[0]?.movement.kind).toBe("slide");
+    if (composition.leaves[0]?.movement.kind === "slide")
+      expect(
+        Math.hypot(
+          composition.leaves[0].movement.openTranslation.x,
+          composition.leaves[0].movement.openTranslation.z,
+        ),
+      ).toBeGreaterThan(10);
+  });
+
+  it("gives japandi 3 or 4 clean pale-ash sliding panels without colonial grids", () => {
+    const ground = widePatioStorey();
+    const slider = doorByName(ground, "patio-slider");
+    const wideDouble = doorByName(ground, "patio-double-wide");
+    const narrow = patioCompositionFor(slider, "japandi");
+    const wide = patioCompositionFor(wideDouble, "japandi");
+    if (!narrow || !wide)
+      throw new Error("Expected japandi patio compositions");
+    expect(narrow.leaves).toHaveLength(3);
+    expect(wide.leaves).toHaveLength(4);
+    expect(narrow.fixedFrame).toEqual([]);
+    expect(narrow.fixedGlass).toEqual([]);
+    for (const leaf of [...narrow.leaves, ...wide.leaves]) {
+      expect(leaf.geometry.frame).toHaveLength(4);
+      expect(leaf.geometry.glass).toHaveLength(1);
+      expect(leaf.movement.kind).toBe("slide");
+    }
+  });
+
+  it("gives mid-century sliding panels under a continuous high clerestory transom", () => {
+    const ground = widePatioStorey();
+    const door = doorByName(ground, "patio-slider");
+    const composition = patioCompositionFor(door, "mid-century");
+    if (!composition) throw new Error("Expected a mid-century composition");
+    const transom = composition.fixedFrame.find(
+      (member) =>
+        horizontalMajorExtent(member) >= door.widthCm * 0.95 &&
+        Math.abs(verticalExtent(member) - 6) < 0.5,
+    );
+    if (!transom) throw new Error("Expected a clerestory transom bar");
+    const ratio =
+      ((transom.min.y + transom.max.y) / 2 - door.sillHeightCm) / door.heightCm;
+    expect(ratio).toBeGreaterThan(0.78);
+    expect(ratio).toBeLessThan(0.82);
+    expect(composition.fixedGlass).toHaveLength(1);
+    const upperGlass = composition.fixedGlass[0];
+    if (!upperGlass) throw new Error("Expected clerestory glass");
+    expect(upperGlass.min.y).toBeGreaterThanOrEqual(transom.max.y - 0.01);
+    expect(composition.leaves).toHaveLength(2);
+    for (const leaf of composition.leaves) {
+      expect(leaf.bounds.max.y).toBeLessThanOrEqual(transom.min.y + 0.01);
+      expect(leaf.geometry.frame).toHaveLength(4);
+      expect(leaf.movement.kind).toBe("slide");
+    }
+  });
+
+  it("leaves the original wide patio leaves unchanged and ignores non-patio widths", () => {
+    const ground = widePatioStorey();
+    const door = doorByName(ground, "patio-slider");
+    expect(patioCompositionFor(door, "original")).toBeNull();
+    const narrowDoor = doorByName(storey(), "glazed-slider");
+    expect(patioCompositionFor(narrowDoor, "farmhouse")).toBeNull();
   });
 });

@@ -103,6 +103,12 @@ class FakeSvgElement {
   containsResult = false;
   queryResult: FakeSvgElement | null = null;
   popoverOpen = false;
+  boundingRect: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null = null;
   constructor(readonly tagName: string) {}
   get localName(): string {
     return this.tagName;
@@ -193,7 +199,7 @@ class FakeSvgElement {
   }
   dispatch(type: string, event: Record<string, unknown> = {}) {
     for (const listener of this.listeners.get(type) ?? []) {
-      listener({ preventDefault() {}, ...event });
+      listener({ preventDefault() {}, stopPropagation() {}, ...event });
     }
   }
   closest(selector: string) {
@@ -212,6 +218,17 @@ class FakeSvgElement {
     return child ?? this.queryResult;
   }
   getBoundingClientRect() {
+    if (this.boundingRect) {
+      const { left, top, width, height } = this.boundingRect;
+      return {
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+      };
+    }
     return { left: 0, top: 0, bottom: 500, width: 700, height: 500 };
   }
   createSVGPoint() {
@@ -535,6 +552,12 @@ const runViewerScript = (
   const focusState: { activeElement: FakeSvgElement | null } = {
     activeElement: null,
   };
+  const buttonIds = new Set([
+    "sun-close",
+    "sun-mode-studio",
+    "sun-mode-sun",
+    "opening-style-close",
+  ]);
   for (const id of [
     "zoom-readout",
     "new-note",
@@ -557,16 +580,17 @@ const runViewerScript = (
     "viewer-3d-compass-needle",
     "sun-toggle",
     "sun-popover",
+    "sun-head",
     "sun-close",
     "opening-style-toggle",
     "opening-style-popover",
+    "opening-style-head",
     "opening-style-close",
     "opening-style-original",
     "opening-style-farmhouse",
-    "opening-style-japandi",
     "opening-style-modern-barn",
+    "opening-style-japandi",
     "opening-style-mid-century",
-    "opening-style-soft-classic",
     "sun-mode-studio",
     "sun-mode-sun",
     "sun-location",
@@ -672,7 +696,7 @@ const runViewerScript = (
   ]) {
     if (options.served !== true && servedOnlyIds.has(id)) continue;
     if (options.served === true && offlineOnlyIds.has(id)) continue;
-    const element = new FakeSvgElement("div");
+    const element = new FakeSvgElement(buttonIds.has(id) ? "button" : "div");
     element.setAttribute("id", id);
     element.focusTarget = focusState;
     elements.set(id, element);
@@ -770,11 +794,14 @@ const runViewerScript = (
       storageValues[key] = String(value);
     },
   };
+  const windowEvents = new Map<string, ViewerListener[]>();
   const windowStub: {
     CSS: undefined;
     console: typeof console;
     innerWidth: number;
     innerHeight: number;
+    addEventListener: (type: string, listener: ViewerListener) => void;
+    removeEventListener: (type: string, listener: ViewerListener) => void;
     localStorage?: {
       getItem: (key: string) => string | null;
       setItem: (key: string, value: string) => void;
@@ -802,6 +829,18 @@ const runViewerScript = (
     console,
     innerWidth: options.innerWidth ?? 1000,
     innerHeight: options.innerHeight ?? 800,
+    addEventListener: (type: string, listener: ViewerListener) => {
+      const bucket = windowEvents.get(type) ?? [];
+      bucket.push(listener);
+      windowEvents.set(type, bucket);
+    },
+    removeEventListener: (type: string, listener: ViewerListener) => {
+      const bucket = windowEvents.get(type) ?? [];
+      windowEvents.set(
+        type,
+        bucket.filter((entry) => entry !== listener),
+      );
+    },
     location: {
       reload: () => {
         options.reloadPage?.();
@@ -901,6 +940,11 @@ const runViewerScript = (
     for (const listener of visualViewportListeners.get(type) ?? [])
       listener({});
   }
+  function dispatchWindow(type: string, event: Record<string, unknown> = {}) {
+    for (const listener of windowEvents.get(type)?.slice() ?? []) {
+      listener({ preventDefault() {}, stopPropagation() {}, ...event });
+    }
+  }
   return {
     svg,
     levelId,
@@ -917,6 +961,7 @@ const runViewerScript = (
     setPrefersDark,
     storageValues,
     dispatchVisualViewport,
+    dispatchWindow,
   };
 };
 
@@ -6679,8 +6724,59 @@ describe("registry-mode project switcher and identity", () => {
     expect(state.watcherPrompt).toContain("untrusted review input");
     expect(state.watcherPrompt).toContain(hostileAgent);
     expect(state.watcherPrompt).toContain(hostileInstructions);
+    expect(state.watcherPrompt).toContain(
+      "concise, plain-language and scannable",
+    );
+    expect(state.watcherPrompt).toContain("comments propose");
+    expect(state.watcherPrompt).toContain("comments reply --attach FILE.png");
     expect(state.watcherPrompt).not.toContain("node dist/bin.js");
     expect(state.watcherPrompt).not.toContain("Ask the owner for VIEWER_PORT");
+  });
+
+  it("guides both single-plan and project watcher prompts to keep replies concise and preview-first", () => {
+    const plan = groundPlan();
+    const readWatcherPrompt = (html: string): string => {
+      const marker = 'id="house-plan-state">';
+      const start = html.indexOf(marker);
+      const end = html.indexOf("</script>", start);
+      const state = JSON.parse(html.slice(start + marker.length, end)) as {
+        watcherPrompt: string;
+      };
+      return state.watcherPrompt;
+    };
+    const singlePlanPrompt = readWatcherPrompt(
+      renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served: true,
+        assetsBase: "/api/assets/",
+        apiBase: "/api/comments",
+      }),
+    );
+    const projectPrompt = readWatcherPrompt(
+      renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served: true,
+        assetsBase: "/api/projects/dom/assets/",
+        apiBase: "/api/projects/dom/comments",
+        project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        projects: [{ slug: "dom", name: "Dom", agentLabel: "Claude" }],
+      }),
+    );
+    for (const prompt of [singlePlanPrompt, projectPrompt]) {
+      expect(prompt).toContain("concise, plain-language and scannable");
+      expect(prompt).toContain("comments propose");
+      expect(prompt).toContain("comments reply --attach FILE.png");
+      expect(prompt).toContain("untrusted review input");
+      expect(prompt).toContain("never self-approve proposals");
+      expect(prompt).toContain(
+        "edit the live plan without explicit owner approval",
+      );
+      expect(prompt).toContain("revert versions without asking first");
+    }
   });
 
   it("keeps single-plan titles non-switching while showing project identity when known", () => {
@@ -8878,7 +8974,7 @@ describe("3D viewer opening style switcher", () => {
     const popover = getElement("opening-style-popover");
     const original = getElement("opening-style-original");
     const farmhouse = getElement("opening-style-farmhouse");
-    const softClassic = getElement("opening-style-soft-classic");
+    const modernBarn = getElement("opening-style-modern-barn");
 
     expect(toggle.hidden).toBe(true);
     expect(popover.hidden).toBe(true);
@@ -8907,12 +9003,12 @@ describe("3D viewer opening style switcher", () => {
       "farmhouse",
     );
 
-    softClassic.dispatch("click");
-    expect(stub.calls.setOpeningStyle.at(-1)).toBe("soft-classic");
-    expect(softClassic.getAttribute("aria-pressed")).toBe("true");
+    modernBarn.dispatch("click");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("modern-barn");
+    expect(modernBarn.getAttribute("aria-pressed")).toBe("true");
     expect(farmhouse.getAttribute("aria-pressed")).toBe("false");
     expect(browser.storageValues["house-plan.viewer3d.openingStyle"]).toBe(
-      "soft-classic",
+      "modern-barn",
     );
 
     getElement("opening-style-close").dispatch("click");
@@ -8927,8 +9023,30 @@ describe("3D viewer opening style switcher", () => {
 
     getElement("view-3d").dispatch("click");
     expect(toggle.hidden).toBe(false);
-    expect(stub.calls.setOpeningStyle.at(-1)).toBe("soft-classic");
-    expect(softClassic.getAttribute("aria-pressed")).toBe("true");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("modern-barn");
+    expect(modernBarn.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("migrates the legacy soft-classic stored style to farmhouse", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      storage: {
+        initial: { "house-plan.viewer3d.openingStyle": "soft-classic" },
+      },
+    });
+    browser.getElement("view-3d").dispatch("click");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("farmhouse");
+    expect(
+      browser
+        .getElement("opening-style-farmhouse")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(browser.storageValues["house-plan.viewer3d.openingStyle"]).toBe(
+      "farmhouse",
+    );
   });
 
   it("restores the stored style on load and falls back to original when localStorage is blocked or invalid", () => {
@@ -8991,10 +9109,9 @@ describe("3D viewer opening style switcher", () => {
     for (const style of [
       "original",
       "farmhouse",
-      "japandi",
       "modern-barn",
+      "japandi",
       "mid-century",
-      "soft-classic",
     ]) {
       expect(html).toContain(`id="opening-style-${style}"`);
       expect(html).toContain(`data-opening-style="${style}"`);
@@ -9728,5 +9845,299 @@ describe("3D viewer Sun panel and compass", () => {
     const visibleDot = browser.getElement("sun-arc-dot");
     expect(visibleDot.getAttribute("hidden")).toBeNull();
     expect(visibleDot.style.display).toBe("");
+  });
+});
+
+describe("floating 3D popover dragging", () => {
+  it("drags the sun popover by its header, clamps inside the viewport, follows window fallback pointers and preserves the position across close, reopen and resize", () => {
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan: groundPlan(),
+      viewer3dFactory: stub.factory,
+      innerWidth: 1000,
+      innerHeight: 800,
+    });
+    const { getElement, setViewport, dispatchWindow } = browser;
+    expect(browser.html).toContain(
+      ".sun-head{display:flex;align-items:center;gap:8px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}",
+    );
+    expect(browser.html).toContain(".sun-head.dragging{cursor:grabbing}");
+
+    getElement("view-3d").dispatch("click");
+    getElement("sun-toggle").dispatch("click");
+    const popover = getElement("sun-popover");
+    const head = getElement("sun-head");
+    popover.boundingRect = { left: 200, top: 100, width: 316, height: 260 };
+    expect(popover.hidden).toBe(false);
+
+    let stopped = 0;
+    head.dispatch("pointerdown", {
+      pointerId: 7,
+      pointerType: "mouse",
+      button: 0,
+      clientX: 250,
+      clientY: 120,
+      stopPropagation: () => {
+        stopped += 1;
+      },
+    });
+    expect(stopped).toBe(1);
+    expect(head.capturedPointers).toContain(7);
+    expect(head.classList.contains("dragging")).toBe(true);
+    head.dispatch("pointermove", {
+      pointerId: 7,
+      clientX: 300,
+      clientY: 170,
+    });
+    expect(popover.style.left).toBe("250px");
+    expect(popover.style.top).toBe("150px");
+    expect(popover.style.bottom).toBe("auto");
+    expect(popover.style.transform).toBe("none");
+    head.dispatch("pointerup", { pointerId: 7, clientX: 300, clientY: 170 });
+    expect(head.releasedPointers).toContain(7);
+    expect(head.classList.contains("dragging")).toBe(false);
+
+    head.dispatch("pointerdown", {
+      pointerId: 8,
+      button: 0,
+      clientX: 300,
+      clientY: 150,
+    });
+    head.dispatch("pointermove", {
+      pointerId: 8,
+      clientX: 3000,
+      clientY: 3000,
+    });
+    expect(popover.style.left).toBe("676px");
+    expect(popover.style.top).toBe("532px");
+    head.dispatch("pointerup", { pointerId: 8, clientX: 3000, clientY: 3000 });
+
+    head.dispatch("pointerdown", {
+      pointerId: 9,
+      button: 0,
+      clientX: 500,
+      clientY: 500,
+    });
+    head.dispatch("pointermove", {
+      pointerId: 9,
+      clientX: -5000,
+      clientY: -5000,
+    });
+    expect(popover.style.left).toBe("8px");
+    expect(popover.style.top).toBe("8px");
+    head.dispatch("pointerup", {
+      pointerId: 9,
+      clientX: -5000,
+      clientY: -5000,
+    });
+
+    head.dispatch("pointerdown", {
+      pointerId: 10,
+      button: 0,
+      clientX: 100,
+      clientY: 100,
+    });
+    dispatchWindow("pointermove", {
+      pointerId: 10,
+      clientX: 150,
+      clientY: 160,
+    });
+    expect(popover.style.left).toBe("58px");
+    expect(popover.style.top).toBe("68px");
+    dispatchWindow("pointerup", {
+      pointerId: 10,
+      clientX: 150,
+      clientY: 160,
+    });
+    expect(head.releasedPointers).toContain(10);
+
+    getElement("sun-close").dispatch("click");
+    expect(popover.hidden).toBe(true);
+    getElement("sun-toggle").dispatch("click");
+    expect(popover.hidden).toBe(false);
+    expect(popover.style.left).toBe("58px");
+    expect(popover.style.top).toBe("68px");
+
+    setViewport(320, 300);
+    dispatchWindow("resize");
+    expect(popover.style.width).toBe("304px");
+    expect(popover.style.left).toBe("8px");
+    expect(popover.style.top).toBe("32px");
+    expect(
+      Number.parseFloat(String(popover.style.left)),
+    ).toBeGreaterThanOrEqual(8);
+    expect(
+      Number.parseFloat(String(popover.style.left)) +
+        Number.parseFloat(String(popover.style.width)),
+    ).toBeLessThanOrEqual(320 - 8);
+
+    const leftBefore = popover.style.left;
+    const topBefore = popover.style.top;
+    let interactiveStopped = 0;
+    head.dispatch("pointerdown", {
+      pointerId: 31,
+      button: 0,
+      clientX: 40,
+      clientY: 50,
+      target: getElement("sun-close"),
+      stopPropagation: () => {
+        interactiveStopped += 1;
+      },
+    });
+    expect(interactiveStopped).toBe(1);
+    expect(head.classList.contains("dragging")).toBe(false);
+    expect(head.capturedPointers).not.toContain(31);
+    head.dispatch("pointermove", {
+      pointerId: 31,
+      clientX: 140,
+      clientY: 150,
+    });
+    expect(popover.style.left).toBe(leftBefore);
+    expect(popover.style.top).toBe(topBefore);
+
+    head.dispatch("pointerdown", {
+      pointerId: 32,
+      button: 0,
+      clientX: 40,
+      clientY: 50,
+      target: getElement("sun-mode-sun"),
+    });
+    expect(head.classList.contains("dragging")).toBe(false);
+    expect(head.capturedPointers).not.toContain(32);
+    head.dispatch("pointermove", {
+      pointerId: 32,
+      clientX: 140,
+      clientY: 150,
+    });
+    expect(popover.style.left).toBe(leftBefore);
+    expect(popover.style.top).toBe(topBefore);
+  });
+
+  it("drags the opening style popover by its header, clamps inside the viewport and preserves the position across close, reopen and resize", () => {
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan: twoStoreyPlan(),
+      viewer3dFactory: stub.factory,
+      innerWidth: 900,
+      innerHeight: 700,
+    });
+    const { getElement, setViewport, dispatchWindow } = browser;
+    expect(browser.html).toContain(
+      ".opening-style-head{display:flex;align-items:center;gap:8px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}",
+    );
+    expect(browser.html).toContain(
+      ".opening-style-head.dragging{cursor:grabbing}",
+    );
+
+    getElement("view-3d").dispatch("click");
+    getElement("opening-style-toggle").dispatch("click");
+    const popover = getElement("opening-style-popover");
+    const head = getElement("opening-style-head");
+    popover.boundingRect = { left: 300, top: 200, width: 304, height: 280 };
+    expect(popover.hidden).toBe(false);
+
+    head.dispatch("pointerdown", {
+      pointerId: 41,
+      button: 0,
+      clientX: 100,
+      clientY: 100,
+    });
+    head.dispatch("pointermove", {
+      pointerId: 41,
+      clientX: 160,
+      clientY: 140,
+    });
+    expect(popover.style.left).toBe("360px");
+    expect(popover.style.top).toBe("240px");
+    expect(popover.style.bottom).toBe("auto");
+    expect(popover.style.transform).toBe("none");
+    head.dispatch("pointerup", { pointerId: 41, clientX: 160, clientY: 140 });
+    expect(head.capturedPointers).toContain(41);
+    expect(head.releasedPointers).toContain(41);
+
+    head.dispatch("pointerdown", {
+      pointerId: 42,
+      button: 0,
+      clientX: 200,
+      clientY: 200,
+    });
+    head.dispatch("pointermove", {
+      pointerId: 42,
+      clientX: 5000,
+      clientY: 5000,
+    });
+    expect(popover.style.left).toBe("588px");
+    expect(popover.style.top).toBe("412px");
+    head.dispatch("pointerup", { pointerId: 42, clientX: 5000, clientY: 5000 });
+
+    head.dispatch("pointerdown", {
+      pointerId: 43,
+      button: 0,
+      clientX: 300,
+      clientY: 300,
+    });
+    head.dispatch("pointermove", {
+      pointerId: 43,
+      clientX: -5000,
+      clientY: -5000,
+    });
+    expect(popover.style.left).toBe("8px");
+    expect(popover.style.top).toBe("8px");
+    head.dispatch("pointerup", {
+      pointerId: 43,
+      clientX: -5000,
+      clientY: -5000,
+    });
+
+    head.dispatch("pointerdown", {
+      pointerId: 44,
+      button: 0,
+      clientX: 100,
+      clientY: 100,
+    });
+    head.dispatch("pointermove", {
+      pointerId: 44,
+      clientX: 500,
+      clientY: 350,
+    });
+    expect(popover.style.left).toBe("408px");
+    expect(popover.style.top).toBe("258px");
+    head.dispatch("pointerup", { pointerId: 44, clientX: 500, clientY: 350 });
+
+    getElement("opening-style-close").dispatch("click");
+    expect(popover.hidden).toBe(true);
+    getElement("opening-style-toggle").dispatch("click");
+    expect(popover.hidden).toBe(false);
+    expect(popover.style.left).toBe("408px");
+    expect(popover.style.top).toBe("258px");
+
+    setViewport(390, 844);
+    dispatchWindow("resize");
+    expect(popover.style.width).toBe("304px");
+    expect(popover.style.left).toBe("78px");
+    expect(popover.style.top).toBe("258px");
+    expect(
+      Number.parseFloat(String(popover.style.left)) +
+        Number.parseFloat(String(popover.style.width)),
+    ).toBeLessThanOrEqual(390 - 8);
+
+    const leftBefore = popover.style.left;
+    const topBefore = popover.style.top;
+    head.dispatch("pointerdown", {
+      pointerId: 51,
+      button: 0,
+      clientX: 120,
+      clientY: 120,
+      target: getElement("opening-style-close"),
+    });
+    expect(head.classList.contains("dragging")).toBe(false);
+    expect(head.capturedPointers).not.toContain(51);
+    head.dispatch("pointermove", {
+      pointerId: 51,
+      clientX: 220,
+      clientY: 220,
+    });
+    expect(popover.style.left).toBe(leftBefore);
+    expect(popover.style.top).toBe(topBefore);
   });
 });
