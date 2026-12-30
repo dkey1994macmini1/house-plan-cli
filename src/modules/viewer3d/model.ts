@@ -101,6 +101,7 @@ export type Object3d = Readonly<{
   z: number;
   width: number;
   depth: number;
+  height?: number;
   rotation: number;
 }>;
 

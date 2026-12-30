@@ -467,11 +467,13 @@ const validateObjects = (storey: Storey): readonly Diagnostic[] =>
   storey.objects.flatMap((object, index) => {
     const subject = new PlanObject(object);
     const ownDiagnostics =
-      !subject.hasValidBounds || !subject.hasValidClearance
+      !subject.hasValidBounds ||
+      !subject.hasValidHeight ||
+      !subject.hasValidClearance
         ? [
             error(
               "OBJECT_INVALID",
-              `Object '${object.name}' has invalid bounds or clearance`,
+              `Object '${object.name}' has invalid bounds, height or clearance`,
               { object: object.name },
             ),
           ]

@@ -19,6 +19,7 @@ import {
   Vector3,
 } from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { furnitureParts } from "./furniture.js";
 import type {
   AxisAlignedBox3d,
   DoorLeaf3d,
@@ -294,129 +295,24 @@ type Box = (
   outlined?: boolean,
 ) => Mesh;
 
-type FurniturePart = (
-  finish: Finish,
-  width: number,
-  height: number,
-  depth: number,
-  x: number,
-  bottom: number,
-  z: number,
-) => void;
-
-type FurnitureRenderer = (object: Object3d, part: FurniturePart) => void;
-
-const furnitureName = (object: Object3d): string =>
-  [object.kind, object.label, object.name].join(" ");
-
-const renderBed: FurnitureRenderer = (object, part) => {
-  const { width, depth } = object;
-  const longX = width >= depth;
-  const length = Math.max(width, depth);
-  const breadth = Math.min(width, depth);
-  const bedPart = (
-    finish: Finish,
-    along: number,
-    height: number,
-    across: number,
-    offset: number,
-    bottom: number,
-  ): void => {
-    part(
-      finish,
-      longX ? along : across,
-      height,
-      longX ? across : along,
-      longX ? offset : 0,
-      bottom,
-      longX ? 0 : offset,
-    );
-  };
-  bedPart("timber", length, 29, breadth, 0, 0);
-  bedPart("linen", length * 0.94, 15, breadth * 0.94, 0, 29);
-  bedPart("timber", length * 0.045, 65, breadth, -length * 0.4775, 0);
-  bedPart("accent", length * 0.57, 4, breadth * 0.96, length * 0.167, 44);
-  bedPart("ceramic", length * 0.23, 8, breadth * 0.65, -length * 0.32, 44);
-};
-
-const renderSofa: FurnitureRenderer = (object, part) => {
-  const { width, depth } = object;
-  const longX = width >= depth;
-  const thickness = Math.min(20, Math.min(width, depth) * 0.28);
-  part("timber", width * 0.93, 14, depth * 0.92, 0, 0, 0);
-  part("upholstery", width, 29, depth, 0, 14, 0);
-  part(
-    "upholstery",
-    longX ? width : thickness,
-    41,
-    longX ? thickness : depth,
-    longX ? 0 : (width - thickness) / 2,
-    43,
-    longX ? -(depth - thickness) / 2 : 0,
-  );
-  for (const side of [-1, 1]) {
-    part(
-      "upholstery",
-      longX ? thickness * 0.7 : width - thickness,
-      20,
-      longX ? depth - thickness : thickness * 0.7,
-      longX ? (side * (width - thickness * 0.7)) / 2 : -thickness / 2,
-      43,
-      longX ? thickness / 2 : (side * (depth - thickness * 0.7)) / 2,
-    );
-  }
-};
-
-const renderTable: FurnitureRenderer = (object, part) => {
-  const { width, depth } = object;
-  const top = /\bcoffee\b/i.test(furnitureName(object)) ? 41 : 75;
-  const leg = Math.min(6, width * 0.16, depth * 0.16);
-  for (const x of [-width * 0.39, width * 0.39])
-    for (const z of [-depth * 0.36, depth * 0.36])
-      part("frame", leg, top - 5, leg, x, 0, z);
-  part("timber", width, 5, depth, 0, top - 5, 0);
-};
-
-const renderCabinet: FurnitureRenderer = (object, part) => {
-  const { width, depth } = object;
-  part("timber", width * 0.96, 86, depth * 0.94, 0, 0, 0);
-  part("ceramic", width, 4, depth, 0, 86, 0);
-  if (/\bsink\b/i.test(furnitureName(object))) {
-    part("upholstery", width * 0.62, 1, depth * 0.63, 0, 90, 0);
-    part("frame", width * 0.045, 12, depth * 0.09, 0, 90, -depth * 0.36);
-  }
-};
-
-const renderFurnitureFixture: FurnitureRenderer = (object, part) => {
-  const fixture = /\b(toilet|wc|bath|shower)\b/i.test(furnitureName(object));
-  part(
-    fixture ? "ceramic" : "timber",
-    object.width,
-    fixture ? 52 : 64,
-    object.depth,
-    0,
-    0,
-    0,
-  );
-};
-
-const furnitureRendererFor = (name: string): FurnitureRenderer => {
-  if (/\bbed\b/i.test(name)) return renderBed;
-  if (/\b(sofa|couch|bench)\b/i.test(name)) return renderSofa;
-  if (/\b(desk|table)\b/i.test(name)) return renderTable;
-  if (/\b(counter|sink|cabinet|hob|island)\b/i.test(name)) return renderCabinet;
-  return renderFurnitureFixture;
-};
-
 const furnish = (group: Group, object: Object3d, box: Box): void => {
   const item = new Group();
   item.position.set(object.x, 0, object.z);
   item.rotation.y = (object.rotation * Math.PI) / 180;
   group.add(item);
-  const part: FurniturePart = (finish, width, height, depth, x, bottom, z) => {
-    box(item, finish, width, height, depth, x, bottom + height / 2, z, true);
-  };
-  furnitureRendererFor(furnitureName(object))(object, part);
+  for (const part of furnitureParts(object)) {
+    box(
+      item,
+      part.finish,
+      part.width,
+      part.height,
+      part.depth,
+      part.x,
+      part.bottom + part.height / 2,
+      part.z,
+      true,
+    );
+  }
 };
 
 const stairTreads = (group: Group, stair: Stair3d, box: Box): void => {

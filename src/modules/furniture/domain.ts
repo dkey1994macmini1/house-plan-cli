@@ -35,6 +35,7 @@ const presetFields = [
   "label",
   "width",
   "depth",
+  "height",
   "clearance",
   "ergonomics",
   "source",
@@ -99,9 +100,10 @@ class PresetInheritance {
     const { id } = definition;
     const width = definition.width ?? parent?.width;
     const depth = definition.depth ?? parent?.depth;
-    if (width === undefined || depth === undefined)
+    const height = definition.height ?? parent?.height;
+    if (width === undefined || depth === undefined || height === undefined)
       return Either.left(
-        invalidCatalog(`Preset '${id}' requires width and depth`),
+        invalidCatalog(`Preset '${id}' requires width, depth and height`),
       );
 
     const kind = definition.kind ?? parent?.kind;
@@ -111,6 +113,7 @@ class PresetInheritance {
       ...definition,
       width,
       depth,
+      height,
       label: definition.label ?? parent?.label ?? id,
       ...(kind === undefined ? {} : { kind }),
       ...(clearance === undefined ? {} : { clearance }),
@@ -249,13 +252,14 @@ export class FurnitureCatalog {
           `Object '${overrides.name}' references unknown furniture preset '${id}'`,
         ),
       );
-    const { width, depth, label, kind, clearance } = found.right;
+    const { width, depth, height, label, kind, clearance } = found.right;
     return Either.right({
       operation: {
         ...operation,
         entity: {
           width,
           depth,
+          height,
           label,
           ...(kind === undefined ? {} : { kind }),
           ...(clearance === undefined ? {} : { clearance }),

@@ -56,9 +56,12 @@ const storeyFraming = (
       const sideways = object.rotation % 180 !== 0;
       const halfWidth = (sideways ? object.depth : object.width) / 2;
       const halfDepth = (sideways ? object.width : object.depth) / 2;
+      const top = object.height ?? 0;
       return [
         { x: object.x - halfWidth, y: 0, z: object.z - halfDepth },
+        { x: object.x - halfWidth, y: top, z: object.z - halfDepth },
         { x: object.x + halfWidth, y: 0, z: object.z + halfDepth },
+        { x: object.x + halfWidth, y: top, z: object.z + halfDepth },
       ];
     }),
   ].filter(

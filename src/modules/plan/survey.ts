@@ -47,6 +47,7 @@ export type SurveyObject = Readonly<{
   label: string;
   widthCm: number;
   depthCm: number;
+  heightCm?: number;
   rotation: 0 | 90 | 180 | 270;
   /** Axis-aligned footprint after rotation. */
   footprintCm?: Bounds;
@@ -160,6 +161,7 @@ const objectReading = (object: ObjectBox): SurveyObject => ({
   label: object.label,
   widthCm: object.width,
   depthCm: object.depth,
+  ...(object.height === undefined ? {} : { heightCm: object.height }),
   rotation: object.rotation,
 });
 

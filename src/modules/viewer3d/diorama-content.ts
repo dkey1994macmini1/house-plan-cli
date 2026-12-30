@@ -36,6 +36,7 @@ export const dioramaObjects = (storey: ResolvedStorey): readonly Object3d[] =>
       z: -object.center.y,
       width: object.width,
       depth: object.depth,
+      ...(object.height === undefined ? {} : { height: object.height }),
       rotation: object.rotation,
     }));
 

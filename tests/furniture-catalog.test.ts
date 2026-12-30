@@ -3,11 +3,80 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Either from "effect/Either";
 import { describe, expect, it } from "vitest";
+import { builtInPresets } from "../src/modules/furniture/built-ins.js";
 import { FurnitureCatalog } from "../src/modules/furniture/domain.js";
 import {
   loadFurnitureCatalog,
   updateFurnitureCatalog,
 } from "../src/modules/furniture/index.js";
+
+describe("built-in furniture catalog audit", () => {
+  it("gives every built-in preset a valid IKEA-based height and a clean kind", () => {
+    expect(builtInPresets.length).toBeGreaterThan(50);
+    for (const preset of builtInPresets) {
+      expect(Number.isFinite(preset.height)).toBe(true);
+      expect(Number.isInteger(preset.height * 10)).toBe(true);
+      expect(preset.height).toBeGreaterThan(0);
+      expect(preset.height).toBeLessThanOrEqual(250);
+      expect(preset.kind).toBeDefined();
+      expect(preset.kind?.trim().length).toBeGreaterThan(0);
+    }
+    const kinds = new Set(builtInPresets.map((preset) => preset.kind));
+    expect(kinds.has("cabinet")).toBe(false);
+    expect(kinds).toContain("kitchen_base");
+    expect(kinds).toContain("pantry");
+    expect(kinds).toContain("wardrobe");
+    expect(kinds).toContain("shelving");
+    expect(kinds).toContain("bench");
+    expect(kinds).not.toContain("gym");
+  });
+
+  it("distinguishes tall storage and seating silhouettes by kind and realistic height", () => {
+    const byId = new Map(builtInPresets.map((preset) => [preset.id, preset]));
+    expect(byId.get("wardrobe")).toMatchObject({
+      kind: "wardrobe",
+      height: 236,
+    });
+    expect(byId.get("kitchen.tall.60")).toMatchObject({
+      kind: "pantry",
+      height: 220,
+    });
+    expect(byId.get("bathroom_tall.40x35")).toMatchObject({
+      kind: "tall_cabinet",
+      height: 190,
+    });
+    expect(byId.get("bookshelf.80x28")).toMatchObject({
+      kind: "shelving",
+      height: 202,
+    });
+    expect(byId.get("kitchen.base.60")).toMatchObject({
+      kind: "kitchen_base",
+      height: 90,
+    });
+    expect(byId.get("kitchen.corner.128")).toMatchObject({
+      kind: "kitchen_base",
+      height: 90,
+    });
+    expect(byId.get("kitchen_island")).toMatchObject({
+      kind: "kitchen_island",
+      height: 90,
+    });
+    expect(byId.get("entry_bench")).toMatchObject({
+      kind: "bench",
+      height: 45,
+    });
+    expect(byId.get("sofa")).toMatchObject({ kind: "sofa", height: 88 });
+    expect(byId.get("bed.140x200")).toMatchObject({
+      kind: "bed_double",
+      height: 100,
+    });
+    expect(byId.get("fridge")).toMatchObject({ kind: "fridge", height: 186 });
+    expect(byId.get("shower")).toMatchObject({ kind: "shower", height: 200 });
+    expect(byId.get("bathtub")).toMatchObject({ kind: "bathtub", height: 58 });
+    expect(byId.get("toilet")).toMatchObject({ kind: "toilet", height: 78 });
+    expect(byId.get("washer")).toMatchObject({ kind: "washer", height: 85 });
+  });
+});
 
 describe("furniture preset inheritance", () => {
   it("resolves forward references across custom definitions and built-in presets", () => {
@@ -30,10 +99,11 @@ describe("furniture preset inheritance", () => {
     expect(Either.getOrThrow(catalog.show("guest"))).toEqual({
       id: "guest",
       extends: "deep",
-      kind: "cabinet",
+      kind: "kitchen_base",
       label: "",
       width: 127.5,
       depth: 70,
+      height: 90,
       clearance,
       ergonomics: [
         "Leave 90-105 cm work aisle in front of base cabinets (120 cm in galley kitchens or opposite an island).",
@@ -155,7 +225,22 @@ describe("furniture preset inheritance", () => {
       ],
       message: "Duplicate preset ID",
     },
-    { presets: [{ id: "a", width: 80 }], message: "requires width and depth" },
+    {
+      presets: [{ id: "a", width: 80 }],
+      message: "requires width, depth and height",
+    },
+    {
+      presets: [{ id: "a", width: 80, depth: 60 }],
+      message: "requires width, depth and height",
+    },
+    {
+      presets: [{ id: "a", width: 80, depth: 60, height: 0 }],
+      message: "Expected a positive number",
+    },
+    {
+      presets: [{ id: "a", width: 80, depth: 60, height: 71.25 }],
+      message: "one decimal place",
+    },
     {
       presets: [{ id: "a", extends: "sink", width: 0 }],
       message: "Expected a positive number",
@@ -215,13 +300,14 @@ describe("furniture catalog store", () => {
       expect(await readdir(directory)).toEqual(["furniture.json"]);
 
       await updateFurnitureCatalog(path, (catalog) =>
-        catalog.add({ id: "new", width: 60, depth: 35 }),
+        catalog.add({ id: "new", width: 60, depth: 35, height: 80 }),
       );
       const loaded = await loadFurnitureCatalog(path);
       expect(Either.getOrThrow(loaded.show("new"))).toMatchObject({
         label: "new",
         width: 60,
         depth: 35,
+        height: 80,
       });
       expect(Either.getOrThrow(loaded.show("existing"))).toMatchObject({
         kind: "desk",

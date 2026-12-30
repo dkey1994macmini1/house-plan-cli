@@ -25,6 +25,7 @@ const PresetDefinition = Schema.Struct({
   label: Schema.optionalWith(Schema.String, { exact: true }),
   width: Schema.optionalWith(ObjectDimension, { exact: true }),
   depth: Schema.optionalWith(ObjectDimension, { exact: true }),
+  height: Schema.optionalWith(ObjectDimension, { exact: true }),
   clearance: Schema.optionalWith(Clearance, { exact: true }),
   ergonomics: Schema.optionalWith(Schema.Array(ErgonomicGuideline), {
     exact: true,
@@ -41,6 +42,7 @@ export type CatalogDocument = typeof CatalogDocument.Type;
 export type PresetDefaults = Readonly<{
   width: number;
   depth: number;
+  height: number;
   label: string;
   kind?: string;
   clearance?: typeof Clearance.Type;

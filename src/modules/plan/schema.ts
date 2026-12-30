@@ -119,6 +119,7 @@ const ObjectPlacement = {
   center: Point,
   rotation: Schema.Literal(0, 90, 180, 270),
   kind: Schema.optionalWith(Schema.String, { exact: true }),
+  height: Schema.optionalWith(ObjectDimension, { exact: true }),
   clearance: Schema.optionalWith(ObjectClearance, { exact: true }),
 };
 const ObjectOperation = Schema.Struct({
@@ -336,6 +337,7 @@ const PersistedObject = Schema.extend(
     center: PersistedPoint,
     width: GridCentimetre.pipe(Schema.greaterThan(0)),
     depth: GridCentimetre.pipe(Schema.greaterThan(0)),
+    height: Schema.optionalWith(ObjectDimension, { exact: true }),
     rotation: Schema.Literal(0, 90, 180, 270),
     clearance: Schema.optionalWith(
       Schema.Struct({

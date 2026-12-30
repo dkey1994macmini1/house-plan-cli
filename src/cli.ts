@@ -2970,6 +2970,7 @@ const furnitureAddCommand = Command.make(
     label: Options.text("label").pipe(Options.optional),
     width: Options.float("width").pipe(Options.optional),
     depth: Options.float("depth").pipe(Options.optional),
+    height: Options.float("height").pipe(Options.optional),
   },
   Effect.fn("Furniture.add")(function* ({
     catalog,
@@ -2979,6 +2980,7 @@ const furnitureAddCommand = Command.make(
     label,
     width,
     depth,
+    height,
   }) {
     const updated = yield* furnitureEffect(() =>
       updateFurnitureCatalog(Option.getOrUndefined(catalog), (current) =>
@@ -2989,6 +2991,7 @@ const furnitureAddCommand = Command.make(
           ...(Option.isSome(label) ? { label: label.value } : {}),
           ...(Option.isSome(width) ? { width: width.value } : {}),
           ...(Option.isSome(depth) ? { depth: depth.value } : {}),
+          ...(Option.isSome(height) ? { height: height.value } : {}),
         }),
       ),
     );
@@ -3000,7 +3003,7 @@ const furnitureAddCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Add a custom preset. Supply both dimensions in centimetres or inherit them with --extends.\n\nExamples:\n  house-plan furniture add --id guest-sofa --extends sofa --width 190.5 --catalog furniture.json",
+    "Add a custom preset. Supply width, depth and height in centimetres or inherit them with --extends.\n\nExamples:\n  house-plan furniture add --id guest-sofa --extends sofa --width 190.5 --height 88 --catalog furniture.json",
   ),
 );
 
@@ -3043,7 +3046,7 @@ const commandsHandler = () =>
       "apply --project SLUG [--registry FILE] --input FILE --expected-revision N [--dry-run] [--summary] [--rooms LIST] [--catalog FILE]",
       "furniture list [--catalog FILE] [--search TEXT] [--limit N] [--fields LIST]",
       "furniture show --id ID [--catalog FILE]",
-      "furniture add --id ID [--extends PARENT_ID] [--kind KIND] [--label TEXT] [--width N] [--depth N] [--catalog FILE]",
+      "furniture add --id ID [--extends PARENT_ID] [--kind KIND] [--label TEXT] [--width N] [--depth N] [--height N] [--catalog FILE]",
       "furniture remove --id ID [--catalog FILE]",
       "transform --plan FILE --expected-revision N --mode reflect-x|reflect-y|reflect-diagonal|rotate-90|rotate-180|rotate-270|translate [--dx X] [--dy Y] [--out FILE] [--dry-run]",
       "validate --plan FILE",

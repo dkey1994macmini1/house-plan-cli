@@ -385,6 +385,10 @@ export class PlanObject {
       depth > 0
     );
   }
+  get hasValidHeight(): boolean {
+    const { height } = this.value;
+    return height === undefined || (isGridCentimetre(height) && height > 0);
+  }
   get clearanceBounds(): Bounds | undefined {
     const clearance = this.value.clearance;
     if (!clearance) return undefined;

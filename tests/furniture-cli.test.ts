@@ -70,6 +70,7 @@ describe("furniture CLI", () => {
     });
     const help = await run("furniture", "add", "--help");
     expect(help.stdout).toContain("--extends");
+    expect(help.stdout).toContain("--height");
     expect(help.stdout).toContain("Examples");
     expect(await readdir(directory)).toEqual([]);
   });
@@ -107,6 +108,7 @@ describe("furniture CLI", () => {
       kind: "sofa",
       label: "Guest sofa",
       width: 190.5,
+      height: 88,
       ergonomics: expect.arrayContaining([expect.stringContaining("45-60 cm")]),
     });
 
@@ -123,6 +125,17 @@ describe("furniture CLI", () => {
       await remove("compact"),
       await add("--id", "guest", "--extends", "sofa"),
       await add("--id", "bad", "--extends", "sofa", "--width", "190.55"),
+      await add("--id", "standalone", "--width", "60", "--depth", "40"),
+      await add(
+        "--id",
+        "bad-height",
+        "--width",
+        "60",
+        "--depth",
+        "40",
+        "--height",
+        "0",
+      ),
     ]) {
       expect(rejected).toMatchObject({ status: 2, stdout: "" });
       expect(JSON.parse(rejected.stderr).error.type).toBe("invalid_input");
@@ -132,6 +145,36 @@ describe("furniture CLI", () => {
     expect(await remove("guest")).toMatchObject({ status: 0 });
     expect(await remove("compact")).toMatchObject({ status: 0 });
     expect(await remove("compact")).toMatchObject({ status: 5, stdout: "" });
+    expect(
+      await add("--id", "compact", "--extends", "sofa", "--height", "92"),
+    ).toMatchObject({ status: 0, stderr: "" });
+    expect(
+      await add(
+        "--id",
+        "standalone",
+        "--width",
+        "60",
+        "--depth",
+        "40",
+        "--height",
+        "80",
+      ),
+    ).toMatchObject({ status: 0, stderr: "" });
+    const standalone = await run(
+      "furniture",
+      "show",
+      "--id",
+      "standalone",
+      "--catalog",
+      catalog,
+    );
+    expect(JSON.parse(standalone.stdout).data).toMatchObject({
+      id: "standalone",
+      label: "standalone",
+      width: 60,
+      depth: 40,
+      height: 80,
+    });
   });
 
   it("resolves preset defaults and explicit overrides before applying a batch", async () => {
@@ -177,6 +220,7 @@ describe("furniture CLI", () => {
             rotation: 0,
             kind: "bed_single",
             width: 102,
+            height: 85,
             clearance: { front: 0, back: 0, left: 0, right: 0 },
           },
         },
@@ -220,6 +264,7 @@ describe("furniture CLI", () => {
         kind: "bed_double",
         width: 155,
         depth: 215,
+        height: 100,
         rotation: 90,
         clearance: { front: 25 },
       },
@@ -228,6 +273,7 @@ describe("furniture CLI", () => {
         kind: "bed_single",
         width: 102,
         depth: 209,
+        height: 85,
         clearance: { front: 0 },
       },
     ]);

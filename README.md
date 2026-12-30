@@ -70,7 +70,7 @@ house-plan render --plan my-house.json --format html --out my-house.html
 
 `survey` returns a compact summary of rooms, areas, doors, passages, windows, and objects. Rectangular rooms include clear wall-face bounds (`netBoundsCm`), each object’s rotated footprint (`footprintCm`), and signed gaps to the four room edges (`gapsToRoomCm`). Zero means flush and negative means the footprint extends beyond that edge. Use `report` for the full resolved geometry.
 
-The HTML viewer’s `2D | 3D` toggle renders the active storey as a read-only, roofless 3D Ghibli-style diorama derived from the resolved plan: solid walls, true door/window cutouts, hinged/sliding/overhead door leaves (framed glazing when `glazed: true`), window glazing and floor surfaces with stair voids cut out. The default Cutaway wall mode lowers camera-facing exterior walls to 22 cm; `Section 120cm` and `Full` show other heights, and `↻` orbits 90°. 3D mode is view-only (no editing, note popovers or area drawing in 3D); roofs, BIM and 3D editing remain out of scope. See `docs/specs/2026-12-29-roofless-3d-plan-viewer.md`.
+The HTML viewer’s `2D | 3D` toggle renders the active storey as a read-only, roofless 3D Ghibli-style diorama derived from the resolved plan: solid walls, true door/window cutouts, hinged/sliding/overhead door leaves (framed glazing when `glazed: true`), window glazing and floor surfaces with stair voids cut out. Furniture silhouettes render strictly from each object's `kind` and `height` (any missing or unrecognized `kind` becomes a clean block of that height; legacy plans without `height` fall back to a default block height). The default Cutaway wall mode lowers camera-facing exterior walls to 22 cm; `Section 120cm` and `Full` show other heights, and `↻` orbits 90°. 3D mode is view-only (no editing, note popovers or area drawing in 3D); roofs, BIM and 3D editing remain out of scope. See `docs/specs/2026-12-29-roofless-3d-plan-viewer.md`.
 
 ## Core workflows
 
@@ -86,7 +86,7 @@ house-plan transform --plan my-house.json --expected-revision 2 --mode rotate-90
 
 Supported operation types include `level`, `wall`, `room`, `opening`, `object`, `site`, `stair`, `void`, `annotation`, and `dimension` (`*.upsert` and `*.remove`). Run `house-plan schema` for the full JSON Schema.
 
-Plans may carry optional vertical dimensions on the same 0.1 cm grid (`schemaVersion` stays `1`): `level.upsert` `wallHeightCm` (preview default `270` cm), `wall.upsert` `entity.heightCm` (overrides level height; forbidden on `virtual` walls), `opening.upsert` `entity.heightCm` (preview defaults: door `210` cm, window `120` cm), and window `opening.upsert` `entity.sillHeightCm` (preview default `90` cm; forbidden on doors). Existing plans without these fields validate and apply unchanged. Explicit authored opening tops (`sillHeightCm + heightCm`) must stay within the host wall’s effective height (`wall.heightCm ?? level.wallHeightCm ?? 270`); invalid explicit values are rejected without mutating the plan (`invalid_input`, exit `2`) with `LEVEL_INVALID_WALL_HEIGHT`, `WALL_INVALID_HEIGHT` or `OPENING_INVALID_VERTICAL_GEOMETRY`.
+Plans may carry optional vertical dimensions on the same 0.1 cm grid (`schemaVersion` stays `1`): `level.upsert` `wallHeightCm` (preview default `270` cm), `wall.upsert` `entity.heightCm` (overrides level height; forbidden on `virtual` walls), `opening.upsert` `entity.heightCm` (preview defaults: door `210` cm, window `120` cm), window `opening.upsert` `entity.sillHeightCm` (preview default `90` cm; forbidden on doors), and `object.upsert` `entity.height` (optional on saved objects and legacy plans, inherited from a `preset` or set directly). Existing plans without these fields validate and apply unchanged. Explicit authored opening tops (`sillHeightCm + heightCm`) must stay within the host wall’s effective height (`wall.heightCm ?? level.wallHeightCm ?? 270`); invalid explicit values are rejected without mutating the plan (`invalid_input`, exit `2`) with `LEVEL_INVALID_WALL_HEIGHT`, `WALL_INVALID_HEIGHT` or `OPENING_INVALID_VERTICAL_GEOMETRY`.
 
 Doors also support `variant: "overhead"` (upward-opening/sectional, e.g. garage) alongside `single`, `double` and `sliding`. Hinged doors require `hinge` and `swing`; `sliding` and `overhead` forbid them (`OPENING_INVALID_HINGE_SWING`). Optional `glazed: true` on a door selects framed glazing in 3D (glazed sliding terrace doors, framed glass hinged leaves, or overhead top-row window lites); omitted means solid. Setting `glazed` on a window is rejected (`OPENING_INVALID_GLAZED`).
 
@@ -95,14 +95,14 @@ Doors also support `variant: "overhead"` (upward-opening/sectional, e.g. garage)
 Browse architectural symbols and IKEA METOD, PAX, and MALM baselines by preset ID. Add custom presets with their own dimensions or inherit from a built-in or custom parent.
 
 ```bash
-house-plan furniture list --search METOD --limit 5 --fields id,width,depth
+house-plan furniture list --search METOD --limit 5 --fields id,width,depth,height
 house-plan furniture show --id ikea.malm.140x200
 house-plan furniture add --id guest-bed --extends ikea.malm.140x200 --label "Guest bed" --catalog furniture.json
 house-plan apply --plan my-house.json --input changes.json --expected-revision 1 --catalog furniture.json --dry-run
 house-plan furniture remove --id guest-bed --catalog furniture.json
 ```
 
-Put the preset ID in `object.upsert.entity.preset`. Supply the object's name, centre and rotation. Each explicit `width`, `depth`, `kind`, `label` or `clearance` replaces its inherited value. Clearance is a single value with `front`, `left`, `right` and `back` distances. Saved objects contain the resolved fields, so the resulting plan is portable across machines and catalog changes.
+Put the preset ID in `object.upsert.entity.preset`. Supply the object's name, centre and rotation. Each explicit `width`, `depth`, `height`, `kind`, `label` or `clearance` replaces its inherited value. Clearance is a single value with `front`, `left`, `right` and `back` distances. Saved objects contain the resolved fields (including optional `height`), so the resulting plan is portable across machines and catalog changes. Built-in presets carry audited IKEA-based `height` (cm) and a consistent `kind` that drives 3D silhouettes together with `height`.
 
 ```json
 [
@@ -120,7 +120,7 @@ Put the preset ID in `object.upsert.entity.preset`. Supply the object's name, ce
 ]
 ```
 
-The optional custom file defaults to `~/.local/share/house-plan/furniture.json` and has the shape `{"schemaVersion":1,"presets":[...]}`. A missing file starts with the built-in catalog. Custom definitions use `id`, optional `extends`, and the same five defaultable fields as the operation. Without a parent, provide positive grid-aligned width and depth. The label defaults to the ID if neither the definition nor its parent supplies one. Catalog changes are atomic. Built-in IDs are reserved, and deleting a custom preset requires removing any definitions that extend it first.
+The optional custom file defaults to `~/.local/share/house-plan/furniture.json` and has the shape `{"schemaVersion":1,"presets":[...]}`. A missing file starts with the built-in catalog. Custom definitions use `id`, optional `extends`, and the same defaultable fields as the operation (`kind`, `label`, `width`, `depth`, `height`, `clearance`, `ergonomics`). Without a parent, provide positive grid-aligned width, depth and height (`furniture add --width … --depth … --height …`); with `--extends` they inherit from the parent unless overridden. The label defaults to the ID if neither the definition nor its parent supplies one. Catalog changes are atomic. Built-in IDs are reserved, and deleting a custom preset requires removing any definitions that extend it first.
 
 ### Render all storeys
 
