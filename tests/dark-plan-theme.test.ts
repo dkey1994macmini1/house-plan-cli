@@ -815,11 +815,9 @@ describe("dark plan SVG theme (Ink Soft)", () => {
       ':root[data-theme="dark"]',
     ];
     for (const scope of scopes) {
+      expect(html).toContain(`${scope} .mode-group{background:var(--track)}`);
       expect(html).toContain(
-        `${scope} .mode-group{background:var(--hover-tint)}`,
-      );
-      expect(html).toContain(
-        `${scope} .mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}`,
+        `${scope} .mode-btn.active{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow)}`,
       );
       expect(html).toContain(
         `${scope} .viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}`,
