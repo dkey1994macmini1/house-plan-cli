@@ -811,11 +811,12 @@ export const createDiorama = (
         ...window.frame,
         ...window.mullions,
         ...window.transoms,
-        ...window.muntins,
       ])
         cutBox(member, "trim", window.exteriorSegmentId);
       const motion = window.sashMotion;
       if (!motion) {
+        for (const member of window.muntins)
+          cutBox(member, "trim", window.exteriorSegmentId);
         cutBox(window.pane, "glass", window.exteriorSegmentId);
         continue;
       }
@@ -831,6 +832,8 @@ export const createDiorama = (
         window.exteriorSegmentId,
         pivot,
       );
+      for (const muntin of window.muntins)
+        cutBoxIn(paneGroup, muntin, "trim", window.exteriorSegmentId, pivot);
       openingAnimators.push({
         apply(progress) {
           const openness = 1 - progress;

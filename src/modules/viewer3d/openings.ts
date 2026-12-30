@@ -171,25 +171,38 @@ const proudLeafBox = (
 const hardwareLeverLengthCm = 11;
 const hardwareHeightCm = 2;
 const hardwareProjectionCm = 2;
-const hardwareInsetShare = 0.18;
+
+type HardwareMountSpan = Readonly<{ wMin: number; wMax: number }>;
+
+const latchStileSpan = (
+  face: LeafFace,
+  latchSide: LeafLatchSide | null,
+  stileWidth: number,
+): HardwareMountSpan | null => {
+  if (latchSide === null) return null;
+  if (latchSide === "center") return { wMin: face.wMin, wMax: face.wMax };
+  if (latchSide === "max")
+    return {
+      wMin: Math.max(face.wMin, face.wMax - stileWidth),
+      wMax: face.wMax,
+    };
+  return {
+    wMin: face.wMin,
+    wMax: Math.min(face.wMax, face.wMin + stileWidth),
+  };
+};
 
 const leafHardware = (
   face: LeafFace,
-  latchSide: LeafLatchSide | null,
+  mountSpan: HardwareMountSpan | null,
 ): readonly AxisAlignedBox3d[] => {
-  if (latchSide === null) return [];
-  const width = face.wMax - face.wMin;
-  const leverLength = Math.min(hardwareLeverLengthCm, width * 0.16);
-  if (!(leverLength > 0)) return [];
-  const inset = Math.min(14, width * hardwareInsetShare);
-  const centerW =
-    latchSide === "max"
-      ? face.wMax - inset
-      : latchSide === "min"
-        ? face.wMin + inset
-        : (face.wMin + face.wMax) / 2;
-  const wMin = Math.max(face.wMin, centerW - leverLength / 2);
-  const wMax = Math.min(face.wMax, centerW + leverLength / 2);
+  if (mountSpan === null) return [];
+  const spanWidth = mountSpan.wMax - mountSpan.wMin;
+  const leverLength = Math.min(hardwareLeverLengthCm, spanWidth);
+  if (!(spanWidth > 0) || !(leverLength > 0)) return [];
+  const centerW = (mountSpan.wMin + mountSpan.wMax) / 2;
+  const wMin = Math.max(mountSpan.wMin, centerW - leverLength / 2);
+  const wMax = Math.min(mountSpan.wMax, centerW + leverLength / 2);
   const centerY = Math.min(
     face.yMax - 15,
     Math.max(face.yMin + 15, face.yMin + (face.yMax - face.yMin) * 0.5),
@@ -338,7 +351,7 @@ const glazedLeafDetails = (
     panels: [],
     frame,
     glass,
-    hardware: leafHardware(face, latchSide),
+    hardware: leafHardware(face, latchStileSpan(face, latchSide, bar)),
   };
 };
 
@@ -359,6 +372,7 @@ const solidLeafDetails = (
   const width = face.wMax - face.wMin;
   const height = face.yMax - face.yMin;
   const stileWidth = Math.min(solidDoorStileWidthCm, width * 0.16);
+  const hardwareMount = latchStileSpan(face, latchSide, stileWidth);
   const topRail = Math.min(solidDoorTopRailHeightCm, height * 0.09);
   const bottomRail = Math.min(solidDoorBottomRailHeightCm, height * 0.16);
   const midRail = Math.min(solidDoorMidRailHeightCm, height * 0.07);
@@ -373,10 +387,16 @@ const solidLeafDetails = (
     !(topRail > 0) ||
     !(bottomRail > 0)
   )
-    return { ...emptyLeafDetails(), hardware: leafHardware(face, latchSide) };
+    return {
+      ...emptyLeafDetails(),
+      hardware: leafHardware(face, hardwareMount),
+    };
   const availableHeight = innerYMax - innerYMin - midRail;
   if (!(availableHeight > 0))
-    return { ...emptyLeafDetails(), hardware: leafHardware(face, latchSide) };
+    return {
+      ...emptyLeafDetails(),
+      hardware: leafHardware(face, hardwareMount),
+    };
   const lowerHeight = availableHeight * 0.45;
   const lowerBand = { min: innerYMin, max: innerYMin + lowerHeight };
   const midBand = { min: lowerBand.max, max: lowerBand.max + midRail };
@@ -440,7 +460,7 @@ const solidLeafDetails = (
     panels,
     frame,
     glass: [],
-    hardware: leafHardware(face, latchSide),
+    hardware: leafHardware(face, hardwareMount),
   };
 };
 
@@ -672,25 +692,34 @@ const hingedLeaf = (
     heightCm,
   );
   const closedAxis = leafAxisBetween(hinge, closedEnd);
-  const latchSide = latchSideForHinge(closedBounds, closedAxis, hinge);
+  const closedLatchSide = latchSideForHinge(closedBounds, closedAxis, hinge);
+  const openBounds = planRectToBox3d(
+    leafPlanRect(hinge, openEnd, doorLeafThicknessCm),
+    0,
+    heightCm,
+  );
+  const openAxis = leafAxisBetween(hinge, openEnd);
+  const openLatchSide = latchSideForHinge(openBounds, openAxis, hinge);
   return doorLeaf(
     id,
     "hinged",
     glazed,
-    planRectToBox3d(
-      leafPlanRect(hinge, openEnd, doorLeafThicknessCm),
-      0,
-      heightCm,
+    openBounds,
+    openAxis,
+    leafGeometryFor(
+      "hinged",
+      glazed,
+      closedBounds,
+      closedAxis,
+      closedLatchSide,
     ),
-    leafAxisBetween(hinge, openEnd),
-    leafGeometryFor("hinged", glazed, closedBounds, closedAxis, latchSide),
     {
       hingeSide,
       hinge: worldPointFromPlan(hinge),
       openEnd: worldPointFromPlan(openEnd),
       closedEnd: worldPointFromPlan(closedEnd),
     },
-    latchSide,
+    openLatchSide,
   );
 };
 

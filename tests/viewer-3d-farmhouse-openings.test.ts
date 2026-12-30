@@ -210,6 +210,70 @@ const sortedCentersAlong = (
     )
     .toSorted((left, right) => left - right);
 
+const extentAlong = (box: AxisAlignedBox3d, axis: "x" | "y" | "z"): number =>
+  box.max[axis] - box.min[axis];
+
+const centerAlong = (box: AxisAlignedBox3d, axis: "x" | "y" | "z"): number =>
+  (box.min[axis] + box.max[axis]) / 2;
+
+const intervalsOverlapOrTouch = (
+  leftMin: number,
+  leftMax: number,
+  rightMin: number,
+  rightMax: number,
+): boolean => leftMin <= rightMax + 1e-6 && rightMin <= leftMax + 1e-6;
+
+const widthAxisOf = (bounds: AxisAlignedBox3d): "x" | "z" => {
+  const extents = horizontalExtents(bounds);
+  return extents.x > extents.z ? "x" : "z";
+};
+
+const thicknessAxisOf = (bounds: AxisAlignedBox3d): "x" | "z" =>
+  widthAxisOf(bounds) === "x" ? "z" : "x";
+
+const glazedLatchStiles = (
+  geometry: Readonly<{
+    bounds: AxisAlignedBox3d;
+    frame: readonly AxisAlignedBox3d[];
+  }>,
+): readonly AxisAlignedBox3d[] => {
+  const widthAxis = widthAxisOf(geometry.bounds);
+  const thicknessAxis = thicknessAxisOf(geometry.bounds);
+  const leafHeight = verticalExtent(geometry.bounds);
+  const leafThickness = extentAlong(geometry.bounds, thicknessAxis);
+  return geometry.frame.filter(
+    (member) =>
+      Math.abs(extentAlong(member, thicknessAxis) - leafThickness) < 0.01 &&
+      extentAlong(member, widthAxis) <= 8 &&
+      verticalExtent(member) > leafHeight * 0.8,
+  );
+};
+
+const latchSideFor = (
+  geometry: Readonly<{
+    bounds: AxisAlignedBox3d;
+    hardware: readonly AxisAlignedBox3d[];
+  }>,
+  hinge: { x: number; z: number },
+  latchEnd: { x: number; z: number },
+): void => {
+  const axis = widthAxisOf(geometry.bounds);
+  const midpoint = centerAlong(geometry.bounds, axis);
+  const hingeCoordinate = hinge[axis];
+  const latchCoordinate = latchEnd[axis];
+  const latchSign = Math.sign(latchCoordinate - midpoint);
+  expect(latchSign).not.toBe(0);
+  expect(Math.sign(hingeCoordinate - midpoint)).toBe(-latchSign);
+  expect(geometry.hardware.length).toBeGreaterThan(0);
+  for (const hardware of geometry.hardware) {
+    const hardwareCenter = centerAlong(hardware, axis);
+    expect(Math.sign(hardwareCenter - midpoint)).toBe(latchSign);
+    expect(Math.abs(hardwareCenter - latchCoordinate)).toBeLessThan(
+      Math.abs(hardwareCenter - hingeCoordinate),
+    );
+  }
+};
+
 describe("farmhouse 3D window and door geometry", () => {
   it("gives tall windows a prominent transom bar at ~77% height with aligned upper and lower muntins", () => {
     const ground = storey();
@@ -349,6 +413,120 @@ describe("farmhouse 3D window and door geometry", () => {
       expect(leaf.closed.bounds).toEqual(leaf.bounds);
       expect(leaf.frame.length).toBe(leaf.closed.frame.length);
     }
+  });
+
+  it("mounts glazed-door handles on the solid latch stile in closed and open poses", () => {
+    const ground = storey();
+    for (const name of ["glazed-single", "glazed-slider"]) {
+      const door = doorByName(ground, name);
+      for (const leaf of door.leaves) {
+        for (const geometry of [leaf.closed, leaf]) {
+          expect(geometry.hardware).toHaveLength(2);
+          const stiles = glazedLatchStiles(geometry);
+          expect(stiles).toHaveLength(2);
+          const widthAxis = widthAxisOf(geometry.bounds);
+          const thicknessAxis = thicknessAxisOf(geometry.bounds);
+          for (const hardware of geometry.hardware) {
+            const mountedStile = stiles.find((stile) => {
+              const overlapsWidth = intervalsOverlapOrTouch(
+                hardware.min[widthAxis],
+                hardware.max[widthAxis],
+                stile.min[widthAxis],
+                stile.max[widthAxis],
+              );
+              const overlapsHeight = intervalsOverlapOrTouch(
+                hardware.min.y,
+                hardware.max.y,
+                stile.min.y,
+                stile.max.y,
+              );
+              const touchesFace = intervalsOverlapOrTouch(
+                hardware.min[thicknessAxis],
+                hardware.max[thicknessAxis],
+                stile.min[thicknessAxis],
+                stile.max[thicknessAxis],
+              );
+              const overlapsWidthPositively =
+                Math.min(hardware.max[widthAxis], stile.max[widthAxis]) -
+                  Math.max(hardware.min[widthAxis], stile.min[widthAxis]) >
+                0;
+              const overlapsHeightPositively =
+                Math.min(hardware.max.y, stile.max.y) -
+                  Math.max(hardware.min.y, stile.min.y) >
+                0;
+              return (
+                overlapsWidth &&
+                overlapsHeight &&
+                touchesFace &&
+                overlapsWidthPositively &&
+                overlapsHeightPositively
+              );
+            });
+            expect(mountedStile).toBeDefined();
+            if (!mountedStile) continue;
+            expect(centerAlong(hardware, widthAxis)).toBeCloseTo(
+              centerAlong(mountedStile, widthAxis),
+              5,
+            );
+          }
+        }
+      }
+    }
+  });
+
+  it("places hinged hardware on the latch side in closed and open poses for every wall, hinge and swing", () => {
+    const walls = [
+      "shell-south",
+      "shell-east",
+      "shell-north",
+      "shell-west",
+    ] as const;
+    for (const wall of walls)
+      for (const hinge of ["left", "right"] as const)
+        for (const swing of ["in", "out"] as const)
+          for (const glazed of [false, true]) {
+            const plan = appliedPlan([
+              {
+                kind: "level.upsert",
+                name: "ground",
+                elevationCm: 0,
+                order: 0,
+                wallHeightCm: 320,
+              },
+              ...rectangleOperations("ground", 0, 0, 800, 600),
+              {
+                kind: "opening.upsert",
+                level: "ground",
+                entity: {
+                  name: "probe-door",
+                  wall,
+                  type: "door",
+                  variant: "single",
+                  offset: 150,
+                  width: 90,
+                  hinge,
+                  swing,
+                  ...(glazed ? { glazed: true } : {}),
+                },
+              },
+            ]);
+            const scene = buildPlan3dScene(plan);
+            const ground = scene.storeys.find(
+              (candidate) => candidate.levelName === "ground",
+            );
+            if (!ground) throw new Error("Missing ground storey");
+            const door = doorByName(ground, "probe-door");
+            const leaf = door.leaves[0];
+            if (!leaf) throw new Error("Expected a single hinged leaf");
+            if (leaf.hinge === null || leaf.openEnd === null)
+              throw new Error(
+                "Expected hinged leaf endpoints on the open pose",
+              );
+            if (leaf.closedEnd === null)
+              throw new Error("Expected a closed endpoint on the hinged leaf");
+            latchSideFor(leaf, leaf.hinge, leaf.openEnd);
+            latchSideFor(leaf.closed, leaf.hinge, leaf.closedEnd);
+          }
   });
 
   it("paints solid doors with paneled farmhouse stiles, rails and dark hardware", () => {

@@ -1528,6 +1528,57 @@ describe("3D first-person runtime", () => {
       Math.abs(sceneObjectsNamed("door-leaf:")[0]?.rotation.y ?? 0),
     ).toBeGreaterThan(0.5);
   });
+
+  it("moves openable window sash muntins with the pane group when toggling openings", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    const storey = openingsStorey();
+    const casement = storey.windows.find(
+      (window) => window.name === "casement-window",
+    );
+    if (!casement) throw new Error("Expected the casement window");
+    expect(casement.sashMotion).not.toBeNull();
+    expect(casement.muntins.length).toBeGreaterThan(0);
+    runtime.setStorey(storey);
+    flushFrame(600);
+    expect(runtime.areOpeningsClosed()).toBe(false);
+    const paneGroup = sceneObjectsNamed(`window-pane:${casement.id}`)[0];
+    if (!paneGroup) throw new Error("Expected the casement pane group");
+    expect(Math.abs(paneGroup.rotation.y)).toBeGreaterThan(0.1);
+    const trimColor = 0xf4efe5;
+    const muntinMeshes = paneGroup.children.filter(
+      (child): child is Mesh =>
+        child instanceof Mesh &&
+        (child.material as MeshStandardMaterial).color.getHex() === trimColor,
+    );
+    expect(muntinMeshes).toHaveLength(casement.muntins.length);
+    expect(paneGroup.children).toHaveLength(casement.muntins.length + 1);
+    for (const muntin of muntinMeshes) expect(muntin.parent).toBe(paneGroup);
+    const worldPositions = (): Vector3[] => {
+      runtimeHarness.scene?.updateMatrixWorld(true);
+      return muntinMeshes.map((mesh) => mesh.getWorldPosition(new Vector3()));
+    };
+    const openPositions = worldPositions();
+    runtime.setOpeningsClosed(true);
+    flushFrame(500);
+    expect(paneGroup.rotation.y).toBeCloseTo(0, 5);
+    const closedPositions = worldPositions();
+    const largestShift = Math.max(
+      ...closedPositions.map((position, index) =>
+        position.distanceTo(openPositions[index] ?? position),
+      ),
+    );
+    expect(largestShift).toBeGreaterThan(1);
+    runtime.setOpeningsClosed(false);
+    flushFrame(500);
+    const reopenedPositions = worldPositions();
+    for (const [index, position] of reopenedPositions.entries())
+      expect(
+        position.distanceTo(openPositions[index] ?? position),
+      ).toBeLessThan(0.01);
+  });
 });
 
 describe("3D viewer sun lighting, roof shadow and compass", () => {
