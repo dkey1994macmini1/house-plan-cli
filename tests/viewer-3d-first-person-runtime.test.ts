@@ -12,6 +12,7 @@ import {
 } from "../src/modules/viewer3d/index.js";
 import {
   groundOperations,
+  outerWalls,
   planFromOperations,
   twoStoreyOperations,
 } from "./comments-fixture.js";
@@ -19,7 +20,7 @@ import {
 const runtimeHarness = vi.hoisted(() => ({
   frames: [] as ((time: number) => void)[],
   camera: null as import("three").PerspectiveCamera | null,
-  elapsedMs: 0,
+  nowMs: 0,
 }));
 
 vi.mock("three", async (importOriginal) => {
@@ -219,8 +220,8 @@ const dispatchWindow = (
 const flushFrame = (deltaMs = 16): void => {
   const callback = runtimeHarness.frames.shift();
   if (!callback) throw new Error("Expected a queued animation frame");
-  runtimeHarness.elapsedMs += deltaMs;
-  callback(performance.now() + runtimeHarness.elapsedMs);
+  runtimeHarness.nowMs += deltaMs;
+  callback(runtimeHarness.nowMs);
 };
 
 const forwardOf = (camera: import("three").PerspectiveCamera): Vector3 =>
@@ -281,15 +282,50 @@ const enterAndSettle = (
   flushFrame(600);
 };
 
+const wideStorey = (): Storey3dScene => {
+  const operations = [
+    { kind: "level.upsert" as const, name: "wide", elevationCm: 0, order: 0 },
+    ...outerWalls("wide", "wide", 1000, 700),
+    {
+      kind: "room.upsert" as const,
+      level: "wide",
+      entity: {
+        name: "hall",
+        type: "living" as const,
+        seed: { x: 500, y: 350 },
+      },
+    },
+    {
+      kind: "opening.upsert" as const,
+      level: "wide",
+      entity: {
+        name: "wide-entry",
+        wall: "wide-south",
+        type: "door" as const,
+        variant: "single" as const,
+        offset: 150,
+        width: 90,
+        hinge: "left" as const,
+        swing: "in" as const,
+      },
+    },
+  ];
+  const storey = storeysOf(operations)[0];
+  if (!storey) throw new Error("Expected a wide storey");
+  return storey;
+};
+
 describe("3D first-person runtime", () => {
   beforeEach(() => {
     runtimeHarness.frames.length = 0;
     runtimeHarness.camera = null;
-    runtimeHarness.elapsedMs = 0;
+    runtimeHarness.nowMs = 1000;
     windowListeners.clear();
+    vi.spyOn(performance, "now").mockImplementation(() => runtimeHarness.nowMs);
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -622,5 +658,202 @@ describe("3D first-person runtime", () => {
         z: camera.position.z,
       }),
     ).toBe(true);
+  });
+
+  it("preserves the saved orbit camera when re-entering first person during the exit animation", () => {
+    const container = setupDom();
+    const events: Array<{ active: boolean; wallMode: string }> = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onFirstPersonChange: (active, wallMode) =>
+        events.push({ active, wallMode }),
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    const orbitPosition = runtimeHarness.camera?.position.clone();
+    const orbitQuaternion = runtimeHarness.camera?.quaternion.clone();
+    if (!orbitPosition || !orbitQuaternion)
+      throw new Error("Expected an orbit camera snapshot");
+
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    runtime.exitFirstPerson();
+    flushFrame(100);
+    const midExit = runtimeHarness.camera?.position.clone();
+    if (!midExit) throw new Error("Expected a mid-exit camera snapshot");
+    expect(midExit.distanceTo(orbitPosition)).toBeGreaterThan(10);
+
+    enterAndSettle(runtime, { x: 240, z: -200 });
+    const reentered = runtimeHarness.camera;
+    if (!reentered) throw new Error("Expected a re-entered camera snapshot");
+    expect(reentered.position.x).toBeCloseTo(240, 4);
+    expect(reentered.position.y).toBeCloseTo(168, 4);
+    expect(reentered.position.z).toBeCloseTo(-200, 4);
+
+    runtime.exitFirstPerson();
+    flushFrame(600);
+    const restored = runtimeHarness.camera;
+    if (!restored) throw new Error("Expected a restored camera snapshot");
+    expect(restored.position.distanceTo(orbitPosition)).toBeLessThan(0.01);
+    expect(restored.fov).toBeCloseTo(45, 4);
+    expect(Math.abs(restored.quaternion.dot(orbitQuaternion))).toBeGreaterThan(
+      0.9999,
+    );
+    expect(events).toEqual([
+      { active: true, wallMode: "full" },
+      { active: false, wallMode: "cutaway" },
+      { active: true, wallMode: "full" },
+      { active: false, wallMode: "cutaway" },
+    ]);
+  });
+
+  it("preserves the orbit camera when re-entering from a screen placement during the exit animation", () => {
+    const container = setupDom();
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    const orbitPosition = runtimeHarness.camera?.position.clone();
+    if (!orbitPosition) throw new Error("Expected an orbit camera snapshot");
+
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    const canvas = findById(container, "viewer-3d-canvas");
+    if (!canvas) throw new Error("Expected the 3D canvas");
+    canvas.dispatch("pointerdown", {
+      clientX: 500,
+      clientY: 300,
+      pointerId: 11,
+      button: 0,
+    });
+    canvas.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 450,
+      pointerId: 11,
+    });
+    canvas.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 450,
+      pointerId: 11,
+    });
+    flushFrame(16);
+
+    runtime.exitFirstPerson();
+    expect(runtime.enterFirstPersonAtScreen(500, 500)).toBe(true);
+    flushFrame(600);
+    expect(runtime.isFirstPerson()).toBe(true);
+    runtime.exitFirstPerson();
+    flushFrame(600);
+    const restored = runtimeHarness.camera;
+    if (!restored) throw new Error("Expected a restored camera snapshot");
+    expect(restored.position.distanceTo(orbitPosition)).toBeLessThan(0.01);
+  });
+
+  it("cancels a pending exit animation when switching storeys so the new floor keeps its own orbit view", () => {
+    const container = setupDom();
+    const events: Array<{ active: boolean; wallMode: string }> = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onFirstPersonChange: (active, wallMode) =>
+        events.push({ active, wallMode }),
+    });
+    const ground = groundStorey();
+    const wide = wideStorey();
+    runtime.setStorey(ground);
+    flushFrame(600);
+    const groundOrbitPosition = runtimeHarness.camera?.position.clone();
+    if (!groundOrbitPosition)
+      throw new Error("Expected an orbit camera snapshot");
+
+    enterAndSettle(runtime, { x: 300, z: -200 });
+    runtime.exitFirstPerson();
+    flushFrame(100);
+    runtime.setStorey(wide);
+    expect(runtime.isFirstPerson()).toBe(false);
+    flushFrame(600);
+    const wideOrbit = runtimeHarness.camera;
+    if (!wideOrbit) throw new Error("Expected a wide-floor camera snapshot");
+    expect(wideOrbit.fov).toBeCloseTo(45, 4);
+    expect(wideOrbit.position.distanceTo(groundOrbitPosition)).toBeGreaterThan(
+      300,
+    );
+    const wideOrbitPosition = wideOrbit.position.clone();
+
+    enterAndSettle(runtime, { x: 500, z: -350 });
+    runtime.exitFirstPerson();
+    flushFrame(600);
+    const restored = runtimeHarness.camera;
+    if (!restored) throw new Error("Expected a restored camera snapshot");
+    expect(restored.position.distanceTo(wideOrbitPosition)).toBeLessThan(0.05);
+    expect(restored.position.distanceTo(groundOrbitPosition)).toBeGreaterThan(
+      300,
+    );
+    expect(events.at(-1)).toEqual({ active: false, wallMode: "cutaway" });
+  });
+
+  it("switches storeys cleanly during an enter glide and restores orbit view on exit", () => {
+    const container = setupDom();
+    const events: Array<{ active: boolean; wallMode: string }> = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onFirstPersonChange: (active, wallMode) =>
+        events.push({ active, wallMode }),
+    });
+    const ground = groundStorey();
+    const wide = wideStorey();
+    runtime.setStorey(ground);
+    flushFrame(600);
+    const groundOrbitPosition = runtimeHarness.camera?.position.clone();
+    if (!groundOrbitPosition)
+      throw new Error("Expected an orbit camera snapshot");
+
+    runtime.enterFirstPerson({ x: 300, z: -200 });
+    flushFrame(100);
+    runtime.setStorey(wide);
+    expect(runtime.isFirstPerson()).toBe(true);
+    flushFrame(600);
+    const walking = runtimeHarness.camera;
+    if (!walking) throw new Error("Expected a walking camera snapshot");
+    const widePlacement = defaultPersonPosition(wide);
+    expect(walking.position.y).toBeCloseTo(168, 4);
+    expect(walking.position.x).toBeCloseTo(widePlacement.x, 4);
+    expect(walking.position.z).toBeCloseTo(widePlacement.z, 4);
+    expect(events).toEqual([{ active: true, wallMode: "full" }]);
+
+    runtime.exitFirstPerson();
+    expect(events.at(-1)).toEqual({ active: false, wallMode: "cutaway" });
+    flushFrame(600);
+    const restored = runtimeHarness.camera;
+    if (!restored) throw new Error("Expected a restored camera snapshot");
+    expect(restored.fov).toBeCloseTo(45, 4);
+    expect(restored.position.distanceTo(groundOrbitPosition)).toBeGreaterThan(
+      300,
+    );
+  });
+
+  it("exits cleanly even when exit is requested before the enter glide completes", () => {
+    const container = setupDom();
+    const events: Array<{ active: boolean; wallMode: string }> = [];
+    const runtime = createViewer3dRuntime({
+      container: container as unknown as HTMLElement,
+      onFirstPersonChange: (active, wallMode) =>
+        events.push({ active, wallMode }),
+    });
+    runtime.setStorey(groundStorey());
+    flushFrame(600);
+    const orbitPosition = runtimeHarness.camera?.position.clone();
+    if (!orbitPosition) throw new Error("Expected an orbit camera snapshot");
+
+    runtime.enterFirstPerson();
+    runtime.exitFirstPerson();
+    expect(runtime.isFirstPerson()).toBe(false);
+    flushFrame(600);
+    const restored = runtimeHarness.camera;
+    if (!restored) throw new Error("Expected a restored camera snapshot");
+    expect(restored.position.distanceTo(orbitPosition)).toBeLessThan(0.01);
+    expect(restored.fov).toBeCloseTo(45, 4);
+    expect(events).toEqual([
+      { active: true, wallMode: "full" },
+      { active: false, wallMode: "cutaway" },
+    ]);
   });
 });

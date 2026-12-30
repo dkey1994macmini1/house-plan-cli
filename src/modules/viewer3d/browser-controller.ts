@@ -532,6 +532,17 @@ export const createViewer3dRuntime = (
     target: controls.target.clone(),
   });
 
+  const abandonPendingTransition = (): void => {
+    if (!firstPersonTransition) return;
+    firstPersonTransition = null;
+    personGlide = null;
+    lookDrag = null;
+    pressedWalkKeys.clear();
+    camera.fov = cameraFovDegrees;
+    camera.updateProjectionMatrix();
+    controls.enabled = true;
+  };
+
   const applyFirstPersonPose = (): void => {
     if (!walker) return;
     const pose = walker.pose;
@@ -719,7 +730,10 @@ export const createViewer3dRuntime = (
       storey,
       point ?? defaultPersonPosition(storey),
     );
-    orbitView = captureOrbitView();
+    const exitInProgress = firstPersonTransition?.kind === "exit";
+    if (!exitInProgress || orbitView === null) {
+      orbitView = captureOrbitView();
+    }
     firstPerson = true;
     controls.enabled = false;
     orbit = null;
@@ -822,6 +836,10 @@ export const createViewer3dRuntime = (
       requestFrame();
       return;
     }
+    if (firstPersonTransition) {
+      abandonPendingTransition();
+    }
+    orbitView = null;
     cameraView.setHomeView();
     refreshWallTargets(performance.now(), true);
     requestFrame();
@@ -836,6 +854,7 @@ export const createViewer3dRuntime = (
   };
 
   const rotateQuarterTurn = (): void => {
+    if (firstPerson || firstPersonTransition) return;
     const remaining = orbit ? orbit.to - orbitAngle : 0;
     orbitAngle = 0;
     orbit = { from: 0, to: remaining - Math.PI / 2, start: performance.now() };
@@ -1002,8 +1021,12 @@ export const createViewer3dRuntime = (
       diorama.setTheme(theme);
       requestFrame();
     },
-    zoomBy: cameraView.zoomBy,
+    zoomBy(factor) {
+      if (firstPerson || firstPersonTransition) return;
+      cameraView.zoomBy(factor);
+    },
     resetView() {
+      if (firstPerson || firstPersonTransition) return;
       orbit = null;
       cameraView.resetView();
     },
