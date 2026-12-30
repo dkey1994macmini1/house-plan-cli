@@ -1597,3 +1597,161 @@ describe("house-plan vertical geometry CLI", () => {
     }
   });
 });
+
+describe("site set CLI", () => {
+  const parseJson = (text: string): Record<string, unknown> =>
+    JSON.parse(text) as Record<string, unknown>;
+
+  it("sets orientation and location transactionally and rejects invalid input", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "house-plan-site-"));
+    const planPath = join(directory, "plan.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+
+    const orientation = await runCli(
+      "site",
+      "set",
+      "--plan",
+      planPath,
+      "--expected-revision",
+      "0",
+      "--top-azimuth",
+      "SE",
+    );
+    expect(orientation).toMatchObject({ status: 0, stderr: "" });
+    const orientationEnvelope = parseJson(orientation.stdout);
+    expect(orientationEnvelope).toMatchObject({
+      ok: true,
+      type: "plan.site_updated",
+      meta: { revision: 1 },
+    });
+    expect(parseJson(await readFile(planPath, "utf8")).site).toEqual({
+      topAzimuthDeg: 135,
+    });
+
+    const location = await runCli(
+      "site",
+      "set",
+      "--plan",
+      planPath,
+      "--expected-revision",
+      "1",
+      "--lat",
+      "52.2297",
+      "--lon",
+      "21.0122",
+      "--location",
+      "Warsaw",
+      "--timezone",
+      "Europe/Warsaw",
+    );
+    expect(location).toMatchObject({ status: 0, stderr: "" });
+    expect(parseJson(await readFile(planPath, "utf8")).site).toEqual({
+      topAzimuthDeg: 135,
+      location: {
+        lat: 52.2297,
+        lon: 21.0122,
+        label: "Warsaw",
+        timezone: "Europe/Warsaw",
+      },
+    });
+
+    const invalidCases: readonly (readonly string[])[] = [
+      ["--expected-revision", "2", "--top-azimuth", "NWX"],
+      ["--expected-revision", "2", "--top-azimuth", "361"],
+      ["--expected-revision", "2", "--lat", "52"],
+      [
+        "--expected-revision",
+        "2",
+        "--lat",
+        "52",
+        "--lon",
+        "21",
+        "--timezone",
+        "Not/AZone",
+      ],
+      ["--expected-revision", "2"],
+    ];
+    for (const args of invalidCases) {
+      const result = await runCli("site", "set", "--plan", planPath, ...args);
+      expect(result.status, args.join(" ")).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(JSON.parse(result.stderr)).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
+    }
+    const stale = await runCli(
+      "site",
+      "set",
+      "--plan",
+      planPath,
+      "--expected-revision",
+      "0",
+      "--top-azimuth",
+      "0",
+    );
+    expect(stale.status).toBe(5);
+    expect(JSON.parse(stale.stderr)).toMatchObject({
+      ok: false,
+      error: { type: "revision_conflict" },
+    });
+    expect(parseJson(await readFile(planPath, "utf8")).site).toEqual({
+      topAzimuthDeg: 135,
+      location: {
+        lat: 52.2297,
+        lon: 21.0122,
+        label: "Warsaw",
+        timezone: "Europe/Warsaw",
+      },
+    });
+  });
+
+  it("accepts site operations through apply and exposes them in commands and schema", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "house-plan-site-apply-"));
+    const planPath = join(directory, "plan.json");
+    const opsPath = join(directory, "ops.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+    await writeFile(
+      opsPath,
+      JSON.stringify([
+        { kind: "site.orientation.set", topAzimuthDeg: 270 },
+        {
+          kind: "site.location.set",
+          lat: 40.7128,
+          lon: -74.006,
+          label: "New York",
+          timezone: "America/New_York",
+        },
+      ]),
+      "utf8",
+    );
+    const applied = await runCli(
+      "apply",
+      "--plan",
+      planPath,
+      "--input",
+      opsPath,
+      "--expected-revision",
+      "0",
+    );
+    expect(applied).toMatchObject({ status: 0, stderr: "" });
+    expect(parseJson(await readFile(planPath, "utf8")).site).toEqual({
+      topAzimuthDeg: 270,
+      location: {
+        lat: 40.7128,
+        lon: -74.006,
+        label: "New York",
+        timezone: "America/New_York",
+      },
+    });
+
+    const commands = await runCli("commands");
+    expect(commands.status).toBe(0);
+    expect(commands.stdout).toContain("site set --plan FILE");
+
+    const schema = await runCli("schema");
+    expect(schema.status).toBe(0);
+    expect(schema.stdout).toContain("site.orientation.set");
+    expect(schema.stdout).toContain("site.location.set");
+  });
+});

@@ -8,6 +8,7 @@ import type {
   Storey,
 } from "../plan/model.js";
 import { resolvePlan } from "../plan/resolution.js";
+import { compassDirectionFor } from "../plan/site.js";
 import {
   type DerivedFace,
   DerivedTopology,
@@ -290,13 +291,64 @@ const renderScaleBar = (
   return `<g class="scale-bar"><rect x="${x}" y="${y}" width="${half}" height="8" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}/><rect x="${x + half}" y="${y}" width="${half}" height="8" fill="${palette.background}" stroke="${palette.heading}" stroke-width="2"${themeRoleAttr(interactive, "plan-background", "heading-stroke")}/><text x="${x}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}>0</text><text x="${x + length}" y="${y - 6}" font-size="${fontSize}" text-anchor="middle" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}>${escapeXml(formatMetres(length))}</text></g>`;
 };
 
+const svgRound = (value: number): number => {
+  const rounded = Math.round(value * 100) / 100;
+  return rounded === 0 ? 0 : rounded;
+};
+
+/** Rotates a local offset by a clockwise-positive SVG angle (degrees). */
+const rotateSvgOffset = (
+  dx: number,
+  dy: number,
+  angleDeg: number,
+): Readonly<{ x: number; y: number }> => {
+  const radians = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return {
+    x: svgRound(dx * cos - dy * sin),
+    y: svgRound(dx * sin + dy * cos),
+  };
+};
+
+const formatAzimuthDeg = (degrees: number): string =>
+  Number.isInteger(degrees)
+    ? String(degrees)
+    : String(Math.round(degrees * 10) / 10);
+
+const northOrientationCaption = (
+  topAzimuthDeg: number,
+  explicit: boolean,
+): string =>
+  explicit
+    ? `Góra: ${compassDirectionFor(topAzimuthDeg)} (${formatAzimuthDeg(topAzimuthDeg)}°)`
+    : "+Y (przyjęte)";
+
 const renderNorthMarker = (
   x: number,
   y: number,
   palette: PresentationPalette,
   interactive: boolean,
-): string =>
-  `<g class="north"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 55}" stroke="${palette.heading}" stroke-width="5"${themeRoleAttr(interactive, "heading-stroke")}/><polygon points="${x},${y - 75} ${x - 12},${y - 45} ${x + 12},${y - 45}" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}/><text x="${x}" y="${y - 90}" font-size="24" font-weight="bold" text-anchor="middle" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}>N</text>${interactive ? "" : `<text x="${x}" y="${y + 24}" font-size="14" text-anchor="middle" fill="${palette.headingMuted}">+Y (przyjęte)</text>`}</g>`;
+  topAzimuthDeg = 0,
+  topAzimuthExplicit = false,
+): string => {
+  const pivotY = y - 55;
+  const angle = -topAzimuthDeg;
+  const point = (dx: number, dy: number) => {
+    const offset = rotateSvgOffset(dx, dy, angle);
+    return { x: svgRound(x + offset.x), y: svgRound(pivotY + offset.y) };
+  };
+  const shaftStart = point(0, 55);
+  const shaftEnd = point(0, 0);
+  const tip = point(0, -20);
+  const baseLeft = point(-12, 10);
+  const baseRight = point(12, 10);
+  const label = point(0, -35);
+  const caption = interactive
+    ? ""
+    : `<text x="${x}" y="${y + 24}" font-size="14" text-anchor="middle" fill="${palette.headingMuted}">${escapeXml(northOrientationCaption(topAzimuthDeg, topAzimuthExplicit))}</text>`;
+  return `<g class="north"><line x1="${shaftStart.x}" y1="${shaftStart.y}" x2="${shaftEnd.x}" y2="${shaftEnd.y}" stroke="${palette.heading}" stroke-width="5"${themeRoleAttr(interactive, "heading-stroke")}/><polygon points="${tip.x},${tip.y} ${baseLeft.x},${baseLeft.y} ${baseRight.x},${baseRight.y}" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}/><text x="${label.x}" y="${label.y}" font-size="24" font-weight="bold" text-anchor="middle" fill="${palette.heading}"${themeRoleAttr(interactive, "heading-fill")}>N</text>${caption}</g>`;
+};
 
 const renderHeader = (
   title: string,
@@ -306,6 +358,8 @@ const renderHeader = (
   areaMode: AreaMode,
   interactive = false,
   bandHeight = headerHeight,
+  topAzimuthDeg = 0,
+  topAzimuthExplicit = false,
 ): string => {
   const top = contentPaperBounds.y - headerGap - bandHeight;
   const left = contentPaperBounds.x;
@@ -332,7 +386,7 @@ const renderHeader = (
   const scaleBarY = interactive ? top + 112 : top + 270;
   const northX = left + contentPaperBounds.width - (interactive ? 96 : 40);
   const northY = interactive ? top + 150 : top + 200;
-  return `<g id="header" font-family="DejaVu Sans, sans-serif">${heading}${renderScaleBar(left + 12, scaleBarY, contentPaperBounds.width - 220, palette, interactive)}${renderNorthMarker(northX, northY, palette, interactive)}</g>`;
+  return `<g id="header" font-family="DejaVu Sans, sans-serif">${heading}${renderScaleBar(left + 12, scaleBarY, contentPaperBounds.width - 220, palette, interactive)}${renderNorthMarker(northX, northY, palette, interactive, topAzimuthDeg, topAzimuthExplicit)}</g>`;
 };
 
 const renderNotesPanel = (
@@ -481,16 +535,18 @@ export const renderPresentationSvg = (
   const headerBandHeight = interactive ? interactiveHeaderHeight : headerHeight;
   const headerOffset = headerGap + headerBandHeight;
   const height = headerOffset + contentPaper.height + notesPanel.height;
+  const topAzimuthDeg = plan.site?.topAzimuthDeg ?? 0;
+  const topAzimuthExplicit = plan.site?.topAzimuthDeg !== undefined;
   const header = renderHeader(
-    resolved.rooms.length > 0
-      ? `Rzut poziomu — ${plan.levels.find((level) => level.id === storey.levelId)?.name ?? storey.id}`
-      : `Rzut poziomu — ${plan.levels.find((level) => level.id === storey.levelId)?.name ?? storey.id}`,
+    `Rzut poziomu — ${plan.levels.find((level) => level.id === storey.levelId)?.name ?? storey.id}`,
     plan.revision,
     contentPaper,
     palette,
     areaMode,
     interactive,
     headerBandHeight,
+    topAzimuthDeg,
+    topAzimuthExplicit,
   );
   const siteSvg = renderSiteElementsLayer(
     storey.sites,

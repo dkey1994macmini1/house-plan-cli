@@ -16,7 +16,10 @@ export type {
   HorizontalPoint,
   MullionCue,
   Plan3dScene,
+  RoofShadowPanel3d,
   SceneFraming3d,
+  SiteLocation3d,
+  SiteOrientation3d,
   Storey3dScene,
   Vec3,
   WallPiece3d,
@@ -25,3 +28,16 @@ export type {
   WindowSashMotion3d,
 } from "./model.js";
 export { buildPlan3dScene } from "./scene.js";
+export type {
+  SolarDaySummary,
+  SolarDirectionVector3,
+  SolarPolarState,
+  SolarPosition,
+  SolarPositionInput,
+} from "./solar.js";
+export {
+  computeSolarDaySummary,
+  computeSolarPosition,
+  resolveTimezoneOffsetMinutes,
+  solarDirectionVector3,
+} from "./solar.js";

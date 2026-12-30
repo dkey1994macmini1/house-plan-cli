@@ -81,6 +81,7 @@ class FakeSvgElement {
   value = "";
   src = "";
   placeholder = "";
+  checked = false;
   disabled = false;
   hidden = true;
   open = false;
@@ -552,6 +553,33 @@ const runViewerScript = (
     "toggle-openings",
     "viewer-3d",
     "viewer-3d-notice",
+    "viewer-3d-compass",
+    "viewer-3d-compass-needle",
+    "sun-toggle",
+    "sun-popover",
+    "sun-close",
+    "sun-mode-studio",
+    "sun-mode-sun",
+    "sun-location",
+    "sun-date",
+    "sun-season-spring",
+    "sun-season-summer",
+    "sun-season-autumn",
+    "sun-season-winter",
+    "sun-sunrise",
+    "sun-noon",
+    "sun-sunset",
+    "sun-polar-state",
+    "sun-time",
+    "sun-time-readout",
+    "sun-play",
+    "sun-arc",
+    "sun-arc-path",
+    "sun-arc-dot",
+    "sun-day-length",
+    "sun-az-el",
+    "sun-top",
+    "sun-roof-shadow",
     "level-pill",
     "notes-toggle",
     "theme-toggle",
@@ -8256,6 +8284,10 @@ type Viewer3dStubCalls = {
   setTheme: string[];
   setWallMode: string[];
   setOpeningsClosed: boolean[];
+  setLightingMode: string[];
+  setSolarLighting: unknown[];
+  setRoofShadowEnabled: boolean[];
+  setSiteOrientation: number[];
   rotateQuarterTurn: number;
   zoomBy: number[];
   resetView: number;
@@ -8266,6 +8298,7 @@ type Viewer3dStubCalls = {
   exitFirstPerson: number;
   onZoomChange?: (zoomPercent: number) => void;
   onFirstPersonChange?: (active: boolean, wallMode: string) => void;
+  onCompassHeadingChange?: (angle: number) => void;
 };
 
 const makeViewer3dStub = (
@@ -8280,6 +8313,10 @@ const makeViewer3dStub = (
     setTheme: [],
     setWallMode: [],
     setOpeningsClosed: [],
+    setLightingMode: [],
+    setSolarLighting: [],
+    setRoofShadowEnabled: [],
+    setSiteOrientation: [],
     rotateQuarterTurn: 0,
     zoomBy: [],
     resetView: 0,
@@ -8294,11 +8331,14 @@ const makeViewer3dStub = (
       container: unknown;
       onZoomChange?: (zoomPercent: number) => void;
       onFirstPersonChange?: (active: boolean, wallMode: string) => void;
+      onCompassHeadingChange?: (angle: number) => void;
     }) {
       calls.containers.push(options.container);
       if (options.onZoomChange) calls.onZoomChange = options.onZoomChange;
       if (options.onFirstPersonChange)
         calls.onFirstPersonChange = options.onFirstPersonChange;
+      if (options.onCompassHeadingChange)
+        calls.onCompassHeadingChange = options.onCompassHeadingChange;
       return {
         setStorey(storey: unknown) {
           calls.setStorey.push(storey);
@@ -8311,6 +8351,18 @@ const makeViewer3dStub = (
         },
         setOpeningsClosed(closed: boolean) {
           calls.setOpeningsClosed.push(closed);
+        },
+        setLightingMode(mode: string) {
+          calls.setLightingMode.push(mode);
+        },
+        setSolarLighting(input: unknown) {
+          calls.setSolarLighting.push(input);
+        },
+        setRoofShadowEnabled(enabled: boolean) {
+          calls.setRoofShadowEnabled.push(enabled);
+        },
+        setSiteOrientation(degrees: number) {
+          calls.setSiteOrientation.push(degrees);
         },
         areOpeningsClosed() {
           return calls.setOpeningsClosed.at(-1) ?? false;
@@ -9191,5 +9243,271 @@ describe("3D viewer Pegman drag-and-drop ghost", () => {
     expect(html).toContain("Drag onto the 3D floor to place, or click to walk");
     expect(html).toContain("--walk-drop-accent:#b77355");
     expect(html).toContain("--walk-drop-accent:#d99570");
+  });
+});
+
+describe("3D viewer Sun panel and compass", () => {
+  const stateOf = (html: string): Record<string, unknown> => {
+    const marker = 'id="house-plan-state">';
+    const start = html.indexOf(marker);
+    const end = html.indexOf("</script>", start);
+    return JSON.parse(html.slice(start + marker.length, end)) as Record<
+      string,
+      unknown
+    >;
+  };
+
+  it("renders the Sun toolbar button, popover controls, compass badge and site metadata in offline HTML", () => {
+    const plan = {
+      ...groundPlan(),
+      site: {
+        topAzimuthDeg: 135,
+        location: {
+          lat: 52.2297,
+          lon: 21.0122,
+          label: "Warsaw",
+          timezone: "Europe/Warsaw",
+        },
+      },
+    };
+    const html = renderHtmlDocument({
+      plan,
+      sidecar: emptySidecar(plan.revision),
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    expect(html).not.toContain("innerHTML");
+    expect(html).not.toContain("https://");
+    expect(html).toContain('id="viewer-3d-compass"');
+    expect(html).toContain('id="viewer-3d-compass-needle"');
+    expect(html).toContain('id="sun-toggle"');
+    expect(html).toContain('aria-controls="sun-popover"');
+    expect(html).toMatch(/id="sun-toggle"[^>]*hidden/);
+    expect(html).toContain('id="sun-popover"');
+    expect(html).toContain('id="sun-mode-studio"');
+    expect(html).toContain('id="sun-mode-sun"');
+    expect(html).toContain('id="sun-date"');
+    for (const season of ["Spring", "Summer", "Autumn", "Winter"])
+      expect(html).toContain(`>${season}</button>`);
+    expect(html).toContain('id="sun-sunrise"');
+    expect(html).toContain('id="sun-noon"');
+    expect(html).toContain('id="sun-sunset"');
+    expect(html).toContain('id="sun-time"');
+    expect(html).toContain('id="sun-play"');
+    expect(html).toContain('id="sun-arc"');
+    expect(html).toContain('id="sun-arc-path"');
+    expect(html).toContain('id="sun-arc-dot"');
+    expect(html).toContain('id="sun-day-length"');
+    expect(html).toContain('id="sun-az-el"');
+    expect(html).toContain('id="sun-top"');
+    expect(html).toContain('id="sun-roof-shadow"');
+    expect(html).toContain("Roof shadow");
+    expect(html).toContain(".sun-popover{");
+    expect(html).toContain("backdrop-filter:blur(18px)");
+
+    const state = stateOf(html);
+    const scene3d = state.scene3d as {
+      siteOrientation: unknown;
+      siteLocation: unknown;
+    };
+    expect(scene3d.siteOrientation).toEqual({
+      topAzimuthDeg: 135,
+      isExplicit: true,
+    });
+    expect(scene3d.siteLocation).toEqual({
+      lat: 52.2297,
+      lon: 21.0122,
+      label: "Warsaw",
+      timezone: "Europe/Warsaw",
+      isDefault: false,
+    });
+
+    const defaultHtml = renderHtmlDocument({
+      plan: groundPlan(),
+      sidecar: emptySidecar(groundPlan().revision),
+      style: "presentation",
+      served: false,
+      assetsBase: "./",
+    });
+    const defaultScene3d = (
+      stateOf(defaultHtml) as {
+        scene3d: { siteOrientation: unknown; siteLocation: unknown };
+      }
+    ).scene3d;
+    expect(defaultScene3d.siteOrientation).toEqual({
+      topAzimuthDeg: 0,
+      isExplicit: false,
+    });
+    expect(defaultScene3d.siteLocation).toEqual({
+      lat: 52,
+      lon: 19.5,
+      label: null,
+      timezone: "Europe/Warsaw",
+      isDefault: true,
+    });
+  });
+
+  it("drives Studio/Sun lighting, location/date/season/time controls, play animation and Roof shadow from the popover", () => {
+    const plan: HousePlan = {
+      ...groundPlan(),
+      site: {
+        topAzimuthDeg: 135,
+        location: {
+          lat: 52.2297,
+          lon: 21.0122,
+          label: "Warsaw",
+          timezone: "Europe/Warsaw",
+        },
+      },
+    };
+    const stub = makeViewer3dStub();
+    const scheduled: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      schedule: (callback) => {
+        scheduled.push(callback);
+      },
+    });
+    const { getElement } = browser;
+    const sunToggle = getElement("sun-toggle");
+    const sunPopover = getElement("sun-popover");
+    expect(sunToggle.hidden).toBe(true);
+    expect(sunPopover.hidden).toBe(true);
+
+    getElement("view-3d").dispatch("click");
+    expect(sunToggle.hidden).toBe(false);
+    expect(stub.calls.setSiteOrientation).toContain(135);
+    expect(stub.calls.setLightingMode).toEqual(["studio"]);
+    expect(stub.calls.setRoofShadowEnabled).toEqual([false]);
+
+    stub.calls.onCompassHeadingChange?.(315);
+    expect(String(getElement("viewer-3d-compass-needle").style.transform)).toBe(
+      "rotate(315deg)",
+    );
+
+    sunToggle.dispatch("click");
+    expect(sunPopover.hidden).toBe(false);
+    expect(sunToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(getElement("sun-location").textContent).toBe(
+      "Warsaw · 52.2°N 21.0°E",
+    );
+    expect(getElement("sun-top").textContent).toBe("Top: SE (135°)");
+    expect(getElement("sun-mode-studio").classList.contains("active")).toBe(
+      true,
+    );
+    expect(getElement("sun-roof-shadow").checked).toBe(false);
+    expect(getElement("sun-roof-shadow").disabled).toBe(true);
+    expect(getElement("sun-time").value).toBe("720");
+    expect(getElement("sun-time-readout").textContent).toBe("12:00");
+
+    const dateInput = getElement("sun-date");
+    dateInput.value = "2025-06-21";
+    dateInput.dispatch("change");
+    expect(getElement("sun-season-summer").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(getElement("sun-day-length").textContent).toMatch(/^Day 16h /);
+    expect(getElement("sun-sunrise").textContent).not.toBe("--:--");
+    expect(getElement("sun-noon").textContent).not.toBe("--:--");
+    expect(getElement("sun-sunset").textContent).not.toBe("--:--");
+    const summerArc = getElement("sun-arc-path").getAttribute("d");
+    expect(summerArc).toContain("Q");
+    expect(
+      Number(getElement("sun-arc-dot").getAttribute("cx")),
+    ).toBeGreaterThan(0);
+
+    getElement("sun-season-winter").dispatch("click");
+    expect(dateInput.value).toBe("2025-12-21");
+    expect(getElement("sun-season-winter").classList.contains("active")).toBe(
+      true,
+    );
+    expect(getElement("sun-season-summer").classList.contains("active")).toBe(
+      false,
+    );
+    expect(getElement("sun-day-length").textContent).toMatch(/^Day 7h /);
+
+    getElement("sun-mode-sun").dispatch("click");
+    expect(stub.calls.setLightingMode.at(-1)).toBe("sun");
+    expect(stub.calls.setRoofShadowEnabled.at(-1)).toBe(true);
+    expect(getElement("sun-roof-shadow").checked).toBe(true);
+    expect(getElement("sun-roof-shadow").disabled).toBe(false);
+    expect(getElement("sun-mode-sun").classList.contains("active")).toBe(true);
+    const winterLighting = stub.calls.setSolarLighting.at(-1) as {
+      sunDirection: { x: number; y: number; z: number };
+      elevationDeg: number;
+    };
+    expect(winterLighting.elevationDeg).toBeGreaterThan(10);
+    expect(winterLighting.elevationDeg).toBeLessThan(20);
+    expect(winterLighting.sunDirection.y).toBeGreaterThan(0);
+
+    dateInput.value = "2025-06-21";
+    dateInput.dispatch("change");
+    const summerLighting = stub.calls.setSolarLighting.at(-1) as {
+      sunDirection: { x: number; y: number; z: number };
+      elevationDeg: number;
+    };
+    expect(summerLighting.elevationDeg).toBeGreaterThan(55);
+    expect(
+      Math.hypot(
+        summerLighting.sunDirection.x,
+        summerLighting.sunDirection.y,
+        summerLighting.sunDirection.z,
+      ),
+    ).toBeCloseTo(1, 6);
+
+    const slider = getElement("sun-time");
+    slider.value = "735";
+    slider.dispatch("input");
+    expect(getElement("sun-time-readout").textContent).toBe("12:15");
+    expect(getElement("sun-az-el").textContent).toMatch(/^Az \d+° · Alt \d+°$/);
+
+    getElement("sun-roof-shadow").checked = false;
+    getElement("sun-roof-shadow").dispatch("change");
+    expect(stub.calls.setRoofShadowEnabled.at(-1)).toBe(false);
+
+    const timeBefore = getElement("sun-time-readout").textContent;
+    getElement("sun-play").dispatch("click");
+    expect(getElement("sun-play").textContent).toBe("⏸");
+    expect(scheduled.length).toBeGreaterThan(0);
+    scheduled.shift()?.();
+    expect(getElement("sun-time-readout").textContent).not.toBe(timeBefore);
+    expect(scheduled.length).toBeGreaterThan(0);
+    getElement("sun-play").dispatch("click");
+    expect(getElement("sun-play").textContent).toBe("▶");
+    const pendingCount = scheduled.length;
+    const pending = scheduled.shift();
+    pending?.();
+    expect(scheduled.length).toBe(Math.max(0, pendingCount - 1));
+
+    getElement("sun-mode-studio").dispatch("click");
+    expect(stub.calls.setLightingMode.at(-1)).toBe("studio");
+    expect(stub.calls.setRoofShadowEnabled.at(-1)).toBe(false);
+    expect(getElement("sun-roof-shadow").checked).toBe(false);
+    expect(getElement("sun-roof-shadow").disabled).toBe(true);
+
+    getElement("sun-mode-sun").dispatch("click");
+    getElement("sun-play").dispatch("click");
+    expect(getElement("sun-play").textContent).toBe("⏸");
+    getElement("view-2d").dispatch("click");
+    expect(sunPopover.hidden).toBe(true);
+    expect(sunToggle.hidden).toBe(true);
+    expect(getElement("sun-play").textContent).toBe("▶");
+  });
+
+  it("shows the default Central Poland location when the plan has no site location", () => {
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan: groundPlan(),
+      viewer3dFactory: stub.factory,
+    });
+    browser.getElement("view-3d").dispatch("click");
+    browser.getElement("sun-toggle").dispatch("click");
+    expect(browser.getElement("sun-location").textContent).toBe(
+      "Default · 52.0°N 19.5°E (set via CLI)",
+    );
+    expect(browser.getElement("sun-top").textContent).toBe("Top: N (0°)");
+    expect(stub.calls.setSiteOrientation).toContain(0);
   });
 });

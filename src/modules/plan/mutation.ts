@@ -296,6 +296,35 @@ const removeResource = (
   });
 };
 
+const setSiteOrientation = (
+  plan: HousePlan,
+  operation: Extract<Operation, { readonly kind: "site.orientation.set" }>,
+): HousePlan => ({
+  ...plan,
+  site: {
+    ...plan.site,
+    topAzimuthDeg: operation.topAzimuthDeg,
+  },
+});
+
+const setSiteLocation = (
+  plan: HousePlan,
+  operation: Extract<Operation, { readonly kind: "site.location.set" }>,
+): HousePlan => ({
+  ...plan,
+  site: {
+    ...plan.site,
+    location: {
+      lat: operation.lat,
+      lon: operation.lon,
+      ...(operation.label !== undefined ? { label: operation.label } : {}),
+      ...(operation.timezone !== undefined
+        ? { timezone: operation.timezone }
+        : {}),
+    },
+  },
+});
+
 const applyOne = (
   plan: HousePlan,
   operation: Operation,
@@ -304,18 +333,22 @@ const applyOne = (
     ? upsertLevel(plan, operation)
     : operation.kind === "level.remove"
       ? removeLevel(plan, operation)
-      : operation.kind.endsWith(".remove")
-        ? removeResource(
-            plan,
-            operation as Extract<
-              Operation,
-              { readonly level: string; readonly name: string }
-            >,
-          )
-        : upsertResource(
-            plan,
-            operation as Extract<Operation, { readonly entity: unknown }>,
-          );
+      : operation.kind === "site.orientation.set"
+        ? setSiteOrientation(plan, operation)
+        : operation.kind === "site.location.set"
+          ? setSiteLocation(plan, operation)
+          : operation.kind.endsWith(".remove")
+            ? removeResource(
+                plan,
+                operation as Extract<
+                  Operation,
+                  { readonly level: string; readonly name: string }
+                >,
+              )
+            : upsertResource(
+                plan,
+                operation as Extract<Operation, { readonly entity: unknown }>,
+              );
 
 export const apply = (
   plan: HousePlan,

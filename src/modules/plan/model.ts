@@ -97,11 +97,22 @@ export type Storey = Readonly<{
 }>;
 export type Level = Named &
   Readonly<{ elevationCm: number; order: number; wallHeightCm?: number }>;
+export type SiteLocation = Readonly<{
+  lat: number;
+  lon: number;
+  label?: string;
+  timezone?: string;
+}>;
+export type PlanSite = Readonly<{
+  topAzimuthDeg?: number;
+  location?: SiteLocation;
+}>;
 export type HousePlan = Readonly<{
   schemaVersion: 1;
   revision: number;
   levels: readonly Level[];
   storeys: readonly Storey[];
+  site?: PlanSite;
 }>;
 export type ResolvedRoom = Room &
   Readonly<{

@@ -25,6 +25,7 @@ export type {
   ObjectBox,
   Opening,
   Operation,
+  PlanSite,
   Point,
   ResolvedPlan,
   ResolvedRoom,
@@ -32,6 +33,7 @@ export type {
   Room,
   SiteDirection,
   SiteElement,
+  SiteLocation,
   SiteVariant,
   Stair,
   Storey,
@@ -48,6 +50,16 @@ export {
   OperationSchema,
   validateOpeningVariants,
 } from "./schema.js";
+export {
+  type CardinalDirection,
+  cardinalDirections,
+  compassDirectionFor,
+  defaultSiteLocation,
+  defaultSiteTopAzimuthDeg,
+  isValidIanaTimezone,
+  normalizeTopAzimuthDeg,
+  parseTopAzimuthInput,
+} from "./site.js";
 export type { ConnectingStairRun } from "./stair-runs.js";
 export { connectingStairRuns } from "./stair-runs.js";
 export type {

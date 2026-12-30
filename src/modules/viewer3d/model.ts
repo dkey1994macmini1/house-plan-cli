@@ -176,6 +176,27 @@ export type CutawayState = Readonly<{
   stubHeightCm: number;
 }>;
 
+export type RoofShadowPanel3d = Readonly<{
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  y: number;
+}>;
+
+export type SiteOrientation3d = Readonly<{
+  topAzimuthDeg: number;
+  isExplicit: boolean;
+}>;
+
+export type SiteLocation3d = Readonly<{
+  lat: number;
+  lon: number;
+  label: string | null;
+  timezone: string;
+  isDefault: boolean;
+}>;
+
 export type Storey3dScene = Readonly<{
   storeyId: string;
   levelId: string;
@@ -191,11 +212,14 @@ export type Storey3dScene = Readonly<{
   hasVoids: boolean;
   exteriorSegments: readonly ExteriorWallSegment3d[];
   framing: SceneFraming3d;
+  roofShadow: readonly RoofShadowPanel3d[];
   hasGeometry: boolean;
   emptyNotice: string | null;
 }>;
 
 export type Plan3dScene = Readonly<{
   units: "cm";
+  siteOrientation: SiteOrientation3d;
+  siteLocation: SiteLocation3d;
   storeys: readonly Storey3dScene[];
 }>;

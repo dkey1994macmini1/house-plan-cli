@@ -13,6 +13,7 @@ import type {
   Wall,
 } from "./model.js";
 import { failure } from "./result.js";
+import { normalizeTopAzimuthDeg } from "./site.js";
 import { validate } from "./validation.js";
 
 export type TransformMode =
@@ -329,6 +330,31 @@ const transformStorey = (storey: Storey, options: TransformOptions): Storey => {
   };
 };
 
+const topAzimuthDeltaByMode: Readonly<Record<TransformMode, number>> = {
+  translate: 0,
+  "reflect-x": 0,
+  "reflect-y": 180,
+  "reflect-diagonal": -90,
+  "rotate-90": -90,
+  "rotate-180": 180,
+  "rotate-270": 90,
+};
+
+const transformTopAzimuthDeg = (degrees: number, mode: TransformMode): number =>
+  normalizeTopAzimuthDeg(degrees + topAzimuthDeltaByMode[mode]);
+
+const transformPlanSite = (
+  plan: HousePlan,
+  mode: TransformMode,
+): HousePlan["site"] => {
+  const site = plan.site;
+  if (site?.topAzimuthDeg === undefined) return site;
+  return {
+    ...site,
+    topAzimuthDeg: transformTopAzimuthDeg(site.topAzimuthDeg, mode),
+  };
+};
+
 export const transformPlan = (
   plan: HousePlan,
   expectedRevision: number,
@@ -340,9 +366,11 @@ export const transformPlan = (
       `Expected revision ${expectedRevision}; plan is ${plan.revision}`,
       "Read the plan and retry with its current revision.",
     );
+  const site = transformPlanSite(plan, options.mode);
   const candidate: HousePlan = {
     ...plan,
     revision: plan.revision + 1,
+    ...(site !== undefined ? { site } : {}),
     storeys: plan.storeys.map((storey) => transformStorey(storey, options)),
   };
   const diagnostics = validate(candidate);

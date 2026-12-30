@@ -1,5 +1,7 @@
 import {
   defaultPreviewWallHeightCm,
+  defaultSiteLocation,
+  defaultSiteTopAzimuthDeg,
   type ResolvedPlan,
   type ResolvedStorey,
 } from "../plan/index.js";
@@ -11,7 +13,12 @@ import {
 } from "./diorama-content.js";
 import { deriveExteriorSegments } from "./exterior.js";
 import { deriveFloorRectangles } from "./floors.js";
-import type { Plan3dScene, SceneFraming3d, Storey3dScene } from "./model.js";
+import type {
+  Plan3dScene,
+  RoofShadowPanel3d,
+  SceneFraming3d,
+  Storey3dScene,
+} from "./model.js";
 import { deriveDoors, deriveWindows } from "./openings.js";
 import { deriveSolidWallPieces } from "./walls.js";
 
@@ -128,6 +135,22 @@ const buildStorey3dScene = (
     objects,
     stairs,
   );
+  const roofShadow: readonly RoofShadowPanel3d[] = [
+    ...floors.map((floor) => ({
+      x: floor.x,
+      z: floor.z,
+      width: floor.width,
+      depth: floor.depth,
+      y: framing.max.y,
+    })),
+    ...wallPieces.map((piece) => ({
+      x: piece.bounds.min.x,
+      z: piece.bounds.min.z,
+      width: piece.bounds.max.x - piece.bounds.min.x,
+      depth: piece.bounds.max.z - piece.bounds.min.z,
+      y: framing.max.y,
+    })),
+  ].filter((panel) => panel.width > 0 && panel.depth > 0);
   const hasGeometry =
     wallPieces.length > 0 ||
     doors.length > 0 ||
@@ -150,6 +173,7 @@ const buildStorey3dScene = (
     hasVoids: storey.voids.length > 0,
     exteriorSegments,
     framing,
+    roofShadow,
     hasGeometry,
     emptyNotice: hasGeometry
       ? null
@@ -157,8 +181,26 @@ const buildStorey3dScene = (
   };
 };
 
+const siteOrientation3dFor = (plan: ResolvedPlan) => ({
+  topAzimuthDeg: plan.site?.topAzimuthDeg ?? defaultSiteTopAzimuthDeg,
+  isExplicit: plan.site?.topAzimuthDeg !== undefined,
+});
+
+const siteLocation3dFor = (plan: ResolvedPlan) => {
+  const location = plan.site?.location;
+  return {
+    lat: location?.lat ?? defaultSiteLocation.lat,
+    lon: location?.lon ?? defaultSiteLocation.lon,
+    label: location?.label ?? null,
+    timezone: location?.timezone ?? defaultSiteLocation.timezone,
+    isDefault: location === undefined,
+  };
+};
+
 export const buildPlan3dScene = (resolvedPlan: ResolvedPlan): Plan3dScene => ({
   units: "cm",
+  siteOrientation: siteOrientation3dFor(resolvedPlan),
+  siteLocation: siteLocation3dFor(resolvedPlan),
   storeys: resolvedPlan.storeys.map((storey) =>
     buildStorey3dScene(resolvedPlan, storey),
   ),
