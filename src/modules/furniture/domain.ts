@@ -21,11 +21,14 @@ export class FurnitureError extends Data.TaggedError("FurnitureError")<{
   readonly cause?: unknown;
 }> {}
 
-const invalidCatalog = (message: string) =>
+const invalidCatalog = (
+  message: string,
+  hint = "Check preset definitions and available IDs with house-plan furniture list.",
+) =>
   new FurnitureError({
     type: "invalid_input",
     message,
-    hint: "Check preset definitions and available IDs with house-plan furniture list.",
+    hint,
   });
 
 const presetFields = [
@@ -101,10 +104,20 @@ class PresetInheritance {
     const width = definition.width ?? parent?.width;
     const depth = definition.depth ?? parent?.depth;
     const height = definition.height ?? parent?.height;
-    if (width === undefined || depth === undefined || height === undefined)
+    if (width === undefined || depth === undefined || height === undefined) {
+      const standaloneMissingHeight =
+        definition.extends === undefined && height === undefined;
+      if (standaloneMissingHeight)
+        return Either.left(
+          invalidCatalog(
+            `Preset '${id}' requires width, depth and height`,
+            `Add a positive, 0.1 cm grid-aligned height (cm) to preset '${id}' in furniture.json, then retry.`,
+          ),
+        );
       return Either.left(
         invalidCatalog(`Preset '${id}' requires width, depth and height`),
       );
+    }
 
     const kind = definition.kind ?? parent?.kind;
     const clearance = definition.clearance ?? parent?.clearance;

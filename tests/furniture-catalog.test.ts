@@ -268,6 +268,18 @@ describe("furniture preset inheritance", () => {
     expect(catalog._tag).toBe("Left");
     if (Either.isLeft(catalog)) expect(catalog.left.message).toContain(message);
   });
+
+  it("points standalone custom presets missing height to the catalog file", () => {
+    const catalog = FurnitureCatalog.decode({
+      schemaVersion: 1,
+      presets: [{ id: "legacy", label: "Legacy", width: 80, depth: 60 }],
+    });
+    expect(catalog._tag).toBe("Left");
+    if (Either.isLeft(catalog)) {
+      expect(catalog.left.hint).toContain("height");
+      expect(catalog.left.hint).toContain("furniture.json");
+    }
+  });
 });
 
 describe("furniture catalog store", () => {

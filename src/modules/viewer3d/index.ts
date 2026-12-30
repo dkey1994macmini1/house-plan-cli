@@ -3,12 +3,7 @@ export {
   evaluateExteriorCutaway,
   exteriorCutawayStubHeightCm,
 } from "./cutaway.js";
-export {
-  defaultFurnitureHeightCm,
-  type FurnitureFinish,
-  type FurniturePartSpec,
-  furnitureParts,
-} from "./furniture.js";
+export { furnitureParts } from "./furniture.js";
 export type {
   AxisAlignedBox3d,
   CutawayState,

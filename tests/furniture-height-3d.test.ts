@@ -10,9 +10,9 @@ import {
 import { builtInPresets } from "../src/modules/furniture/built-ins.js";
 import type { HousePlan, Operation } from "../src/modules/plan/index.js";
 import { surveyPlan } from "../src/modules/plan/index.js";
+import { defaultFurnitureHeightCm } from "../src/modules/viewer3d/furniture.js";
 import {
   buildPlan3dScene,
-  defaultFurnitureHeightCm,
   furnitureParts,
 } from "../src/modules/viewer3d/index.js";
 
@@ -288,7 +288,57 @@ describe("kind and height based 3D furniture rendering", () => {
         expect(Number.isFinite(part.bottom), preset.id).toBe(true);
         expect(Number.isFinite(part.z), preset.id).toBe(true);
       }
-      expect(topOf(parts), preset.id).toBeLessThanOrEqual(preset.height + 1e-6);
+      expect(topOf(parts), preset.id).toBeCloseTo(preset.height, 4);
     }
+  });
+
+  it("renders L-shaped corner seating and table-plus-seating dining sets distinct from straight counterparts", () => {
+    const dimensions = {
+      x: 0,
+      z: 0,
+      width: 200,
+      depth: 160,
+      height: 88,
+      rotation: 0,
+    };
+    const partsFor = (kind: string) =>
+      furnitureParts({ name: kind, label: kind, kind, ...dimensions });
+    const withinFootprint = (parts: ReturnType<typeof furnitureParts>) => {
+      for (const part of parts) {
+        expect(Math.abs(part.x) + part.width / 2).toBeLessThanOrEqual(
+          dimensions.width / 2 + 1e-6,
+        );
+        expect(Math.abs(part.z) + part.depth / 2).toBeLessThanOrEqual(
+          dimensions.depth / 2 + 1e-6,
+        );
+      }
+    };
+
+    const sofa = partsFor("sofa");
+    const corner = partsFor("sofa_corner");
+    expect(corner).not.toEqual(sofa);
+    expect(corner.some((part) => part.z > 0 && part.x > 0)).toBe(true);
+    expect(
+      corner.some(
+        (part) => part.finish === "upholstery" && part.z > 0 && part.x > 0,
+      ),
+    ).toBe(true);
+    expect(topOf(corner)).toBeCloseTo(dimensions.height, 4);
+    withinFootprint(corner);
+
+    const table = partsFor("dining_table");
+    const set = partsFor("dining_set");
+    expect(set).not.toEqual(table);
+    expect(set.length).toBeGreaterThan(table.length);
+    expect(set.some((part) => part.finish === "upholstery")).toBe(true);
+    expect(table.some((part) => part.finish === "upholstery")).toBe(false);
+    expect(
+      set.some(
+        (part) =>
+          part.width >= dimensions.width && part.depth >= dimensions.depth,
+      ),
+    ).toBe(false);
+    expect(topOf(set)).toBeCloseTo(dimensions.height, 4);
+    withinFootprint(set);
   });
 });

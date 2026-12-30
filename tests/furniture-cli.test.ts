@@ -71,6 +71,7 @@ describe("furniture CLI", () => {
     const help = await run("furniture", "add", "--help");
     expect(help.stdout).toContain("--extends");
     expect(help.stdout).toContain("--height");
+    expect(help.stdout).toContain("--label");
     expect(help.stdout).toContain("Examples");
     expect(await readdir(directory)).toEqual([]);
   });
@@ -128,6 +129,16 @@ describe("furniture CLI", () => {
       await add("--id", "standalone", "--width", "60", "--depth", "40"),
       await add(
         "--id",
+        "missing-label",
+        "--width",
+        "60",
+        "--depth",
+        "40",
+        "--height",
+        "80",
+      ),
+      await add(
+        "--id",
         "bad-height",
         "--width",
         "60",
@@ -152,6 +163,8 @@ describe("furniture CLI", () => {
       await add(
         "--id",
         "standalone",
+        "--label",
+        "Standalone unit",
         "--width",
         "60",
         "--depth",
@@ -170,7 +183,7 @@ describe("furniture CLI", () => {
     );
     expect(JSON.parse(standalone.stdout).data).toMatchObject({
       id: "standalone",
-      label: "standalone",
+      label: "Standalone unit",
       width: 60,
       depth: 40,
       height: 80,

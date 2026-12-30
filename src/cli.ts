@@ -2982,6 +2982,25 @@ const furnitureAddCommand = Command.make(
     depth,
     height,
   }) {
+    if (Option.isNone(parent)) {
+      const missing = [
+        Option.isNone(label) ? "--label" : undefined,
+        Option.isNone(width) ? "--width" : undefined,
+        Option.isNone(depth) ? "--depth" : undefined,
+        Option.isNone(height) ? "--height" : undefined,
+      ].filter((flag): flag is string => flag !== undefined);
+      if (missing.length > 0) {
+        yield* fail(
+          new CommandError({
+            type: "invalid_input",
+            message: `Standalone preset '${id}' requires ${missing.join(", ")}`,
+            hint: "Supply --label, --width, --depth and --height in centimetres, or inherit omitted fields with --extends.",
+            exit: 2,
+          }),
+        );
+        return;
+      }
+    }
     const updated = yield* furnitureEffect(() =>
       updateFurnitureCatalog(Option.getOrUndefined(catalog), (current) =>
         current.add({
@@ -3003,7 +3022,7 @@ const furnitureAddCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Add a custom preset. Supply width, depth and height in centimetres or inherit them with --extends.\n\nExamples:\n  house-plan furniture add --id guest-sofa --extends sofa --width 190.5 --height 88 --catalog furniture.json",
+    'Add a custom preset. A standalone preset (without --extends) requires --label, --width, --depth and --height in centimetres; with --extends omitted fields inherit from the parent.\n\nExamples:\n  house-plan furniture add --id guest-sofa --extends sofa --width 190.5 --height 88 --catalog furniture.json\n  house-plan furniture add --id storage-box --label "Storage box" --width 60 --depth 40 --height 40 --catalog furniture.json',
   ),
 );
 
