@@ -7,6 +7,7 @@ import { join } from "node:path";
 import * as Either from "effect/Either";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  applyProposalOnDisk,
   type CommentEvent,
   type CommentSidecar,
   clearWebhook,
@@ -438,6 +439,121 @@ describe("loopback comments serve", () => {
       };
       expect(after.data.planRevision).toBe(plan.revision + 1);
       expect(paths.sidecarPath).toContain(".comments.json");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("serves GET /api/plan with rendered levels and 3D scene data that refresh after an external apply-proposal", async () => {
+    const { plan, paths, server } = await setup();
+    try {
+      const levelId = plan.levels[0]?.id ?? "";
+      const readPlanView = async () => {
+        const response = await send(server.port, "/api/plan");
+        expect(response.status).toBe(200);
+        expect(String(response.headers["content-type"])).toContain(
+          "application/json",
+        );
+        expect(String(response.headers["cache-control"])).toContain("no-store");
+        return JSON.parse(response.body) as {
+          ok: boolean;
+          type: string;
+          data: {
+            planRevision: number;
+            levels: Array<{
+              id: string;
+              name: string;
+              order: number;
+              svg: string;
+            }>;
+            entities: Record<string, unknown[]>;
+            scene3d: {
+              units: string;
+              storeys: Array<Record<string, unknown>>;
+            };
+          };
+        };
+      };
+
+      const before = await readPlanView();
+      expect(before.ok).toBe(true);
+      expect(before.type).toBe("plan.view");
+      expect(before.data.planRevision).toBe(plan.revision);
+      expect(before.data.levels).toHaveLength(1);
+      expect(before.data.levels[0]?.id).toBe(levelId);
+      expect(before.data.levels[0]?.name).toBe("ground");
+      expect(before.data.levels[0]?.svg).toContain('<svg class="plan-svg"');
+      expect(before.data.levels[0]?.svg).toContain('viewBox="');
+      expect(before.data.entities[levelId]?.length).toBeGreaterThan(0);
+      expect(before.data.scene3d.storeys.map((s) => s.levelId)).toEqual([
+        levelId,
+      ]);
+
+      const created = await createCommentOnDisk(paths, {
+        target: {
+          kind: "area",
+          levelId,
+          boundsCm: { x: 100, y: 100, width: 300, height: 200 },
+        },
+        text: "Enlarge sofa",
+      });
+      const proposed = await proposeCommentOnDisk(paths, {
+        threadId: created.thread.id,
+        rawOperations: [
+          {
+            kind: "object.upsert",
+            level: "ground",
+            entity: {
+              name: "sofa",
+              label: "Sofa v2",
+              center: { x: 300, y: 180 },
+              width: 260,
+              depth: 90,
+              rotation: 0,
+            },
+          },
+        ],
+        expectedRevision: plan.revision,
+        message: "Sofa v2",
+      });
+      const approveBody = JSON.stringify({
+        action: "approve",
+        threadId: created.thread.id,
+        proposalId: proposed.proposal.id,
+        baseRevision: plan.revision,
+      });
+      const approved = await send(server.port, "/api/comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: approveBody,
+      });
+      expect(approved.status).toBe(200);
+      const afterApprove = await readPlanView();
+      expect(afterApprove.data.planRevision).toBe(plan.revision);
+
+      const applied = await applyProposalOnDisk(paths, {
+        threadId: created.thread.id,
+        proposalId: proposed.proposal.id,
+        expectedRevision: plan.revision,
+      });
+      expect(applied.planRevision).toBe(plan.revision + 1);
+
+      const commentsState = JSON.parse(
+        (await send(server.port, "/api/comments")).body,
+      ) as { data: { planRevision: number } };
+      expect(commentsState.data.planRevision).toBe(plan.revision + 1);
+
+      const afterApply = await readPlanView();
+      expect(afterApply.data.planRevision).toBe(plan.revision + 1);
+      expect(afterApply.data.levels[0]?.svg).not.toBe(
+        before.data.levels[0]?.svg,
+      );
+      expect(JSON.stringify(afterApply.data.scene3d)).not.toBe(
+        JSON.stringify(before.data.scene3d),
+      );
+      expect(JSON.stringify(afterApply.data.levels[0]?.svg)).toContain(
+        "Sofa v2",
+      );
     } finally {
       await server.close();
     }

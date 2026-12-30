@@ -19,11 +19,14 @@ export {
   type ThreadStatusInput,
 } from "./domain.js";
 export {
+  type PlanLevelViewUpdate,
+  type PlanViewUpdate,
   type RenderHtmlFileInput,
   type RenderHtmlInput,
   type RenderHtmlResult,
   renderHtmlDocument,
   renderHtmlToFile,
+  renderPlanViewUpdate,
 } from "./html-viewer.js";
 export {
   type CommentAuthor,

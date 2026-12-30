@@ -103,6 +103,9 @@ class FakeSvgElement {
   queryResult: FakeSvgElement | null = null;
   popoverOpen = false;
   constructor(readonly tagName: string) {}
+  get localName(): string {
+    return this.tagName;
+  }
   get id(): string {
     return this.getAttribute("id") ?? "";
   }
@@ -159,6 +162,14 @@ class FakeSvgElement {
     bucket.push(listener);
     this.listeners.set(type, bucket);
   }
+  removeEventListener(type: string, listener: ViewerListener) {
+    const bucket = this.listeners.get(type);
+    if (!bucket) return;
+    this.listeners.set(
+      type,
+      bucket.filter((entry) => entry !== listener),
+    );
+  }
   appendChild(child: FakeSvgElement) {
     this.children.push(child);
     child.parentNode = this;
@@ -167,7 +178,17 @@ class FakeSvgElement {
   removeChild(child: FakeSvgElement) {
     const index = this.children.indexOf(child);
     if (index >= 0) this.children.splice(index, 1);
+    if (child.parentNode === this) child.parentNode = null;
     return child;
+  }
+  replaceChild(next: FakeSvgElement, previous: FakeSvgElement) {
+    const index = this.children.indexOf(previous);
+    if (index >= 0) {
+      this.children[index] = next;
+      next.parentNode = this;
+      if (previous.parentNode === this) previous.parentNode = null;
+    }
+    return previous;
   }
   dispatch(type: string, event: Record<string, unknown> = {}) {
     for (const listener of this.listeners.get(type) ?? []) {
@@ -181,7 +202,13 @@ class FakeSvgElement {
     return this.containsResult || node === this;
   }
   querySelector(selector: string) {
-    return selector === "svg.plan-svg" ? this.queryResult : null;
+    if (selector !== "svg.plan-svg") return null;
+    const child = this.children.find(
+      (candidate) =>
+        candidate.tagName === "svg" &&
+        candidate.className.split(/\s+/).includes("plan-svg"),
+    );
+    return child ?? this.queryResult;
   }
   getBoundingClientRect() {
     return { left: 0, top: 0, bottom: 500, width: 700, height: 500 };
@@ -302,6 +329,67 @@ class FakeSvgElement {
   select() {}
   click() {
     this.dispatch("click");
+  }
+}
+
+const decodeXmlEntities = (value: string): string =>
+  value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+
+class FakeXmlDocument {
+  documentElement: FakeSvgElement | null = null;
+  getElementsByTagName(_tag: string): FakeSvgElement[] {
+    return [];
+  }
+}
+
+class FakeDomParser {
+  parseFromString(markup: string, _type: string): FakeXmlDocument {
+    const doc = new FakeXmlDocument();
+    const stack: FakeSvgElement[] = [];
+    const tokens = /<[^>]+>|[^<]+/g;
+    const source = String(markup);
+    for (;;) {
+      const match = tokens.exec(source);
+      if (match === null) break;
+      const raw = match[0];
+      if (raw.startsWith("<?") || raw.startsWith("<!")) continue;
+      if (raw.startsWith("</")) {
+        stack.pop();
+        continue;
+      }
+      if (raw.startsWith("<")) {
+        const selfClosing = /\/>\s*$/.test(raw);
+        const inner = raw.slice(1, selfClosing ? -2 : -1).trim();
+        const boundary = inner.search(/\s/);
+        const tag = (boundary < 0 ? inner : inner.slice(0, boundary)).trim();
+        const attributes = boundary < 0 ? "" : inner.slice(boundary + 1);
+        const element = new FakeSvgElement(tag);
+        const attributePattern =
+          /([:A-Za-z_][\w:.-]*)\s*=\s*("[^"]*"|'[^']*')/g;
+        for (;;) {
+          const attribute = attributePattern.exec(attributes);
+          if (attribute === null) break;
+          const quoted = attribute[2] ?? "";
+          element.setAttribute(
+            attribute[1] ?? "",
+            decodeXmlEntities(quoted.slice(1, -1)),
+          );
+        }
+        const parent = stack[stack.length - 1];
+        if (parent) parent.appendChild(element);
+        else if (!doc.documentElement) doc.documentElement = element;
+        if (!selfClosing) stack.push(element);
+        continue;
+      }
+      const current = stack[stack.length - 1];
+      if (current) current.textContent = current.textContent + raw;
+    }
+    return doc;
   }
 }
 
@@ -622,6 +710,8 @@ const runViewerScript = (
     },
     execCommand: () => true,
     addEventListener: documentEvents.addEventListener.bind(documentEvents),
+    removeEventListener:
+      documentEvents.removeEventListener.bind(documentEvents),
   };
   const mediaListeners = new Map<
     string,
@@ -740,6 +830,7 @@ const runViewerScript = (
     fetch: options.fetch,
     navigator: { clipboard: { writeText: options.copyPrompt } },
     HousePlanViewer3d: options.viewer3dFactory,
+    DOMParser: FakeDomParser,
   });
   function getElement(id: string): FakeSvgElement {
     const element = elements.get(id);
@@ -4143,19 +4234,43 @@ describe("served approval delivery and watcher acknowledgement", () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
   };
 
-  it("reloads the served viewer when polling reports a newer plan revision", async () => {
+  it("refreshes the 2D SVG in place without reloading when polling reports a newer plan revision", async () => {
     const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    const roomId = plan.storeys[0]?.rooms[0]?.id ?? "";
     let reloads = 0;
+    const requests: string[] = [];
     const tasks: Array<() => void> = [];
-    runViewerScript({
+    const browser = runViewerScript({
       plan,
       served: true,
       schedule: (callback) => tasks.push(callback),
       reloadPage: () => {
         reloads += 1;
       },
-      fetch: async () =>
-        Response.json({
+      fetch: async (url) => {
+        const requestUrl = String(url);
+        requests.push(requestUrl);
+        if (requestUrl === "/api/plan") {
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: {
+              planRevision: plan.revision + 1,
+              levels: [
+                {
+                  id: levelId,
+                  name: "ground",
+                  order: 0,
+                  svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${plan.revision + 1}"><g data-kind="room" data-id="${roomId}" data-name="living" data-level-id="${levelId}" points="0,0 100,0 100,100 0,100"/></svg>`,
+                },
+              ],
+              entities: { [levelId]: [] },
+              scene3d: { units: "cm", storeys: [] },
+            },
+          });
+        }
+        return Response.json({
           ok: true,
           data: {
             planRevision: plan.revision + 1,
@@ -4164,14 +4279,29 @@ describe("served approval delivery and watcher acknowledgement", () => {
             watcherDeliveredSeq: null,
             threads: [],
           },
-        }),
+        });
+      },
     });
-    await tick();
-    expect(reloads).toBe(1);
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await flush();
+    expect(reloads).toBe(0);
+    expect(requests).toContain("/api/plan");
+    const refreshed = browser.levelViews[0]?.querySelector("svg.plan-svg");
+    expect(refreshed?.getAttribute("data-plan-revision")).toBe(
+      String(plan.revision + 1),
+    );
+    expect(refreshed?.getAttribute("viewBox")).toBe("0 0 700 500");
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${plan.revision + 1}`,
+    );
   });
 
-  it("defers the plan refresh while a note draft is open and reloads after it closes", async () => {
+  it("refreshes the 2D SVG in place while a note draft is open, preserving the draft and popover", async () => {
     const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
     let reloads = 0;
     const tasks: Array<() => void> = [];
     const browser = runViewerScript({
@@ -4181,8 +4311,27 @@ describe("served approval delivery and watcher acknowledgement", () => {
       reloadPage: () => {
         reloads += 1;
       },
-      fetch: async () =>
-        Response.json({
+      fetch: async (url) => {
+        if (String(url) === "/api/plan") {
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: {
+              planRevision: plan.revision + 1,
+              levels: [
+                {
+                  id: levelId,
+                  name: "ground",
+                  order: 0,
+                  svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${plan.revision + 1}"></svg>`,
+                },
+              ],
+              entities: {},
+              scene3d: { units: "cm", storeys: [] },
+            },
+          });
+        }
+        return Response.json({
           ok: true,
           data: {
             planRevision: plan.revision + 1,
@@ -4191,13 +4340,705 @@ describe("served approval delivery and watcher acknowledgement", () => {
             watcherDeliveredSeq: null,
             threads: [],
           },
-        }),
+        });
+      },
     });
     browser.getElement("new-note").click();
-    await tick();
+    const popoverText = browser.getElement("popover-text");
+    popoverText.value = "Draft note stays put";
+    for (let i = 0; i < 6; i += 1)
+      await new Promise<void>((resolve) => setImmediate(resolve));
     expect(reloads).toBe(0);
-    browser.getElement("popover-cancel").click();
-    expect(reloads).toBe(1);
+    expect(browser.getElement("note-popover").popoverOpen).toBe(true);
+    expect(popoverText.value).toBe("Draft note stays put");
+    expect(
+      browser.levelViews[0]
+        ?.querySelector("svg.plan-svg")
+        ?.getAttribute("data-plan-revision"),
+    ).toBe(String(plan.revision + 1));
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${plan.revision + 1}`,
+    );
+  });
+
+  it("keeps zoom/pan, active level, open drawer and thread room highlight while refreshing 2D SVG and syncing 3D scene data", async () => {
+    const plan = twoStoreyPlan();
+    const ground = plan.levels.find((level) => level.name === "ground");
+    const upper = plan.levels.find((level) => level.name === "upper");
+    expect(ground && upper).toBeTruthy();
+    if (!ground || !upper) return;
+    const groundRoomId =
+      plan.storeys.find((storey) => storey.levelId === ground.id)?.rooms[0]
+        ?.id ?? "";
+    const iso = "2026-12-25T00:00:00.000Z";
+    const thread: CommentThread = {
+      id: ThreadIdSchema.make("thread-1"),
+      status: "open",
+      target: {
+        kind: "element",
+        levelId: ground.id,
+        element: { kind: "room", id: groundRoomId, lastSeenName: "living" },
+      },
+      messages: [
+        {
+          id: MessageIdSchema.make("m-1"),
+          author: "owner",
+          createdAt: iso,
+          text: "Rename living room",
+        },
+      ],
+      proposals: [],
+      planRevision: plan.revision,
+      createdAt: iso,
+      updatedAt: iso,
+    };
+    const rev2 = plan.revision + 1;
+    const rev3 = plan.revision + 2;
+    let currentRevision = plan.revision;
+    let reloads = 0;
+    const planRequests: string[] = [];
+    const tasks: Array<() => void> = [];
+    const stub = makeViewer3dStub();
+    const payloadFor = (revision: number, entityName: string) => ({
+      planRevision: revision,
+      levels: [
+        {
+          id: ground.id,
+          name: "ground",
+          order: 0,
+          svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${revision}"><g data-kind="room" data-id="${groundRoomId}" data-name="${entityName}" data-level-id="${ground.id}" points="0,0 300,0 300,200 0,200"/></svg>`,
+        },
+        {
+          id: upper.id,
+          name: "upper",
+          order: 1,
+          svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${revision}"></svg>`,
+        },
+      ],
+      entities: {
+        [ground.id]: [{ kind: "room", id: groundRoomId, name: entityName }],
+        [upper.id]: [],
+      },
+      scene3d: {
+        units: "cm",
+        storeys: [
+          {
+            levelId: ground.id,
+            levelName: "ground",
+            marker: `rev-${revision}`,
+            hasGeometry: true,
+          },
+          {
+            levelId: upper.id,
+            levelName: "upper",
+            marker: `rev-${revision}`,
+            hasGeometry: true,
+          },
+        ],
+      },
+    });
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      threads: [thread],
+      viewer3dFactory: stub.factory,
+      schedule: (callback) => tasks.push(callback),
+      reloadPage: () => {
+        reloads += 1;
+      },
+      fetch: async (url) => {
+        const requestUrl = String(url);
+        if (requestUrl === "/api/plan") {
+          planRequests.push(requestUrl);
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: payloadFor(
+              currentRevision,
+              currentRevision === rev3 ? "living-rev3" : "living-renamed",
+            ),
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: currentRevision,
+            eventSeq: currentRevision,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [thread],
+          },
+        });
+      },
+    });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    const pollOnce = async () => {
+      const pending = tasks.splice(0);
+      for (const callback of pending) callback();
+      await flush();
+    };
+    await flush();
+    // Attach a room node to the initial ground SVG and activate the thread to show the highlight.
+    const initialGroundSvg = browser.levelSvgs[0];
+    if (!initialGroundSvg) throw new Error("Missing ground svg");
+    const roomNode = new FakeSvgElement("polygon");
+    roomNode.setAttribute("data-kind", "room");
+    roomNode.setAttribute("data-id", groundRoomId);
+    roomNode.setAttribute("data-level-id", ground.id);
+    roomNode.setAttribute("points", "0,0 300,0 300,200 0,200");
+    initialGroundSvg.appendChild(roomNode);
+    const threadCard = browser
+      .getElement("drawer-body")
+      .children.find(
+        (child) => child.getAttribute("data-thread-id") === "thread-1",
+      );
+    expect(threadCard).toBeTruthy();
+    threadCard?.dispatch("click");
+    expect(
+      findAllClass(initialGroundSvg, "thread-room-selection"),
+    ).toHaveLength(1);
+
+    // Switch to the upper level, zoom + pan it, and keep the drawer open.
+    const upperPill = browser
+      .getElement("level-pill")
+      .children.find((child) => child.textContent === "upper");
+    expect(upperPill).toBeTruthy();
+    upperPill?.dispatch("click");
+    expect(browser.levelViews[0]?.hidden).toBe(true);
+    expect(browser.levelViews[1]?.hidden).toBe(false);
+    const upperSvg = browser.levelSvgs[1];
+    if (!upperSvg) throw new Error("Missing upper svg");
+    upperSvg.dispatch("wheel", { clientX: 350, clientY: 250, deltaY: -1 });
+    upperSvg.dispatch("pointerdown", {
+      button: 2,
+      pointerId: 11,
+      clientX: 100,
+      clientY: 100,
+    });
+    upperSvg.dispatch("pointermove", {
+      button: 2,
+      pointerId: 11,
+      clientX: 160,
+      clientY: 140,
+    });
+    upperSvg.dispatch("pointerup", {
+      button: 2,
+      pointerId: 11,
+      clientX: 160,
+      clientY: 140,
+    });
+    const viewBoxBefore = upperSvg.getAttribute("viewBox");
+    const zoomBefore = browser.getElement("zoom-readout").textContent;
+    expect(viewBoxBefore).not.toBe("0 0 700 500");
+    expect(
+      browser.getElement("notes-drawer").classList.contains("collapsed"),
+    ).toBe(false);
+
+    currentRevision = rev2;
+    await pollOnce();
+    expect(reloads).toBe(0);
+    expect(planRequests.length).toBeGreaterThanOrEqual(1);
+    const refreshedGround =
+      browser.levelViews[0]?.querySelector("svg.plan-svg");
+    const refreshedUpper = browser.levelViews[1]?.querySelector("svg.plan-svg");
+    expect(refreshedGround?.getAttribute("data-plan-revision")).toBe(
+      String(rev2),
+    );
+    expect(refreshedUpper?.getAttribute("data-plan-revision")).toBe(
+      String(rev2),
+    );
+    expect(refreshedUpper?.getAttribute("viewBox")).toBe(viewBoxBefore);
+    expect(browser.getElement("zoom-readout").textContent).toBe(zoomBefore);
+    expect(browser.levelViews[0]?.hidden).toBe(true);
+    expect(browser.levelViews[1]?.hidden).toBe(false);
+    expect(
+      browser
+        .getElement("level-pill")
+        .children.find((child) => child.textContent === "upper")
+        ?.classList.contains("active"),
+    ).toBe(true);
+    expect(
+      browser.getElement("notes-drawer").classList.contains("collapsed"),
+    ).toBe(false);
+    expect(
+      refreshedGround && findAllClass(refreshedGround, "thread-room-selection"),
+    ).toHaveLength(1);
+    const refreshedCard = browser
+      .getElement("drawer-body")
+      .children.find(
+        (child) => child.getAttribute("data-thread-id") === "thread-1",
+      );
+    expect(
+      collectText(refreshedCard ?? browser.getElement("drawer-body")),
+    ).toContain("living-renamed");
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${rev2}`,
+    );
+
+    // Switching to 3D after the refresh mounts the updated storey scene.
+    browser.getElement("view-3d").dispatch("click");
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: upper.id,
+      marker: `rev-${rev2}`,
+    });
+
+    // A later revision while 3D is active updates the mounted 3D scene immediately.
+    currentRevision = rev3;
+    await pollOnce();
+    expect(stub.calls.setStorey.at(-1)).toMatchObject({
+      levelId: upper.id,
+      marker: `rev-${rev3}`,
+    });
+    expect(browser.levelViews.every((view) => view.hidden)).toBe(true);
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${rev3}`,
+    );
+    const latestUpper = browser.levelViews[1]?.querySelector("svg.plan-svg");
+    expect(latestUpper?.getAttribute("data-plan-revision")).toBe(String(rev3));
+    expect(latestUpper?.getAttribute("viewBox")).toBe(viewBoxBefore);
+    expect(reloads).toBe(0);
+  });
+
+  it("keeps the current 2D SVG when the plan view payload is malformed or fails", async () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    let reloads = 0;
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      reloadPage: () => {
+        reloads += 1;
+      },
+      fetch: async (url) => {
+        if (String(url) === "/api/plan") {
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: {
+              planRevision: plan.revision + 1,
+              levels: [
+                {
+                  id: levelId,
+                  name: "ground",
+                  order: 0,
+                  svg: "<parsererror>not svg</parsererror>",
+                },
+              ],
+              entities: {},
+              scene3d: { units: "cm", storeys: [] },
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision + 1,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    for (let i = 0; i < 6; i += 1)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(reloads).toBe(0);
+    const current = browser.levelViews[0]?.querySelector("svg.plan-svg");
+    expect(current).toBe(browser.svg);
+    expect(current?.getAttribute("viewBox")).toBe("0 0 700 500");
+    expect(current?.getAttribute("data-plan-revision")).toBeNull();
+  });
+
+  it("reloads instead of leaving levels stale when the plan level structure changes", async () => {
+    const plan = twoStoreyPlan();
+    const ground = plan.levels.find((level) => level.name === "ground");
+    const upper = plan.levels.find((level) => level.name === "upper");
+    expect(ground && upper).toBeTruthy();
+    if (!ground || !upper) return;
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    const svgFor = (levelId: string, revision: number) =>
+      `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${revision}" data-level="${levelId}"></svg>`;
+    const groundLevel = {
+      id: ground.id,
+      name: ground.name,
+      order: ground.order,
+      svg: svgFor(ground.id, plan.revision + 1),
+    };
+    const upperLevel = {
+      id: upper.id,
+      name: upper.name,
+      order: upper.order,
+      svg: svgFor(upper.id, plan.revision + 1),
+    };
+    const cases: Array<{
+      name: string;
+      levels: Array<typeof groundLevel>;
+    }> = [
+      {
+        name: "added",
+        levels: [
+          groundLevel,
+          upperLevel,
+          {
+            id: "level-extra",
+            name: "attic",
+            order: 2,
+            svg: svgFor("level-extra", plan.revision + 1),
+          },
+        ],
+      },
+      { name: "removed", levels: [groundLevel] },
+      {
+        name: "renamed",
+        levels: [{ ...groundLevel, name: "ground-renamed" }, upperLevel],
+      },
+      {
+        name: "reordered",
+        levels: [
+          { ...upperLevel, order: 0 },
+          { ...groundLevel, order: 1 },
+        ],
+      },
+    ];
+    for (const testCase of cases) {
+      let reloads = 0;
+      const requests: string[] = [];
+      const tasks: Array<() => void> = [];
+      const browser = runViewerScript({
+        plan,
+        served: true,
+        schedule: (callback) => tasks.push(callback),
+        reloadPage: () => {
+          reloads += 1;
+        },
+        fetch: async (url) => {
+          const requestUrl = String(url);
+          requests.push(requestUrl);
+          if (requestUrl === "/api/plan") {
+            return Response.json({
+              ok: true,
+              type: "plan.view",
+              data: {
+                planRevision: plan.revision + 1,
+                levels: testCase.levels,
+                entities: {},
+                scene3d: { units: "cm", storeys: [] },
+              },
+            });
+          }
+          return Response.json({
+            ok: true,
+            data: {
+              planRevision: plan.revision + 1,
+              eventSeq: 1,
+              watcherConnected: true,
+              watcherDeliveredSeq: null,
+              threads: [],
+            },
+          });
+        },
+      });
+      await flush();
+      expect(reloads, testCase.name).toBe(1);
+      expect(
+        requests.filter((request) => request === "/api/plan"),
+        testCase.name,
+      ).toHaveLength(1);
+      expect(
+        browser.levelViews[0]?.querySelector("svg.plan-svg"),
+        testCase.name,
+      ).toBe(browser.svg);
+      const pending = tasks.splice(0);
+      for (const callback of pending) callback();
+      await flush();
+      expect(
+        requests.filter((request) => request === "/api/plan"),
+        testCase.name,
+      ).toHaveLength(1);
+    }
+  });
+
+  it("keeps the visible revision header on the rendered revision when /api/plan fails and retries later", async () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    let failPlan = true;
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (url) => {
+        if (String(url) === "/api/plan") {
+          if (failPlan) {
+            return Response.json(
+              {
+                ok: false,
+                error: { type: "internal", message: "Cannot read plan view" },
+              },
+              { status: 500 },
+            );
+          }
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: {
+              planRevision: plan.revision + 1,
+              levels: [
+                {
+                  id: levelId,
+                  name: "ground",
+                  order: 0,
+                  svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${plan.revision + 1}"></svg>`,
+                },
+              ],
+              entities: {},
+              scene3d: { units: "cm", storeys: [] },
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: plan.revision + 1,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await flush();
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${plan.revision}`,
+    );
+    expect(browser.getElement("level-summary").textContent).not.toContain(
+      `rev ${plan.revision + 1}`,
+    );
+    expect(
+      browser.levelViews[0]
+        ?.querySelector("svg.plan-svg")
+        ?.getAttribute("data-plan-revision"),
+    ).toBeNull();
+
+    failPlan = false;
+    const pending = tasks.splice(0);
+    for (const callback of pending) callback();
+    await flush();
+    expect(
+      browser.levelViews[0]
+        ?.querySelector("svg.plan-svg")
+        ?.getAttribute("data-plan-revision"),
+    ).toBe(String(plan.revision + 1));
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${plan.revision + 1}`,
+    );
+  });
+
+  it("does not let an older in-flight plan refresh lower the revision or skip a queued refresh", async () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    const rev2 = plan.revision + 1;
+    const rev3 = plan.revision + 2;
+    let pollRevision = rev2;
+    let planRequests = 0;
+    let resolveFirstPlan: ((response: Response) => void) | undefined;
+    const tasks: Array<() => void> = [];
+    const payloadFor = (revision: number) => ({
+      planRevision: revision,
+      levels: [
+        {
+          id: levelId,
+          name: "ground",
+          order: 0,
+          svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${revision}"></svg>`,
+        },
+      ],
+      entities: {},
+      scene3d: { units: "cm", storeys: [] },
+    });
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (url) => {
+        if (String(url) === "/api/plan") {
+          planRequests += 1;
+          if (planRequests === 1) {
+            return await new Promise<Response>((resolve) => {
+              resolveFirstPlan = resolve;
+            });
+          }
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: payloadFor(pollRevision),
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: pollRevision,
+            eventSeq: pollRevision,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    const flush = async () => {
+      for (let i = 0; i < 10; i += 1)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    await flush();
+    expect(planRequests).toBe(1);
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${plan.revision}`,
+    );
+
+    pollRevision = rev3;
+    const pending = tasks.splice(0);
+    for (const callback of pending) callback();
+    await flush();
+    expect(planRequests).toBe(1);
+
+    resolveFirstPlan?.(
+      Response.json({
+        ok: true,
+        type: "plan.view",
+        data: payloadFor(rev2),
+      }),
+    );
+    await flush();
+    expect(planRequests).toBe(2);
+    expect(
+      browser.levelViews[0]
+        ?.querySelector("svg.plan-svg")
+        ?.getAttribute("data-plan-revision"),
+    ).toBe(String(rev3));
+    expect(browser.getElement("level-summary").textContent).toContain(
+      `rev ${rev3}`,
+    );
+  });
+
+  it("cleans up keydown listeners and responsive cancelers across repeated SVG refreshes", async () => {
+    const plan = groundPlan();
+    const levelId = plan.levels[0]?.id ?? "";
+    let currentRevision = plan.revision;
+    const tasks: Array<() => void> = [];
+    const browser = runViewerScript({
+      plan,
+      served: true,
+      schedule: (callback) => tasks.push(callback),
+      fetch: async (url) => {
+        if (String(url) === "/api/plan") {
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: {
+              planRevision: currentRevision,
+              levels: [
+                {
+                  id: levelId,
+                  name: "ground",
+                  order: 0,
+                  svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${currentRevision}"></svg>`,
+                },
+              ],
+              entities: {},
+              scene3d: { units: "cm", storeys: [] },
+            },
+          });
+        }
+        return Response.json({
+          ok: true,
+          data: {
+            planRevision: currentRevision,
+            eventSeq: 1,
+            watcherConnected: true,
+            watcherDeliveredSeq: null,
+            threads: [],
+          },
+        });
+      },
+    });
+    const flush = async () => {
+      for (let i = 0; i < 8; i += 1)
+        await new Promise<void>((resolve) => setImmediate(resolve));
+    };
+    const pollOnce = async () => {
+      const pending = tasks.splice(0);
+      for (const callback of pending) callback();
+      await flush();
+    };
+    await flush();
+    const keydownCount = () =>
+      browser.documentEvents.listeners.get("keydown")?.length ?? 0;
+    const baselineKeydown = keydownCount();
+    expect(baselineKeydown).toBeGreaterThan(0);
+
+    const initialSvg = browser.svg;
+    initialSvg.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    initialSvg.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 2,
+      clientX: 200,
+      clientY: 200,
+    });
+    expect(initialSvg.capturedPointers).toEqual([1, 2]);
+
+    for (let i = 1; i <= 4; i += 1) {
+      currentRevision = plan.revision + i;
+      await pollOnce();
+      expect(
+        browser.levelViews[0]
+          ?.querySelector("svg.plan-svg")
+          ?.getAttribute("data-plan-revision"),
+      ).toBe(String(currentRevision));
+      expect(keydownCount()).toBe(baselineKeydown);
+    }
+    expect(initialSvg.releasedPointers.toSorted()).toEqual([1, 2]);
+
+    const currentSvg = browser.levelViews[0]?.querySelector("svg.plan-svg");
+    expect(currentSvg).toBeTruthy();
+    if (!currentSvg) return;
+    currentSvg.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 3,
+      clientX: 100,
+      clientY: 100,
+    });
+    currentSvg.dispatch("pointerdown", {
+      pointerType: "touch",
+      pointerId: 4,
+      clientX: 200,
+      clientY: 200,
+    });
+    expect(currentSvg.capturedPointers).toEqual([3, 4]);
+    browser.setViewport(390, 844);
+    expect(currentSvg.releasedPointers.toSorted()).toEqual([3, 4]);
+    browser.setViewport(1000, 800);
+    expect(initialSvg.releasedPointers.toSorted()).toEqual([1, 2]);
+    expect(currentSvg.releasedPointers.toSorted()).toEqual([3, 4]);
   });
 
   it("refreshes the live plan revision from polling and mutation responses before approving", async () => {
@@ -4214,17 +5055,40 @@ describe("served approval delivery and watcher acknowledgement", () => {
     });
     const firstApproved = decidedThread(firstPending, "approved");
     const secondApproved = decidedThread(secondPending, "approved");
+    const levelId = plan.levels[0]?.id ?? "";
+    const planPayloadFor = (revision: number) => ({
+      planRevision: revision,
+      levels: [
+        {
+          id: levelId,
+          name: "ground",
+          order: 0,
+          svg: `<svg class="plan-svg" viewBox="0 0 700 500" data-plan-revision="${revision}"></svg>`,
+        },
+      ],
+      entities: {},
+      scene3d: { units: "cm", storeys: [] },
+    });
     const posts: Record<string, unknown>[] = [];
     const tasks: Array<() => void> = [];
+    let planServerRevision = rev2;
     const browser = runViewerScript({
       plan,
       served: true,
       threads: [],
       schedule: (callback) => tasks.push(callback),
-      fetch: async (_url, init) => {
+      fetch: async (url, init) => {
+        if (String(url) === "/api/plan") {
+          return Response.json({
+            ok: true,
+            type: "plan.view",
+            data: planPayloadFor(planServerRevision),
+          });
+        }
         if (typeof init?.body === "string") {
           posts.push(JSON.parse(init.body) as Record<string, unknown>);
           if (posts.length === 1) {
+            planServerRevision = rev3;
             return Response.json({
               ok: true,
               data: {

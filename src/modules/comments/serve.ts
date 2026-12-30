@@ -14,6 +14,7 @@ import type { ProjectIdentity, ProjectPathSet } from "../projects/index.js";
 import {
   type ProjectSwitcherEntry,
   renderHtmlDocument,
+  renderPlanViewUpdate,
 } from "./html-viewer.js";
 import {
   type CommentAuthor,
@@ -852,6 +853,7 @@ const serveProjectPage = async (
     assetsBase: string;
     apiBase: string;
     versionsApi: string;
+    planApi: string;
     project?: ProjectIdentity;
     projects?: readonly ProjectSwitcherEntry[];
   }>,
@@ -866,6 +868,7 @@ const serveProjectPage = async (
       assetsBase: page.assetsBase,
       apiBase: page.apiBase,
       versionsApi: page.versionsApi,
+      planApi: page.planApi,
       ...(page.project !== undefined ? { project: page.project } : {}),
       ...(page.projects !== undefined ? { projects: page.projects } : {}),
     });
@@ -890,6 +893,22 @@ const serveState = async (
         threads: listed.sidecar.threads,
         ...runtime.watcherState(),
       }),
+    );
+  } catch (cause) {
+    respondCommentsError(res, runtime, cause);
+  }
+};
+
+const servePlanView = async (
+  runtime: ProjectRuntime,
+  res: ServerResponse,
+): Promise<void> => {
+  try {
+    const listed = await listComments(runtime.commentsPaths);
+    jsonResponse(
+      res,
+      200,
+      success("plan.view", renderPlanViewUpdate(listed.plan)),
     );
   } catch (cause) {
     respondCommentsError(res, runtime, cause);
@@ -1091,6 +1110,7 @@ type SinglePlanRoute =
   | Readonly<{ kind: "registerWatcher" }>
   | Readonly<{ kind: "serveViewerPage" }>
   | Readonly<{ kind: "serveCommentState" }>
+  | Readonly<{ kind: "servePlanView" }>
   | Readonly<{ kind: "listVersions" }>
   | Readonly<{ kind: "serveAsset"; encodedFilename: string }>
   | Readonly<{ kind: "mutateComments" }>
@@ -1123,6 +1143,7 @@ const resolveSinglePlanRoute = (
 const resolveSinglePlanGetRoute = (pathname: string): SinglePlanRoute => {
   if (pathname === "/") return { kind: "serveViewerPage" };
   if (pathname === "/api/comments") return { kind: "serveCommentState" };
+  if (pathname === "/api/plan") return { kind: "servePlanView" };
   if (pathname === "/api/versions") return { kind: "listVersions" };
   if (pathname.startsWith("/api/assets/"))
     return {
@@ -1132,7 +1153,7 @@ const resolveSinglePlanGetRoute = (pathname: string): SinglePlanRoute => {
   return {
     kind: "unknownRoute",
     message: `Unknown route '${pathname}'`,
-    hint: "Use /, /api/comments, /api/versions or /api/assets/<file>.png.",
+    hint: "Use /, /api/comments, /api/plan, /api/versions or /api/assets/<file>.png.",
   };
 };
 
@@ -1144,7 +1165,7 @@ const resolveSinglePlanPostRoute = (pathname: string): SinglePlanRoute => {
 
 const singlePlanMethodNotAllowedRoute = (): SinglePlanRoute => ({
   kind: "methodNotAllowed",
-  hint: "Use GET for pages/assets/versions and POST /api/comments or /api/versions for mutations.",
+  hint: "Use GET for pages/assets/plan/versions and POST /api/comments or /api/versions for mutations.",
 });
 
 const serveSinglePlanRequest = async (
@@ -1174,6 +1195,7 @@ const serveSinglePlanViewerPage = async (
     assetsBase: "/api/assets/",
     apiBase: "/api/comments",
     versionsApi: "/api/versions",
+    planApi: "/api/plan",
     ...(identity !== null ? { project: identity } : {}),
   });
 };
@@ -1197,6 +1219,9 @@ const respondToSinglePlanRoute = async (
     ),
     Match.discriminator("kind")("serveCommentState", async () =>
       serveState(runtime, res),
+    ),
+    Match.discriminator("kind")("servePlanView", async () =>
+      servePlanView(runtime, res),
     ),
     Match.discriminator("kind")("listVersions", async () =>
       listVersionsResponse(runtime, versions, res),
@@ -1240,6 +1265,7 @@ type RegistryRoute =
       project: ProjectIdentity;
     }>
   | Readonly<{ kind: "serveCommentState"; runtime: ProjectRuntime }>
+  | Readonly<{ kind: "servePlanView"; runtime: ProjectRuntime }>
   | Readonly<{ kind: "mutateComments"; runtime: ProjectRuntime }>
   | Readonly<{ kind: "listVersions"; runtime: ProjectRuntime }>
   | Readonly<{ kind: "mutateVersions"; runtime: ProjectRuntime }>
@@ -1371,6 +1397,7 @@ const resolveProjectApiSuffix = (
 ): RegistryRoute => {
   if (suffix === "/comments")
     return resolveProjectCommentsApiRoute(runtime, req);
+  if (suffix === "/plan") return resolveProjectPlanApiRoute(runtime, req);
   if (suffix === "/versions")
     return resolveProjectVersionsApiRoute(runtime, req);
   if (suffix === "/watcher") return resolveProjectWatcherApiRoute(runtime, req);
@@ -1385,9 +1412,20 @@ const resolveProjectApiSuffix = (
     status: 404,
     type: "not_found",
     message: `Unknown route '${pathname}'`,
-    hint: `Use /api/projects/${slug}/comments, /api/projects/${slug}/versions, /api/projects/${slug}/assets/<file>.png or /api/projects/${slug}/watcher.`,
+    hint: `Use /api/projects/${slug}/comments, /api/projects/${slug}/plan, /api/projects/${slug}/versions, /api/projects/${slug}/assets/<file>.png or /api/projects/${slug}/watcher.`,
   };
 };
+
+const resolveProjectPlanApiRoute = (
+  runtime: ProjectRuntime,
+  req: IncomingMessage,
+): RegistryRoute =>
+  req.method === "GET"
+    ? { kind: "servePlanView", runtime }
+    : {
+        kind: "methodNotAllowed",
+        hint: "Use GET for the project plan view.",
+      };
 
 const resolveProjectCommentsApiRoute = (
   runtime: ProjectRuntime,
@@ -1501,6 +1539,7 @@ const serveRegistryViewerPage = async (
     assetsBase: `/api/projects/${encodedSlug}/assets/`,
     apiBase: `/api/projects/${encodedSlug}/comments`,
     versionsApi: `/api/projects/${encodedSlug}/versions`,
+    planApi: `/api/projects/${encodedSlug}/plan`,
     project: route.project,
     projects: registryProjectSwitcherEntries(context),
   });
@@ -1539,6 +1578,9 @@ const respondToRegistryRoute = async (
     }),
     Match.discriminator("kind")("serveCommentState", async (resolved) => {
       await serveState(resolved.runtime, res);
+    }),
+    Match.discriminator("kind")("servePlanView", async (resolved) => {
+      await servePlanView(resolved.runtime, res);
     }),
     Match.discriminator("kind")("mutateComments", async (resolved) => {
       await postCommentsResponse(resolved.runtime, req, res);
