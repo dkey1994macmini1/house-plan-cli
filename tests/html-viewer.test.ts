@@ -921,22 +921,24 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(groundIndex).toBeGreaterThan(-1);
     expect(upperIndex).toBeGreaterThan(-1);
     expect(html).toContain("--bg:#F5F3EF");
-    expect(html).toContain("--ink:#1D1D1F");
-    expect(html).toContain("--muted:#6E6E73");
-    expect(html).toContain("--subtle:#86868B");
-    expect(html).toContain("--line:rgba(29,29,31,0.09)");
-    expect(html).toContain("--accent:#0071E3");
-    expect(html).toContain("--glass:rgba(255,253,251,0.82)");
+    expect(html).toContain("--ink:#2f3c40");
+    expect(html).toContain("--muted:#6d7a7d");
+    expect(html).toContain("--subtle:#94a0a2");
+    expect(html).toContain("--line:rgba(110,116,112,0.16)");
+    expect(html).toContain("--accent:#4c7480");
+    expect(html).toContain("--glass:#fbfaf6");
+    expect(html).toContain("--selection-fill:rgba(76,116,128,0.15)");
+    expect(html).toContain("--selected:#426873");
     expect(html).toContain("background-color:#F7F5F2");
     expect(html).not.toContain("topbar");
     expect(html).toContain('class="float-title"');
     expect(html).toContain('id="level-summary"');
     expect(html).toContain('class="dock"');
     expect(html).toContain('class="inspector"');
-    expect(html).toContain("backdrop-filter:blur(24px)");
+    expect(html).not.toContain("backdrop-filter:blur(24px)");
     expect(html).toContain("border-radius:18px");
     expect(html).toContain(
-      ".msg.agent{border-left:2px solid rgba(0,113,227,0.22)",
+      ".msg.agent{border-left:2px solid var(--agent-line)",
     );
     expect(html).toContain('data-kind="room"');
     expect(html).toContain('data-kind="opening"');
@@ -1082,8 +1084,9 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     }
     const html = variants[0] ?? "";
     expect(html).toContain(
-      ".theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:6px}",
+      ".theme-toggle{display:inline-flex;align-items:center;justify-content:center;padding:7px;border-radius:10px}",
     );
+    expect(html).toContain(".theme-toggle:hover{background:var(--hover-tint)}");
     expect(html).toContain(
       ".theme-toggle svg{width:16px;height:16px;display:block}",
     );
@@ -1263,6 +1266,8 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     expect(rect?.getAttribute("y")).toBe("100");
     expect(rect?.getAttribute("width")).toBe("20");
     expect(rect?.getAttribute("height")).toBe("30");
+    expect(rect?.getAttribute("rx")).toBe("5");
+    expect(rect?.getAttribute("ry")).toBe("5");
     expect(svg.getAttribute("viewBox")).toBe("0 0 700 500");
 
     svg.dispatch("pointerup", end);
@@ -1385,7 +1390,7 @@ describe("self-contained Apple HIG Deference HTML document", () => {
     vi.setSystemTime(Date.parse("2026-12-25T00:02:00.000Z"));
     const html = renderTwo();
     expect(html).toContain(
-      ".thread{display:flex;flex-direction:column;gap:9px;cursor:pointer;border-radius:12px;padding:12px 14px;",
+      ".thread{display:flex;flex-direction:column;gap:8px;cursor:pointer;border-radius:14px;padding:13px 13px 12px;border:1px solid transparent;background:transparent;transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease}",
     );
     expect(html).toContain(".preview-box{margin-left:0;");
     expect(html).toContain(
@@ -1396,9 +1401,9 @@ describe("self-contained Apple HIG Deference HTML document", () => {
       ".t-actions{display:flex;align-items:center;gap:8px}",
     );
     expect(html).not.toContain('class="who"');
-    expect(html).toContain(".status-chip.done{color:#1E8E3E}");
+    expect(html).toContain(".status-chip.done{color:var(--done)}");
     expect(html).toContain(
-      ".btn-s.secondary{background:#FFFDFB;border:1px solid rgba(29,29,31,0.18);color:var(--ink)}",
+      ".btn-s.secondary{background:transparent;border:1px solid var(--line);color:var(--accent);font-weight:500;font-size:12px;padding:6px 10px;box-shadow:none}",
     );
     const fixture = streamFixture(groundPlan());
     const { elements } = runViewerScript({
@@ -1454,12 +1459,12 @@ describe("self-contained Apple HIG Deference HTML document", () => {
       /<button id="reply-send" type="button" class="send" aria-label="Send reply"[^>]*disabled><svg class="send-icon" viewBox="0 0 24 24"[^>]*><path d="M21\.5 2\.5 2\.5 10l8 3 3 8 8-18\.5Z"\/><path d="m10\.5 13 11-10\.5"\/><\/svg><\/button>/,
     );
     expect(html).not.toContain(">↑</button>");
-    expect(html).toContain(".send{width:30px;height:30px;");
+    expect(html).toContain(".send{width:32px;height:32px;");
     expect(html).toContain(
       "display:inline-flex;align-items:center;justify-content:center",
     );
     expect(html).toContain(
-      ".send:disabled{background:rgba(29,29,31,0.16);color:#fff;opacity:1;cursor:default}",
+      ".send:disabled{background:var(--field);color:var(--subtle);opacity:1;box-shadow:none;cursor:default}",
     );
   });
 
@@ -2720,31 +2725,352 @@ describe("mobile interactive HTML viewer", () => {
   });
 });
 
+describe("Mist Cream 2D viewer chrome and muted sky-teal selection", () => {
+  it("uses Mist Cream chrome tokens with muted sky-teal selection while keeping the original light canvas and plan colors", () => {
+    const html = renderTwo();
+    const style = styleContentOf(html);
+    expect(style).toContain("--bg:#F5F3EF");
+    expect(style).toContain("--glass:#fbfaf6");
+    expect(style).toContain("--surface:#fbfaf6");
+    expect(style).toContain("--accent:#4c7480");
+    expect(style).toContain("--active-tint:#e7f0f2");
+    expect(style).toContain("--selection-fill:rgba(76,116,128,0.15)");
+    expect(style).toContain("--selected:#426873");
+    expect(style).toContain("--text-selection:rgba(76,116,128,0.24)");
+    expect(style).toContain(
+      '.plan-svg [data-kind="room"]:hover{stroke:var(--selected);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}',
+    );
+    expect(style).toContain(
+      ".plan-svg .area-selection{fill:var(--selection-fill);stroke:var(--selected);stroke-width:2;stroke-dasharray:8 5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;pointer-events:none}",
+    );
+    expect(style).toContain(
+      ".plan-svg .area-selection.thread-room-selection{stroke-dasharray:none;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}",
+    );
+    expect(style).toContain(
+      "::selection{background:var(--text-selection);color:var(--ink)}",
+    );
+    expect(style).toContain(
+      ".stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}",
+    );
+    expect(html).toMatch(
+      /<polygon[^>]+class="face-floor"[^>]+fill="#[0-9a-fA-F]{6}"[^>]+data-kind="room"/,
+    );
+    for (const rule of lightStyleRulesOf(html))
+      for (const selector of rule.selectors)
+        expect(selector).not.toContain("[data-theme-role");
+    for (const harsh of ["#0071E3", "#0077ED", "rgba(0,113,227"])
+      expect(html).not.toContain(harsh);
+  });
+
+  it("keeps dark chrome cohesive with a muted sky-teal accent and selection instead of harsh blue", () => {
+    const html = renderTwo();
+    const darkCss = darkChromeCssOf(html);
+    expect(darkCss).toContain("--bg:#212327");
+    expect(darkCss).toContain("--accent:#7ea9b5");
+    expect(darkCss).toContain("--active-ink:#d7e7eb");
+    expect(darkCss).toContain("--active-tint:rgba(126,169,181,.18)");
+    expect(darkCss).toContain("--selected:#8fb8c3");
+    expect(darkCss).toContain("--selection-fill:rgba(126,169,181,.16)");
+    expect(darkCss).toContain("--text-selection:rgba(126,169,181,.30)");
+    expect(darkCss).toContain("--on-accent:#122024");
+    for (const harsh of ["#0071E3", "#0077ED", "rgba(0,113,227", "#85a8f3"])
+      expect(darkCss).not.toContain(harsh);
+  });
+
+  it("highlights the active room-targeted thread with a clean sky-teal selection overlay and clears it for non-room targets", () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const livingId = fixture.entities[fixture.levelId]?.[0]?.id ?? "";
+    const kitchenId = fixture.entities[fixture.levelId]?.[1]?.id ?? "";
+    const browser = runViewerScript({
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const living = new FakeSvgElement("polygon");
+    living.setAttribute("data-kind", "room");
+    living.setAttribute("data-id", livingId);
+    living.setAttribute("data-name", "living");
+    living.setAttribute("data-level-id", fixture.levelId);
+    living.setAttribute("data-room-ids", livingId);
+    living.setAttribute("data-theme-role", "floor-living");
+    living.setAttribute("fill", "#e1e5e4");
+    living.setAttribute("points", "0,0 20,0 20,20");
+    browser.svg.appendChild(living);
+    const kitchen = new FakeSvgElement("polygon");
+    kitchen.setAttribute("data-kind", "room");
+    kitchen.setAttribute("data-id", kitchenId);
+    kitchen.setAttribute("data-name", "kitchen");
+    kitchen.setAttribute("data-level-id", fixture.levelId);
+    kitchen.setAttribute("data-room-ids", kitchenId);
+    kitchen.setAttribute("data-theme-role", "floor-kitchen");
+    kitchen.setAttribute("fill", "#ece8df");
+    kitchen.setAttribute("points", "30,0 40,0 40,10");
+    browser.svg.appendChild(kitchen);
+    const overlay = browser.svg.children.find((child) =>
+      child.classList.contains("selection-overlay"),
+    );
+    expect(overlay).toBeTruthy();
+    if (!overlay) return;
+    const body = browser.getElement("drawer-body");
+    cardFor(body, "thread-1")?.dispatch("click");
+    const highlights = () =>
+      overlay.children.filter((child) =>
+        child.classList.contains("thread-room-selection"),
+      );
+    expect(highlights()).toHaveLength(1);
+    const livingHighlight = highlights()[0];
+    expect(livingHighlight?.tagName).toBe("path");
+    expect(livingHighlight?.getAttribute("points")).toBeNull();
+    const livingPath = livingHighlight?.getAttribute("d") ?? "";
+    expect(livingPath).toMatch(/^M .+ Q .+( L .+ Q .+)* Z$/);
+    expect(livingPath.match(/Q/g)).toHaveLength(3);
+    expect(livingHighlight?.getAttribute("data-kind")).toBeNull();
+    expect(livingHighlight?.getAttribute("data-id")).toBeNull();
+    expect(livingHighlight?.getAttribute("data-name")).toBeNull();
+    expect(livingHighlight?.getAttribute("data-level-id")).toBeNull();
+    expect(livingHighlight?.getAttribute("data-room-ids")).toBeNull();
+    expect(livingHighlight?.getAttribute("data-theme-role")).toBeNull();
+    expect(livingHighlight?.getAttribute("fill")).toBeNull();
+    expect(livingHighlight?.className).toBe(
+      "area-selection thread-room-selection",
+    );
+    expect(
+      Number(livingHighlight?.getAttribute("stroke-width")),
+    ).toBeGreaterThan(0);
+    browser
+      .getElement("drawer-filters")
+      .children.find((child) => child.getAttribute("data-filter") === "history")
+      ?.dispatch("click");
+    expect(highlights()).toHaveLength(1);
+    expect(highlights()[0]?.tagName).toBe("path");
+    expect(highlights()[0]?.getAttribute("d")).toContain("Q");
+    expect(highlights()[0]?.getAttribute("points")).toBeNull();
+
+    const planThread: CommentThread = {
+      ...(fixture.threads[0] as CommentThread),
+      id: ThreadIdSchema.make("thread-plan"),
+      target: { kind: "plan" },
+    };
+    const nonRoom = runViewerScript({
+      plan,
+      threads: [fixture.threads[0] as CommentThread, planThread],
+      entities: fixture.entities,
+    });
+    const nonRoomLiving = new FakeSvgElement("polygon");
+    nonRoomLiving.setAttribute("data-kind", "room");
+    nonRoomLiving.setAttribute("data-id", livingId);
+    nonRoomLiving.setAttribute("data-name", "living");
+    nonRoomLiving.setAttribute("data-level-id", fixture.levelId);
+    nonRoomLiving.setAttribute("points", "0,0 20,0 20,20");
+    nonRoom.svg.appendChild(nonRoomLiving);
+    const nonRoomOverlay = nonRoom.svg.children.find((child) =>
+      child.classList.contains("selection-overlay"),
+    );
+    expect(nonRoomOverlay).toBeTruthy();
+    if (!nonRoomOverlay) return;
+    cardFor(nonRoom.getElement("drawer-body"), "thread-1")?.dispatch("click");
+    const nonRoomHighlights = () =>
+      nonRoomOverlay.children.filter((child) =>
+        child.classList.contains("thread-room-selection"),
+      );
+    expect(nonRoomHighlights()).toHaveLength(1);
+    cardFor(nonRoom.getElement("drawer-body"), "thread-plan")?.dispatch(
+      "click",
+    );
+    expect(nonRoomHighlights()).toHaveLength(0);
+  });
+
+  it("highlights a secondary room thread whose shared rendered face lists it in data-room-ids", () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const livingId = fixture.entities[fixture.levelId]?.[0]?.id ?? "";
+    const kitchenId = fixture.entities[fixture.levelId]?.[1]?.id ?? "";
+    const browser = runViewerScript({
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const sharedFace = new FakeSvgElement("polygon");
+    sharedFace.setAttribute("data-kind", "room");
+    sharedFace.setAttribute("data-id", livingId);
+    sharedFace.setAttribute("data-name", "living · kitchen");
+    sharedFace.setAttribute("data-level-id", fixture.levelId);
+    sharedFace.setAttribute("data-room-ids", `${livingId},${kitchenId}`);
+    sharedFace.setAttribute("data-theme-role", "floor-living");
+    sharedFace.setAttribute("fill", "#e1e5e4");
+    sharedFace.setAttribute("points", "0,0 40,0 40,30 0,30");
+    const siblingFace = new FakeSvgElement("polygon");
+    siblingFace.setAttribute("data-kind", "room");
+    siblingFace.setAttribute("data-id", "r-kitchen-annex");
+    siblingFace.setAttribute("data-name", "kitchen annex");
+    siblingFace.setAttribute("data-level-id", fixture.levelId);
+    siblingFace.setAttribute("data-room-ids", "r-kitchen-annex");
+    siblingFace.setAttribute("points", "50,0 60,0 60,10");
+    browser.svg.appendChild(sharedFace);
+    browser.svg.appendChild(siblingFace);
+    const overlay = browser.svg.children.find((child) =>
+      child.classList.contains("selection-overlay"),
+    );
+    expect(overlay).toBeTruthy();
+    if (!overlay) return;
+    const highlights = () =>
+      overlay.children.filter((child) =>
+        child.classList.contains("thread-room-selection"),
+      );
+    browser
+      .getElement("drawer-filters")
+      .children.find((child) => child.getAttribute("data-filter") === "history")
+      ?.dispatch("click");
+    expect(highlights()).toHaveLength(1);
+    expect(highlights()[0]?.tagName).toBe("path");
+    expect(highlights()[0]?.getAttribute("d")?.match(/Q/g)).toHaveLength(4);
+    expect(highlights()[0]?.getAttribute("points")).toBeNull();
+  });
+
+  it("falls back to the cloned room polygon when the points attribute cannot be parsed", () => {
+    const plan = groundPlan();
+    const fixture = streamFixture(plan);
+    const livingId = fixture.entities[fixture.levelId]?.[0]?.id ?? "";
+    const browser = runViewerScript({
+      plan,
+      threads: fixture.threads,
+      entities: fixture.entities,
+    });
+    const malformedRoom = new FakeSvgElement("polygon");
+    malformedRoom.setAttribute("data-kind", "room");
+    malformedRoom.setAttribute("data-id", livingId);
+    malformedRoom.setAttribute("data-name", "living");
+    malformedRoom.setAttribute("data-level-id", fixture.levelId);
+    malformedRoom.setAttribute("data-room-ids", livingId);
+    malformedRoom.setAttribute("data-theme-role", "floor-living");
+    malformedRoom.setAttribute("fill", "#e1e5e4");
+    malformedRoom.setAttribute("points", "0,0 nope 20,20");
+    browser.svg.appendChild(malformedRoom);
+    const overlay = browser.svg.children.find((child) =>
+      child.classList.contains("selection-overlay"),
+    );
+    expect(overlay).toBeTruthy();
+    if (!overlay) return;
+    cardFor(browser.getElement("drawer-body"), "thread-1")?.dispatch("click");
+    const highlights = overlay.children.filter((child) =>
+      child.classList.contains("thread-room-selection"),
+    );
+    expect(highlights).toHaveLength(1);
+    expect(highlights[0]?.tagName).toBe("polygon");
+    expect(highlights[0]?.getAttribute("points")).toBe("0,0 nope 20,20");
+    expect(highlights[0]?.getAttribute("data-kind")).toBeNull();
+    expect(highlights[0]?.getAttribute("fill")).toBeNull();
+  });
+
+  it("applies an unconditional muted sky-teal :focus-visible outline to interactive chrome controls", () => {
+    const html = renderTwo();
+    const rules = lightStyleRulesOf(html);
+    const focusRule = rules.find(
+      (rule) =>
+        rule.media === null &&
+        rule.selectors.includes("#theme-toggle:focus-visible") &&
+        rule.selectors.includes(".dock-btn:focus-visible") &&
+        rule.selectors.includes(".pill:focus-visible") &&
+        rule.selectors.includes(".tabs button:focus-visible"),
+    );
+    expect(focusRule).toBeDefined();
+    if (!focusRule) return;
+    for (const selector of [
+      ".dock-btn:focus-visible",
+      "#theme-toggle:focus-visible",
+      ".pill:focus-visible",
+      ".tabs button:focus-visible",
+      ".btn:focus-visible",
+      ".btn-s:focus-visible",
+      ".chip:focus-visible",
+    ])
+      expect(focusRule.selectors).toContain(selector);
+    expect(focusRule.declarations).toContainEqual({
+      property: "outline",
+      value: "2px solid var(--selected)",
+    });
+    expect(focusRule.declarations).toContainEqual({
+      property: "outline-offset",
+      value: "2px",
+    });
+    expect(
+      rules.some(
+        (rule) =>
+          rule.media !== null &&
+          rule.selectors.some((selector) =>
+            selector.includes(":focus-visible"),
+          ),
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps pressed primary actions on the accent palette in both themes", () => {
+    const html = renderTwo();
+    const rules = lightStyleRulesOf(html);
+    const pressedPrimary = rules.find(
+      (rule) =>
+        rule.media === null &&
+        rule.selectors.includes(".btn.primary:active") &&
+        rule.selectors.includes(".btn-s.primary:active") &&
+        rule.selectors.includes(".send:active:not(:disabled)"),
+    );
+    expect(pressedPrimary).toBeDefined();
+    if (!pressedPrimary) return;
+    expect(pressedPrimary.declarations).toContainEqual({
+      property: "background",
+      value: "var(--accent-hover)",
+    });
+    expect(pressedPrimary.declarations).toContainEqual({
+      property: "color",
+      value: "var(--on-accent)",
+    });
+    const darkCss = darkChromeCssOf(html);
+    expect(darkCss).toContain("--active-tint:rgba(126,169,181,.18)");
+    expect(darkCss).toContain("--on-accent:#122024");
+    expect(darkCss).not.toContain(":focus-visible");
+  });
+});
+
 describe("dark Ink Soft HTML viewer chrome", () => {
   const expectedDarkTokens: Readonly<Record<string, string>> = {
     "--bg": "#212327",
-    "--ink": "#efefef",
-    "--muted": "#a7a7aa",
-    "--subtle": "#8b8b8f",
-    "--line": "rgba(250,250,250,.08)",
-    "--accent": "#fafafa",
-    "--glass": "rgba(36,38,43,.86)",
-    "--surface": "#24262b",
-    "--surface-2": "#27292d",
-    "--card": "#232529",
-    "--field-bg": "#222428",
-    "--line-2": "rgba(250,250,250,.05)",
-    "--hover-tint": "rgba(250,250,250,.055)",
-    "--active-tint": "rgba(250,250,250,.07)",
-    "--on-accent": "#181a1e",
-    "--wait": "#e1aa5d",
-    "--open": "#85a8f3",
-    "--done": "#6d777e",
-    "--selected": "#fafafa",
-    "--selection-fill": "rgba(250,250,250,.045)",
+    "--ink": "#e9eeee",
+    "--body": "#b9c4c5",
+    "--muted": "#a8b1b2",
+    "--subtle": "#899496",
+    "--line": "rgba(200,220,222,.10)",
+    "--line-soft": "rgba(200,220,222,.06)",
+    "--line-strong": "rgba(200,220,222,.26)",
+    "--accent": "#7ea9b5",
+    "--accent-hover": "#92bcc8",
+    "--active-ink": "#d7e7eb",
+    "--active-tint": "rgba(126,169,181,.18)",
+    "--active-soft": "rgba(126,169,181,.12)",
+    "--active-line": "rgba(126,169,181,.34)",
+    "--glass": "rgba(35,42,44,.92)",
+    "--surface": "#222a2c",
+    "--surface-2": "#263033",
+    "--card": "#222a2c",
+    "--field": "#1f2628",
+    "--field-bg": "#1f2628",
+    "--line-2": "rgba(200,220,222,.06)",
+    "--track": "rgba(200,220,222,.07)",
+    "--scrollbar": "rgba(200,220,222,.24)",
+    "--hover-tint": "rgba(140,190,202,.08)",
+    "--on-accent": "#122024",
+    "--wait": "#d6a06b",
+    "--open": "#7ea9b5",
+    "--done": "#8fa8a0",
+    "--selected": "#8fb8c3",
+    "--selection-fill": "rgba(126,169,181,.16)",
+    "--text-selection": "rgba(126,169,181,.30)",
+    "--focus-ring": "rgba(126,169,181,.24)",
+    "--agent-line": "rgba(126,169,181,.42)",
     "--dot-grid": "rgba(250,250,250,.055)",
-    "--scrim": "rgba(12,13,15,.6)",
-    "--shadow": "rgba(24,26,30,.55)",
+    "--scrim": "rgba(10,13,14,.62)",
+    "--shadow": "rgba(8,12,13,.5)",
+    "--shadow-lg": "rgba(8,12,13,.62)",
     "--error-bg": "#3a2425",
     "--error-ink": "#f2b8ac",
     "--error-line": "rgba(224,138,120,.38)",
@@ -2755,75 +3081,12 @@ describe("dark Ink Soft HTML viewer chrome", () => {
   > = [
     [".stage", "background-color", "var(--bg)"],
     [".stage", "background-image", "var(--dot-grid)"],
-    ['.plan-svg [data-kind="room"]:hover', "stroke", "var(--selected)"],
-    [".plan-svg .area-selection", "fill", "var(--selection-fill)"],
-    [".plan-svg .area-selection", "stroke", "var(--selected)"],
-    [".float-title", "box-shadow", "0 4px 20px var(--shadow)"],
-    [".project-menu", "background", "var(--surface)"],
-    [".project-option:hover", "background", "var(--hover-tint)"],
-    [".project-option.active", "background", "var(--active-tint)"],
-    [".level-pills", "background", "var(--hover-tint)"],
-    [".level-pills .pill.active", "background", "var(--active-tint)"],
-    [".level-pills .pill.active", "color", "var(--ink)"],
-    [".mode-group", "background", "var(--hover-tint)"],
-    [".mode-btn.active", "background", "var(--active-tint)"],
-    [".mode-btn.active", "color", "var(--ink)"],
-    [".viewer-3d-notice", "background", "var(--glass)"],
-    [".viewer-3d-notice", "border-color", "var(--line)"],
-    [".viewer-3d-notice", "color", "var(--ink)"],
-    [".dock", "box-shadow", "0 8px 30px var(--shadow)"],
-    [".inspector", "background", "var(--glass)"],
-    [".inspector", "box-shadow", "0 12px 40px var(--shadow)"],
-    [".versions-popover", "background", "var(--surface)"],
-    [".versions-popover", "box-shadow", "0 12px 32px var(--shadow)"],
-    [".versions-toggle:hover", "background", "var(--hover-tint)"],
-    [".thinking-indicator", "color", "var(--muted)"],
-    [".thread:hover", "background", "var(--hover-tint)"],
-    [".thread.active", "background", "var(--surface-2)"],
-    [".dot", "background", "var(--wait)"],
-    [".dot.open", "background", "var(--open)"],
-    [".dot.done", "background", "var(--done)"],
-    [".msg.agent", "border-left", "2px solid rgba(133,168,243,.35)"],
-    [".preview-box", "background", "var(--card)"],
-    [".btn-s.primary", "background", "var(--accent)"],
-    [".btn-s.primary", "color", "var(--on-accent)"],
-    [".btn-s.ghost", "background", "var(--hover-tint)"],
-    [".btn-s.secondary", "background", "var(--surface)"],
-    [".btn-s.secondary", "border", "1px solid var(--line)"],
-    [".btn-s.secondary:hover", "background", "var(--surface-2)"],
-    [".btn-s.secondary:hover", "border-color", "rgba(250,250,250,.28)"],
-    [".status-chip.done", "color", "var(--muted)"],
+    [".viewer-3d", "background", "#1d222b"],
+    [".image-lightbox::backdrop", "background", "rgba(12,13,15,.9)"],
     [".status-chip.done svg", "color", "var(--done)"],
-    [".badge.error", "color", "var(--error-ink)"],
-    [".error-banner", "border", "1px solid var(--error-line)"],
-    [".error-banner", "background", "var(--error-bg)"],
-    [".error-banner", "color", "var(--error-ink)"],
-    [".delivery-status", "background", "var(--surface)"],
-    [".versions-popover input", "background", "var(--field-bg)"],
-    [".version-item", "background", "var(--card)"],
-    [".confirm-dialog", "background", "var(--scrim)"],
-    [".confirm-card", "background", "var(--card)"],
-    [".confirm-card", "box-shadow", "0 18px 50px var(--shadow)"],
-    [".composer", "background", "var(--surface)"],
-    [".composer input", "background", "var(--field-bg)"],
-    [".watcher-popup", "background", "var(--card)"],
-    [".send", "background", "var(--accent)"],
-    [".send", "color", "var(--on-accent)"],
-    [".send:disabled", "background", "rgba(250,250,250,.14)"],
-    [".send:disabled", "color", "var(--subtle)"],
-    [".popover", "background", "var(--glass)"],
-    [".popover", "box-shadow", "0 12px 40px var(--shadow)"],
-    [".chip", "background", "var(--surface)"],
-    [".chip.active", "background", "var(--accent)"],
-    [".chip.active", "color", "var(--on-accent)"],
-    [".popover textarea", "background", "var(--field-bg)"],
-    [".btn", "background", "var(--surface)"],
-    [".btn:hover", "border-color", "rgba(250,250,250,.28)"],
-    [".btn.primary", "color", "var(--on-accent)"],
-    [".gesture-hint", "box-shadow", "0 6px 24px var(--shadow)"],
-    [".sheet-handle span", "background", "rgba(250,250,250,.22)"],
-    [".dock-btn:active", "background", "rgba(250,250,250,.08)"],
-    [".send:active", "background", "rgba(250,250,250,.08)"],
+    [".area-preview", "background", "var(--surface-2)"],
+    [".area-badge", "color", "var(--ink)"],
+    [".area-hint", "color", "var(--ink)"],
   ];
 
   it("publishes the approved Ink Soft dark chrome tokens and explicit overrides", () => {
@@ -2866,10 +3129,7 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     ).toBe(false);
     const lightCss = styleContentOf(html);
     expect(lightCss).toContain(
-      ".send:focus-visible{outline:2px solid var(--accent);outline-offset:2px}",
-    );
-    expect(lightCss).toContain(
-      "outline:2px solid var(--accent);outline-offset:2px",
+      "outline:2px solid var(--selected);outline-offset:2px",
     );
   });
 
@@ -3003,13 +3263,16 @@ describe("dark Ink Soft HTML viewer chrome", () => {
     const html = renderTwo();
     const style = styleContentOf(html);
     expect(style).toContain(
-      ":root{--bg:#F5F3EF;--ink:#1D1D1F;--muted:#6E6E73;--subtle:#86868B;--line:rgba(29,29,31,0.09);--accent:#0071E3;--glass:rgba(255,253,251,0.82)}",
+      ":root{--bg:#F5F3EF;--ink:#2f3c40;--body:#465659;--muted:#6d7a7d;--subtle:#94a0a2;--line:rgba(110,116,112,0.16);--line-soft:rgba(110,116,112,0.10);--line-strong:rgba(110,116,112,0.28);--accent:#4c7480;--accent-hover:#3f626d;--active-ink:#2d4d56;--active-tint:#e7f0f2;--active-soft:#e7f0f2;--active-line:rgba(76,116,128,0.28);--hover-tint:rgba(76,116,128,0.06);--track:rgba(110,116,112,0.08);--scrollbar:rgba(110,116,112,0.24);--on-accent:#fbfdfd;--glass:#fbfaf6;--surface:#fbfaf6;--surface-2:#fcfbf8;--card:#fcfbf8;--field:#f1f0ea;--selection-fill:rgba(76,116,128,0.15);--selected:#426873;--text-selection:rgba(76,116,128,0.24);--focus-ring:rgba(76,116,128,0.18);--shadow:rgba(70,80,82,0.07);--shadow-lg:rgba(70,80,82,0.13);--scrim:rgba(36,44,46,0.24);--wait:#c08d5e;--open:#4c7480;--done:#7f968e;--agent-line:rgba(76,116,128,0.38);--error-bg:#f6eae6;--error-ink:#8c4a38;--error-line:rgba(150,74,54,0.22)}",
     );
     expect(style).toContain(
-      ".msg.agent{border-left:2px solid rgba(0,113,227,0.22)",
+      ".msg.agent{border-left:2px solid var(--agent-line)",
     );
     expect(style).toContain("background-color:#F7F5F2");
-    expect(style).toContain("background:#FDECEA");
+    expect(style).toContain("--error-bg:#f6eae6");
+    expect(style).not.toContain("#0071E3");
+    expect(style).not.toContain("#0077ED");
+    expect(style).not.toContain("rgba(0,113,227");
     expect(style.indexOf(DARK_MEDIA_QUERY)).toBeGreaterThan(
       style.indexOf(".versions-popover input:focus-visible"),
     );
@@ -4406,7 +4669,7 @@ describe("viewer Plan Versions popover", () => {
     ).toBeUndefined();
     expect(declarationOf(".float-title-anchor", "transform")).toBeUndefined();
     expect(declarationOf(".float-title-anchor", "filter")).toBeUndefined();
-    expect(declarationOf(".float-title", "backdrop-filter")).toBe("blur(20px)");
+    expect(declarationOf(".float-title", "backdrop-filter")).toBe("none");
     expect(declarationOf(".versions-popover", "position")).toBe("absolute");
     expect(declarationOf(".versions-popover", "top")).toBe("calc(100% + 8px)");
     expect(declarationOf(".versions-popover", "left")).toBe("0");
@@ -5190,7 +5453,7 @@ describe("area note drawing composer and thread attachments", () => {
     expect(declarationsOf(".note-attachment", "overflow")).toContain("hidden");
     const darkBlock = darkChromeBlockOf(html);
     expect(darkBlock?.body).toContain(".area-preview");
-    expect(darkBlock?.body).toContain(".area-undo");
+    expect(darkBlock?.body).toContain(".area-hint");
     expect(html).not.toContain("innerHTML");
     expect(html).not.toContain("https://");
     expect(html.match(/<script\b/g)).toHaveLength(2);

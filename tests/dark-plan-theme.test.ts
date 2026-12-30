@@ -808,22 +808,26 @@ describe("dark plan SVG theme (Ink Soft)", () => {
     }
   });
 
-  it("themes the 3D viewer mode controls and notice with scoped Ink Soft dark chrome rules", () => {
+  it("themes the 3D viewer mode controls and notice through scoped Ink Soft dark tokens", () => {
     const html = htmlFor(planOf(richStorey), "presentation");
     const scopes = [
       ':root:not([data-theme="light"])',
       ':root[data-theme="dark"]',
     ];
+    expect(html).toContain(
+      ".mode-group{display:flex;gap:2px;background:var(--track);border-radius:12px;padding:2px}",
+    );
+    expect(html).toContain(
+      ".mode-btn.active{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow);font-weight:600}",
+    );
+    expect(html).toContain(
+      ".viewer-3d-notice{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(360px,calc(100% - 32px));margin:0;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--glass);color:var(--ink);font-size:12.5px;text-align:center;pointer-events:none}",
+    );
     for (const scope of scopes) {
-      expect(html).toContain(
-        `${scope} .mode-group{background:var(--hover-tint)}`,
-      );
-      expect(html).toContain(
-        `${scope} .mode-btn.active{background:var(--active-tint);color:var(--ink);box-shadow:0 1px 3px var(--shadow)}`,
-      );
-      expect(html).toContain(
-        `${scope} .viewer-3d-notice{background:var(--glass);border-color:var(--line);color:var(--ink)}`,
-      );
+      expect(html).toContain(`${scope}{--bg:#212327`);
+      expect(html).toContain("--track:rgba(200,220,222,.07)");
+      expect(html).toContain("--glass:rgba(35,42,44,.92)");
+      expect(html).toContain(`${scope} .viewer-3d{background:#1d222b}`);
     }
   });
 });
