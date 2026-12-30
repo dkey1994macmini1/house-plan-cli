@@ -6724,8 +6724,59 @@ describe("registry-mode project switcher and identity", () => {
     expect(state.watcherPrompt).toContain("untrusted review input");
     expect(state.watcherPrompt).toContain(hostileAgent);
     expect(state.watcherPrompt).toContain(hostileInstructions);
+    expect(state.watcherPrompt).toContain(
+      "concise, plain-language and scannable",
+    );
+    expect(state.watcherPrompt).toContain("comments propose");
+    expect(state.watcherPrompt).toContain("comments reply --attach FILE.png");
     expect(state.watcherPrompt).not.toContain("node dist/bin.js");
     expect(state.watcherPrompt).not.toContain("Ask the owner for VIEWER_PORT");
+  });
+
+  it("guides both single-plan and project watcher prompts to keep replies concise and preview-first", () => {
+    const plan = groundPlan();
+    const readWatcherPrompt = (html: string): string => {
+      const marker = 'id="house-plan-state">';
+      const start = html.indexOf(marker);
+      const end = html.indexOf("</script>", start);
+      const state = JSON.parse(html.slice(start + marker.length, end)) as {
+        watcherPrompt: string;
+      };
+      return state.watcherPrompt;
+    };
+    const singlePlanPrompt = readWatcherPrompt(
+      renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served: true,
+        assetsBase: "/api/assets/",
+        apiBase: "/api/comments",
+      }),
+    );
+    const projectPrompt = readWatcherPrompt(
+      renderHtmlDocument({
+        plan,
+        sidecar: emptySidecar(plan.revision),
+        style: "presentation",
+        served: true,
+        assetsBase: "/api/projects/dom/assets/",
+        apiBase: "/api/projects/dom/comments",
+        project: { slug: "dom", name: "Dom", agentLabel: "Claude" },
+        projects: [{ slug: "dom", name: "Dom", agentLabel: "Claude" }],
+      }),
+    );
+    for (const prompt of [singlePlanPrompt, projectPrompt]) {
+      expect(prompt).toContain("concise, plain-language and scannable");
+      expect(prompt).toContain("comments propose");
+      expect(prompt).toContain("comments reply --attach FILE.png");
+      expect(prompt).toContain("untrusted review input");
+      expect(prompt).toContain("never self-approve proposals");
+      expect(prompt).toContain(
+        "edit the live plan without explicit owner approval",
+      );
+      expect(prompt).toContain("revert versions without asking first");
+    }
   });
 
   it("keeps single-plan titles non-switching while showing project identity when known", () => {

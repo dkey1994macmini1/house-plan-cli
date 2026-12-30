@@ -48,6 +48,6 @@ Harness-specific orchestration for attaching as a live comment handler (follow `
 
 3. **Coordinator + per-thread worker (context hygiene)**:
    - When your runtime supports subagents and multiple threads are active, keep the main session as a thin **coordinator**: it owns the watcher loop, delegates each `threadId` to a fresh worker subagent, and **serializes `comments apply-proposal`** so revision bumps do not race and invalidated pending proposals get refreshed.
-   - Use `comments reply --attach FILE.png` to show a PNG in an area thread. Pass `--author <AGENT_LABEL>` on `comments resolve` and `comments reopen` so the waiter can skip its own status changes.
+   - Keep thread replies concise, plain-language and preview-first: prefer `comments propose` preview PNGs or `comments reply --attach FILE.png` for visual options/comparisons, with only a few short lines on what changed and any key trade-off or question instead of long prose or coordinate dumps. Pass `--author <AGENT_LABEL>` on `comments resolve` and `comments reopen` so the waiter can skip its own status changes.
    - Each **thread worker** handles one `threadId` in a clean context (`comments context --no-render` → inspect any existing `annotatedPngPath` → render context if needed → prepare `ops.json` → `comments propose` / `comments reply` → return a brief status summary). Use a lighter/faster model for coordination or simple replies, and a stronger model for multi-wall geometry edits.
 </live_comment_handler>
