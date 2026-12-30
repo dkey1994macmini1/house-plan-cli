@@ -1,5 +1,3 @@
-import { PlanObject, SiteFeature } from "../plan/domain-objects.js";
-import { boundsOverlap } from "../plan/geometry.js";
 import type {
   Bounds,
   Dimension,
@@ -24,7 +22,15 @@ import {
   centeredLabelPoint,
   estimatedTextWidth,
   labelObstacles,
+  wrapText,
 } from "./label-placement.js";
+import {
+  dimensionFitsContentPaper,
+  dimensionNoteText,
+  furnitureLabelFontSize,
+  furnitureLabelLayouts,
+  presentationContentPaper,
+} from "./level-legend.js";
 import { renderObjectSymbol } from "./objects-layer.js";
 import {
   dimensionSegment,
@@ -37,7 +43,6 @@ import {
   svgY,
   terraceGridDefinition,
 } from "./plan-graphics.js";
-import { paperRect, unionBounds } from "./presentation-bounds.js";
 import {
   floorThemeFor,
   type PresentationPalette,
@@ -56,7 +61,6 @@ const notesLineHeight = 34;
 const notesFontSize = 22;
 const notesPadding = 30;
 const areaLabelFontSize = 20;
-const furnitureLabelFontSize = 14;
 
 const areaCm2ToM2 = (areaCm2: number, areaMode: AreaMode = "axis"): string =>
   `${(areaCm2 / 10000).toFixed(areaMode === "net" ? 2 : 1).replace(".", ",")} m²`;
@@ -64,27 +68,6 @@ const areaCm2ToM2 = (areaCm2: number, areaMode: AreaMode = "axis"): string =>
 /** Paper-space (SVG user space, Y mirrored) face polygon. */
 const polygonPoints = (vertices: readonly { x: number; y: number }[]): string =>
   vertices.map((point) => `${point.x},${svgY(point.y)}`).join(" ");
-
-const wrapText = (
-  text: string,
-  fontSize: number,
-  maxWidth: number,
-): readonly string[] => {
-  const maxWidthCm = maxWidth;
-  const lines: string[] = [];
-  let current = "";
-  for (const word of text.split(/\s+/).filter(Boolean)) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (estimatedTextWidth(candidate, fontSize) <= maxWidthCm || !current)
-      current = candidate;
-    else {
-      lines.push(current);
-      current = word;
-    }
-  }
-  if (current) lines.push(current);
-  return lines.length > 0 ? lines : [""];
-};
 
 type FaceLabelGroup = Readonly<{
   key: string;
@@ -202,42 +185,30 @@ const renderFurnitureLayer = (
   interactive = false,
   levelId = "",
 ): Readonly<{ svg: string; notes: readonly string[] }> => {
-  const notes: string[] = [];
-  const svg = storey.objects
-    .map((object, index) => {
+  const layouts = furnitureLabelLayouts(storey);
+  const notes = layouts.flatMap((layout) =>
+    !layout.shapeOnly && !layout.fits
+      ? [`${layout.key}: ${layout.object.label}`]
+      : [],
+  );
+  const svg = layouts
+    .map((layout) => {
+      const object = layout.object;
       const attrs = interactive
         ? elementAttrs("object", object.id, object.name, levelId)
         : "";
       const shapeSvg = furnitureShapeSvg(object, palette, interactive);
-      if (
-        object.kind === "fireplace" ||
-        (object.kind && object.label.trim() === "")
-      ) {
+      if (layout.shapeOnly) {
         return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g>`;
       }
-      const bounds = new PlanObject(object).bounds;
-      const lines = wrapText(
-        object.label,
-        furnitureLabelFontSize,
-        Math.max(12, bounds.width - 12),
-      );
-      const fits =
-        lines.length * furnitureLabelFontSize * 1.25 <= bounds.height - 10 &&
-        lines.every(
-          (line) =>
-            estimatedTextWidth(line, furnitureLabelFontSize) <=
-            bounds.width - 10,
-        );
-      const key = `O${index + 1}`;
-      const visible = fits ? lines : [key];
-      if (!fits) notes.push(`${key}: ${object.label}`);
+      const visible = layout.fits ? layout.lines : [layout.key];
       const labels = visible
         .map(
           (line, index, all) =>
             `<text x="${object.center.x}" y="${svgY(object.center.y) + (index - (all.length - 1) / 2) * furnitureLabelFontSize * 1.25}" font-size="${furnitureLabelFontSize}" text-anchor="middle" dominant-baseline="middle" fill="${palette.furniture.label}"${themeRoleAttr(interactive, "furniture-label")}>${escapeXml(line)}</text>`,
         )
         .join("");
-      return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g><g class="${fits ? "furniture-label" : "furniture-key"}"${attrs}>${labels}</g>`;
+      return `<g transform="rotate(${-object.rotation} ${object.center.x} ${svgY(object.center.y)})"${attrs}>${shapeSvg}</g><g class="${layout.fits ? "furniture-label" : "furniture-key"}"${attrs}>${labels}</g>`;
     })
     .join("");
   return { svg, notes };
@@ -416,9 +387,6 @@ const renderNotesPanel = (
   };
 };
 
-const dimensionNoteText = (dimension: Dimension): string =>
-  `${dimension.name}: ${Math.hypot(dimension.b.x - dimension.a.x, dimension.b.y - dimension.a.y)} cm`;
-
 const renderDimensionLayer = (
   dimensions: readonly Dimension[],
   contentPaperBounds: Bounds,
@@ -426,28 +394,11 @@ const renderDimensionLayer = (
 ): { svg: string; note: string | undefined } => {
   const drawn: string[] = [];
   const deferred: string[] = [];
-  const inside = (target: Bounds): boolean =>
-    boundsOverlap(target, contentPaperBounds) ||
-    (target.x + target.width >= contentPaperBounds.x &&
-      target.x <= contentPaperBounds.x + contentPaperBounds.width);
   for (const dimension of dimensions) {
     const seg = dimensionSegment(dimension);
     const y1Svg = svgY(seg.y1);
     const y2Svg = svgY(seg.y2);
-    const minX = Math.min(seg.x1, seg.x2);
-    const minY = Math.min(y1Svg, y2Svg);
-    const lineBounds = {
-      x: minX,
-      y: minY,
-      width: Math.max(Math.abs(seg.x2 - seg.x1), 20),
-      height: Math.max(Math.abs(y2Svg - y1Svg), 20),
-    };
-    const withinCanvas =
-      inside(lineBounds) &&
-      minY >= contentPaperBounds.y &&
-      minY + lineBounds.height <=
-        contentPaperBounds.y + contentPaperBounds.height;
-    if (withinCanvas) {
+    if (dimensionFitsContentPaper(dimension, contentPaperBounds)) {
       const midX = (seg.x1 + seg.x2) / 2;
       const midY = (y1Svg + y2Svg) / 2;
       const textAttrs = seg.isVertical
@@ -482,29 +433,7 @@ export const renderPresentationSvg = (
   const palette = presentationPalette;
   const topology = new DerivedTopology(storey.walls);
   const labelGroups = groupRoomsByFace(topology.faces, resolved.rooms);
-  const contentPlanBounds = unionBounds([
-    resolved.bounds,
-    ...storey.walls.flatMap((wall) => [
-      {
-        x: Math.min(wall.a.x, wall.b.x) - wall.thickness / 2,
-        y: Math.min(wall.a.y, wall.b.y) - wall.thickness / 2,
-        width: Math.abs(wall.a.x - wall.b.x) + wall.thickness,
-        height: Math.abs(wall.a.y - wall.b.y) + wall.thickness,
-      },
-    ]),
-    ...(storey.sites ?? []).flatMap((site) => {
-      const bounds = new SiteFeature(site).bounds;
-      return bounds ? [bounds] : [];
-    }),
-    ...storey.stairs.map((stair) => stair.bounds),
-    ...storey.voids.map((voidItem) => voidItem.bounds),
-    ...storey.objects.map((object) => new PlanObject(object).bounds),
-  ]);
-  const geometryPaper = paperRect(contentPlanBounds);
-  const contentPaper = {
-    ...geometryPaper,
-    width: Math.max(840, geometryPaper.width),
-  };
+  const contentPaper = presentationContentPaper(storey, resolved);
   const furnitureLayer = renderFurnitureLayer(
     storey,
     palette,
@@ -525,12 +454,9 @@ export const renderPresentationSvg = (
     ...(dimensionLayer.note ? [dimensionLayer.note] : []),
     ...furnitureLayer.notes,
   ];
-  const notesPanel = renderNotesPanel(
-    notes,
-    contentPaper,
-    palette,
-    interactive,
-  );
+  const notesPanel = interactive
+    ? { svg: "", height: 0 }
+    : renderNotesPanel(notes, contentPaper, palette, interactive);
   const width = contentPaper.width + 2 * paperMargin;
   const headerBandHeight = interactive ? interactiveHeaderHeight : headerHeight;
   const headerOffset = headerGap + headerBandHeight;

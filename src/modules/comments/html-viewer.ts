@@ -6,6 +6,10 @@ import {
   darkThemeForcedScope,
   darkThemeOsScope,
 } from "../render/dark-plan-theme.js";
+import {
+  extractLevelLegend,
+  type LevelLegendData,
+} from "../render/level-legend.js";
 import { escapeXml } from "../render/plan-graphics.js";
 import type { AreaMode, RenderStyle } from "../render/render-options.js";
 import { UnknownLevelError } from "../render/render-service.js";
@@ -188,6 +192,8 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .plan-svg .area-selection{fill:var(--selection-fill);stroke:var(--selected);stroke-width:2;stroke-dasharray:8 5;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;pointer-events:none}
 .plan-svg .area-selection.thread-room-selection{stroke-dasharray:none;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}
 .plan-svg .selection-overlay{pointer-events:none}
+.plan-svg [data-kind="object"].legend-highlight{filter:drop-shadow(0 0 4px var(--selected))}
+.plan-svg [data-kind="object"].legend-highlight text{fill:var(--selected)}
 ::selection{background:var(--text-selection);color:var(--ink)}
 .plan-svg #room-labels,.plan-svg #dimensions,.plan-svg #annotations,.plan-svg #header,.plan-svg #notes{pointer-events:none}
 .float-title-anchor{position:fixed;top:18px;left:20px;z-index:20}
@@ -247,6 +253,24 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .zoom-group{display:flex;align-items:center;gap:2px}
 .zoom-val{font-size:12px;color:var(--ink);font-variant-numeric:tabular-nums;font-weight:500;padding:0 4px}
 .count{display:inline-block;min-width:18px;text-align:center;background:var(--track);color:var(--muted);font-weight:600;font-size:10.5px;line-height:1;padding:3px 7px;border-radius:999px;margin-left:5px;font-variant-numeric:tabular-nums}
+.legend-toggle{display:inline-flex;align-items:center;gap:5px}
+.legend-toggle[hidden]{display:none}
+.legend-toggle.active,.legend-toggle[aria-expanded="true"]{background:var(--active-tint);color:var(--active-ink);box-shadow:0 1px 2px var(--shadow)}
+.legend-panel{position:fixed;left:20px;top:calc(72px + env(safe-area-inset-top,0px));z-index:15;width:296px;max-width:calc(100vw - 24px);max-height:min(62vh, calc(100vh - 190px));display:flex;flex-direction:column;border:1px solid var(--line);border-radius:16px;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 14px 34px var(--shadow-lg);color:var(--ink);overflow:hidden}
+.legend-panel[hidden]{display:none}
+.legend-head{display:flex;align-items:center;gap:8px;padding:11px 12px 9px 14px;border-bottom:1px solid var(--line-soft);flex:none}
+.legend-head strong{font-size:13px;font-weight:600;color:var(--ink);margin-right:auto}
+.legend-panel-count{margin-left:0}
+.legend-close{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:17px;line-height:1;cursor:pointer;flex:none}
+.legend-close:hover{background:var(--hover-tint);color:var(--ink)}
+.legend-body{overflow-y:auto;padding:8px 10px 12px;display:flex;flex-direction:column;gap:8px;scrollbar-width:thin;scrollbar-color:var(--scrollbar) transparent}
+.legend-section{display:flex;flex-direction:column;gap:3px}
+.legend-section-title{font-size:10.5px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--subtle);padding:2px 4px}
+.legend-row{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:var(--ink);font:inherit;font-size:12px;text-align:left;padding:6px 7px;border-radius:9px;cursor:pointer;transition:background-color .15s ease,color .15s ease}
+.legend-row:hover,.legend-row:focus-visible{background:var(--hover-tint)}
+.legend-key{display:inline-flex;align-items:center;justify-content:center;min-width:28px;padding:2px 6px;border-radius:6px;background:var(--track);color:var(--active-ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;font-weight:600;flex:none}
+.legend-label{min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.legend-note,.legend-dimension{font-size:11.5px;line-height:1.4;color:var(--body);padding:4px 7px;border-radius:8px;background:var(--surface-2);overflow-wrap:anywhere}
 .inspector{position:fixed;top:18px;right:18px;bottom:18px;z-index:10;width:var(--inspector-width, 348px);max-width:calc(100vw - 36px);border-radius:18px;background:var(--glass);backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid var(--line);box-shadow:0 8px 28px var(--shadow);display:flex;flex-direction:column;overflow:hidden;color:var(--ink)}
 .inspector.collapsed{display:none}
 .inspector-resize-handle{position:absolute;top:0;left:0;bottom:0;width:10px;cursor:ew-resize;touch-action:none;z-index:2;outline:none}
@@ -439,7 +463,7 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .sheet-handle{display:none}
 .sheet-close{display:none}
 .gesture-hint{display:none}
-.dock-btn:focus-visible,.pill:focus-visible,.tabs button:focus-visible,.chip:focus-visible,.btn:focus-visible,.btn-s:focus-visible,.version-item:focus-visible,.versions-toggle:focus-visible,.project-switcher summary:focus-visible,.project-option:focus-visible,.area-undo:focus-visible,.image-lightbox-close:focus-visible,.sheet-close:focus-visible,#theme-toggle:focus-visible,.send:focus-visible{outline:2px solid var(--selected);outline-offset:2px}
+.dock-btn:focus-visible,.pill:focus-visible,.tabs button:focus-visible,.chip:focus-visible,.btn:focus-visible,.btn-s:focus-visible,.version-item:focus-visible,.versions-toggle:focus-visible,.project-switcher summary:focus-visible,.project-option:focus-visible,.area-undo:focus-visible,.image-lightbox-close:focus-visible,.sheet-close:focus-visible,#theme-toggle:focus-visible,.send:focus-visible,.legend-row:focus-visible,.legend-close:focus-visible{outline:2px solid var(--selected);outline-offset:2px}
 .dock-btn:active,.pill:active,.tabs button:active,.chip:active,.btn:active,.btn-s:active,.version-item:active,.send:active{background:var(--active-tint)}
 .btn.primary:active,.btn-s.primary:active,.send:active:not(:disabled){background:var(--accent-hover);color:var(--on-accent)}
 @media (max-width: 767px), (max-height: 500px){
@@ -452,6 +476,9 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 .viewer-3d-compass{top:calc(70px + env(safe-area-inset-top,0px));right:calc(12px + env(safe-area-inset-right,0px))}
 .sun-popover{left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));bottom:calc(122px + env(safe-area-inset-bottom,0px));transform:none;width:auto;max-height:60vh;overflow-y:auto}
 .opening-style-popover{left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));bottom:calc(122px + env(safe-area-inset-bottom,0px));transform:none;width:auto;max-height:60vh;overflow-y:auto}
+.legend-panel{left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));top:auto;bottom:calc(122px + env(safe-area-inset-bottom,0px) + var(--keyboard-offset,0px));width:auto;max-width:none;max-height:55vh}
+.legend-row,.legend-close{min-height:44px}
+.legend-close{width:44px;height:44px}
 .dock{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;width:max-content;max-width:calc(100vw - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));flex-wrap:wrap;justify-content:center;row-gap:4px;border-radius:22px;z-index:14}
 .inspector,.popover{background:var(--glass);backdrop-filter:none;-webkit-backdrop-filter:none;border:1px solid var(--line);box-shadow:0 18px 48px var(--shadow-lg);overscroll-behavior:contain}
 .project-menu{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));left:calc(10px + env(safe-area-inset-left,0px));right:calc(10px + env(safe-area-inset-right,0px));max-height:60vh;overflow-y:auto}
@@ -484,6 +511,7 @@ body.inspector-resizing,body.inspector-resizing *{cursor:ew-resize !important;us
 #canvas:not(.inspector-closed) ~ .float-title-anchor{max-width:calc(100vw - min(360px, 55vw) - 20px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))}
 .gesture-hint{right:calc(min(360px, 55vw) + 20px + env(safe-area-inset-right,0px))}
 .area-preview{max-height:28vh}
+.legend-panel{left:calc(8px + env(safe-area-inset-left,0px));right:auto;top:calc(76px + env(safe-area-inset-top,0px));bottom:auto;width:min(292px,calc(100vw - min(360px,55vw) - 28px));max-height:calc(100vh - 150px)}
 }
 @media (pointer: coarse), (max-width: 767px), (max-height: 500px){
 .dock-btn,.pill,.tabs button,.chip,.btn,.btn-s,.version-item,.send{min-height:44px;min-width:44px}
@@ -3026,6 +3054,172 @@ const viewerDrawerScript = `  function showCreatedThread(threadId){
   }
 
 `;
+const viewerLegendScript = `  var legendOpen = false;
+  var legendHighlightedNodes = [];
+
+  function normalizeLegendData(raw){
+    var source = raw && typeof raw === "object" ? raw : {};
+    var objects = [];
+    if (Array.isArray(source.objects)) {
+      source.objects.forEach(function(item){
+        if (!item || typeof item !== "object") return;
+        objects.push({
+          key: String(item.key !== undefined && item.key !== null ? item.key : ""),
+          objectId: String(item.objectId !== undefined && item.objectId !== null ? item.objectId : ""),
+          name: String(item.name !== undefined && item.name !== null ? item.name : ""),
+          label: String(item.label !== undefined && item.label !== null ? item.label : "")
+        });
+      });
+    }
+    var annotations = Array.isArray(source.annotations) ? source.annotations.map(function(text){
+      return String(text !== undefined && text !== null ? text : "");
+    }) : [];
+    var deferredDimensions = Array.isArray(source.deferredDimensions) ? source.deferredDimensions.map(function(text){
+      return String(text !== undefined && text !== null ? text : "");
+    }) : [];
+    return { objects: objects, annotations: annotations, deferredDimensions: deferredDimensions };
+  }
+  function legendItemCount(legend){
+    return legend.objects.length + legend.annotations.length + legend.deferredDimensions.length;
+  }
+  function levelById(levelId){
+    var levels = Array.isArray(state.levels) ? state.levels : [];
+    for (var i = 0; i < levels.length; i++) {
+      if (levels[i] && levels[i].id === levelId) return levels[i];
+    }
+    return null;
+  }
+  function activeLegendData(){
+    var level = levelById(app.activeLevelId);
+    return normalizeLegendData(level && level.legend);
+  }
+  function updateLevelLegends(levels){
+    if (!Array.isArray(levels)) return;
+    var nextById = {};
+    levels.forEach(function(level){ if (level && level.id) nextById[level.id] = level; });
+    var current = Array.isArray(state.levels) ? state.levels : [];
+    state.levels = current.map(function(level){
+      var next = level && nextById[level.id];
+      if (!level || !next || next.legend === undefined) return level;
+      return {
+        id: level.id,
+        name: level.name,
+        order: level.order,
+        legend: normalizeLegendData(next.legend)
+      };
+    });
+  }
+  function clearLegendHighlight(){
+    legendHighlightedNodes.forEach(function(node){
+      if (node && node.classList) node.classList.remove("legend-highlight");
+    });
+    legendHighlightedNodes = [];
+  }
+  function svgObjectNodes(levelId, objectId){
+    var svg = planSvgForLevel(levelId);
+    if (!svg || typeof svg.querySelectorAll !== "function") return [];
+    var nodes = svg.querySelectorAll("[data-kind]");
+    var matched = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (!node || typeof node.getAttribute !== "function") continue;
+      if (node.getAttribute("data-kind") === "object" && node.getAttribute("data-id") === objectId) matched.push(node);
+    }
+    return matched;
+  }
+  function highlightLegendObject(objectId){
+    clearLegendHighlight();
+    if (!objectId || !app.activeLevelId) return;
+    var nodes = svgObjectNodes(app.activeLevelId, objectId);
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node.classList) node.classList.add("legend-highlight");
+      legendHighlightedNodes.push(node);
+    }
+  }
+  function legendSection(title, className){
+    var section = make("div", "legend-section " + className);
+    section.appendChild(make("div", "legend-section-title", title));
+    return section;
+  }
+  function legendObjectRow(item){
+    var title = item.label || item.name || item.key;
+    var row = button("", function(){ highlightLegendObject(item.objectId); }, "legend-row");
+    row.setAttribute("data-object-id", item.objectId);
+    row.setAttribute("data-object-key", item.key);
+    row.setAttribute("aria-label", "Highlight " + item.key + " " + title);
+    row.setAttribute("title", item.name && item.name !== item.label ? item.name : title);
+    row.appendChild(make("span", "legend-key", item.key));
+    row.appendChild(make("span", "legend-label", title));
+    row.addEventListener("mouseenter", function(){ highlightLegendObject(item.objectId); });
+    row.addEventListener("mouseleave", function(){ clearLegendHighlight(); });
+    row.addEventListener("focus", function(){ highlightLegendObject(item.objectId); });
+    row.addEventListener("blur", function(){ clearLegendHighlight(); });
+    return row;
+  }
+  function renderLegendBody(legend){
+    var body = document.getElementById("legend-body");
+    if (!body) return;
+    body.textContent = "";
+    if (legend.objects.length > 0) {
+      var objectsSection = legendSection("Objects", "legend-objects");
+      legend.objects.forEach(function(item){ objectsSection.appendChild(legendObjectRow(item)); });
+      body.appendChild(objectsSection);
+    }
+    if (legend.annotations.length > 0) {
+      var notesSection = legendSection("Notes", "legend-notes");
+      legend.annotations.forEach(function(text){ notesSection.appendChild(make("div", "legend-note", text)); });
+      body.appendChild(notesSection);
+    }
+    if (legend.deferredDimensions.length > 0) {
+      var dimensionsSection = legendSection("Dimensions", "legend-dimensions");
+      legend.deferredDimensions.forEach(function(text){ dimensionsSection.appendChild(make("div", "legend-dimension", text)); });
+      body.appendChild(dimensionsSection);
+    }
+  }
+  function updateLegend(){
+    clearLegendHighlight();
+    var legend = activeLegendData();
+    var total = legendItemCount(legend);
+    var available = app.viewMode !== "3d" && total > 0;
+    var toggle = document.getElementById("legend-toggle");
+    if (toggle) {
+      setNodeHidden(toggle, !available);
+      var expanded = available && legendOpen;
+      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+      if (toggle.classList) toggle.classList.toggle("active", expanded);
+    }
+    var countNode = document.getElementById("legend-count");
+    if (countNode) countNode.textContent = String(total);
+    var panelCount = document.getElementById("legend-panel-count");
+    if (panelCount) panelCount.textContent = String(total);
+    var panel = document.getElementById("legend-panel");
+    setNodeHidden(panel, !(available && legendOpen));
+    if (available) renderLegendBody(legend);
+    else {
+      var body = document.getElementById("legend-body");
+      if (body) body.textContent = "";
+    }
+  }
+  function setLegendOpen(open){
+    legendOpen = !!open;
+    updateLegend();
+  }
+  function wireLegend(){
+    var toggle = document.getElementById("legend-toggle");
+    if (toggle) toggle.addEventListener("click", function(){ setLegendOpen(!legendOpen); });
+    var closeButton = document.getElementById("legend-close");
+    if (closeButton) closeButton.addEventListener("click", function(){ setLegendOpen(false); });
+    document.addEventListener("keydown", function(event){
+      if (!legendOpen) return;
+      if (!event || event.key !== "Escape") return;
+      if (typeof event.preventDefault === "function") event.preventDefault();
+      setLegendOpen(false);
+      var reopen = document.getElementById("legend-toggle");
+      if (reopen && typeof reopen.focus === "function") reopen.focus();
+    });
+  }
+`;
 const viewerPlanRefreshScript = `  var planRefreshInFlight = false;
   var planRefreshQueued = false;
 
@@ -3154,6 +3348,8 @@ const viewerPlanRefreshScript = `  var planRefreshInFlight = false;
     if (updated === 0) return false;
     updateEntityLookup(payload.entities);
     updateStoreyScenes(payload.scene3d);
+    updateLevelLegends(payload.levels);
+    updateLegend();
     state.planRevision = Math.max(state.planRevision || 0, payload.planRevision);
     app.planRevision = Math.max(app.planRevision || 0, payload.planRevision);
     app.renderedPlanRevision = payload.planRevision;
@@ -3205,6 +3401,7 @@ const viewerInitScript = `  function updateLevelSummary(){
         app.activeLevelId = level.id;
         Array.prototype.forEach.call(pill.children, function(child){ child.classList.toggle("active", child.getAttribute("data-level-id") === level.id); });
         updateLevelSummary();
+        updateLegend();
         if (app.viewMode === "3d") {
           applyViewer3dStorey();
           return;
@@ -3394,6 +3591,7 @@ const viewerInitScript = `  function updateLevelSummary(){
   function init(){
     wireLevels();
     wireControls();
+    wireLegend();
     updateViewModeControls();
     initTheme();
     initInspectorWidth();
@@ -3408,6 +3606,7 @@ const viewerInitScript = `  function updateLevelSummary(){
     var active = document.querySelector(".level-view:not([hidden])");
     if (active) app.activeLevelId = active.getAttribute("data-level-id");
     wireResponsive();
+    updateLegend();
     renderDrawer();
     updateZoomReadout();
     applyVisualViewport();
@@ -3871,6 +4070,7 @@ const viewer3dScript = (
     }
     app.viewMode = nextMode;
     updateViewModeControls();
+    updateLegend();
     updateGestureHint();
     var viewer3d = document.getElementById("viewer-3d");
     if (nextMode === "3d") {
@@ -4253,6 +4453,7 @@ const viewerScriptFor = (bundleSource: string): string =>
     viewerVersionsScript,
     viewerDrawerScript,
     viewer3dScript(bundleSource),
+    viewerLegendScript,
     viewerPlanRefreshScript,
     viewerInitScript,
   ].join("\n");
@@ -4306,6 +4507,22 @@ const renderPlanLevelSvg = (
   ).replace(/^<svg\s/, '<svg class="plan-svg" ');
 };
 
+const legendForLevel = (
+  plan: HousePlan,
+  level: { id: string; name: string },
+): LevelLegendData => {
+  const storey = plan.storeys.find(
+    (candidate) => candidate.levelId === level.id,
+  );
+  if (!storey) throw new UnknownLevelError(level.name);
+  return extractLevelLegend(plan, storey);
+};
+
+const legendItemCount = (legend: LevelLegendData): number =>
+  legend.objects.length +
+  legend.annotations.length +
+  legend.deferredDimensions.length;
+
 const scene3dForLevels = (
   plan: HousePlan,
   levels: readonly { id: string }[],
@@ -4329,6 +4546,7 @@ export type PlanLevelViewUpdate = Readonly<{
   name: string;
   order: number;
   svg: string;
+  legend: LevelLegendData;
 }>;
 
 export type PlanViewUpdate = Readonly<{
@@ -4351,7 +4569,13 @@ export const renderPlanViewUpdate = (plan: HousePlan): PlanViewUpdate => {
       undefined,
     );
     entities[level.id] = entityIndex[level.id] ?? [];
-    return { id: level.id, name: level.name, order: level.order, svg };
+    return {
+      id: level.id,
+      name: level.name,
+      order: level.order,
+      svg,
+      legend: legendForLevel(plan, level),
+    };
   });
   return {
     planRevision: plan.revision,
@@ -4408,7 +4632,12 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
   const entityIndex = buildEntityIndex(input.plan);
   const filteredEntityIndex: Record<string, unknown> = {};
   const views: string[] = [];
-  const levelState: { id: string; name: string; order: number }[] = [];
+  const levelState: {
+    id: string;
+    name: string;
+    order: number;
+    legend: LevelLegendData;
+  }[] = [];
   includedLevels.forEach((level, index) => {
     const svg = renderPlanLevelSvg(
       input.plan,
@@ -4418,7 +4647,12 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
       input.areaMode,
     );
     views.push(renderLevelView(level, svg, index === 0));
-    levelState.push({ id: level.id, name: level.name, order: level.order });
+    levelState.push({
+      id: level.id,
+      name: level.name,
+      order: level.order,
+      legend: legendForLevel(input.plan, level),
+    });
     filteredEntityIndex[level.id] = entityIndex[level.id] ?? [];
   });
   const scene3d: Plan3dScene = scene3dForLevels(input.plan, includedLevels);
@@ -4447,6 +4681,10 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
     .join("");
   const singleLevel = input.levelName !== undefined || levelState.length <= 1;
   const activeLevelName = levelState[0]?.name ?? "";
+  const initialLegend =
+    levelState[0]?.legend ??
+    ({ objects: [], annotations: [], deferredDimensions: [] } as const);
+  const initialLegendCount = legendItemCount(initialLegend);
   const projectTitle = projectTitleMarkup(input);
   const levelSummary = `${escapeXml(activeLevelName)} · rev ${input.plan.revision}`;
   const versionsToggleMarkup = input.served
@@ -4493,6 +4731,7 @@ ${versionsPopoverMarkup}
 </div>
 <button id="walk-person" type="button" class="dock-btn walk-btn" aria-label="Walk through in first person" title="Drag onto the 3D floor to place, or click to walk" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="4.6" r="2.1"/><path d="M12 8.2v5.2"/><path d="M12 13.4 8.8 19.8"/><path d="M12 13.4 15.2 19.8"/><path d="M8.4 10.2 12 9l3.6 1.2"/></svg></button>
 <button id="toggle-openings" type="button" class="dock-btn openings-btn" aria-label="Close all doors and windows" title="Close all doors and windows" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 21h18"/><path d="M5 21V4h7v17"/><path d="M9.6 12.4v1.2"/><rect x="15" y="6.5" width="5" height="8" rx="0.6"/><path d="M17.5 6.5v8"/></svg></button><button id="sun-toggle" type="button" class="dock-btn sun-btn" aria-label="Sun lighting" title="Sun lighting" aria-haspopup="dialog" aria-expanded="false" aria-controls="sun-popover" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><span>Sun</span></button><button id="opening-style-toggle" type="button" class="dock-btn style-btn" aria-label="3D opening style" title="3D opening style" aria-haspopup="dialog" aria-expanded="false" aria-controls="opening-style-popover" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M12 4v16"/><path d="M3.5 10h17"/></svg><span>Style</span></button>
+<button id="legend-toggle" type="button" class="dock-btn legend-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="legend-panel"${initialLegendCount > 0 ? "" : " hidden"}>Legend <span id="legend-count" class="count">${initialLegendCount}</span></button>
 <div class="div"></div>
 <button id="notes-toggle" type="button" class="dock-btn">Comments <span id="notes-count" class="count">0</span></button>
 <div class="div"></div>
@@ -4501,6 +4740,7 @@ ${versionsPopoverMarkup}
 <div id="gesture-hint" class="gesture-hint" role="note" hidden><span>Tap: item note · Drag: area note · Two fingers: pan &amp; zoom</span><button id="gesture-hint-dismiss" type="button" class="btn">Got it</button></div>
 ${sunPopoverMarkup}
 ${openingStylePopoverMarkup}
+<div id="legend-panel" class="legend-panel" role="dialog" aria-labelledby="legend-title" hidden><div id="legend-head" class="legend-head"><strong id="legend-title">Legend</strong><span id="legend-panel-count" class="count legend-panel-count">${initialLegendCount}</span><button id="legend-close" type="button" class="legend-close" aria-label="Close legend">×</button></div><div id="legend-body" class="legend-body"></div></div>
 <aside id="notes-drawer" class="inspector" aria-label="Comments">
 <div id="notes-resize-handle" class="inspector-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize comments panel" aria-valuemin="280" aria-valuemax="760" aria-valuenow="348" tabindex="0" title="Drag to resize comments panel (double-click to reset)"></div>
 <div id="notes-handle" class="sheet-handle" role="separator" aria-label="Drag comments sheet"><span></span></div>

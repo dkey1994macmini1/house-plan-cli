@@ -444,6 +444,57 @@ describe("loopback comments serve", () => {
     }
   });
 
+  it("includes structured per-level legend data in /api/plan and refreshes it with the plan file", async () => {
+    const { planPath, plan, server } = await setup();
+    try {
+      const readLegend = async () => {
+        const response = await send(server.port, "/api/plan");
+        expect(response.status).toBe(200);
+        const body = JSON.parse(response.body) as {
+          ok: boolean;
+          data: {
+            levels: Array<{
+              legend: {
+                objects: unknown[];
+                annotations: string[];
+                deferredDimensions: string[];
+              };
+            }>;
+          };
+        };
+        expect(body.ok).toBe(true);
+        return body.data.levels[0]?.legend;
+      };
+      expect(await readLegend()).toEqual({
+        objects: [],
+        annotations: [],
+        deferredDimensions: [],
+      });
+      await savePlan(planPath, {
+        ...plan,
+        revision: plan.revision + 1,
+        storeys: plan.storeys.map((storey) => ({
+          ...storey,
+          annotations: [
+            {
+              id: "an-live",
+              name: "note-live",
+              text: "Live legend note",
+              at: { x: 20, y: 20 },
+            },
+          ],
+        })),
+      });
+      expect(await readLegend()).toEqual({
+        objects: [],
+        annotations: ["Live legend note"],
+        deferredDimensions: [],
+      });
+    } finally {
+      await server.close();
+    }
+  });
+
   it("serves GET /api/plan with rendered levels and 3D scene data that refresh after an external apply-proposal", async () => {
     const { plan, paths, server } = await setup();
     try {

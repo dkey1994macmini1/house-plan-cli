@@ -21,6 +21,26 @@ export const estimatedTextWidth = (
   fontSize = labelFontSize,
 ): number => text.length * fontSize * labelGlyphAdvance;
 
+export const wrapText = (
+  text: string,
+  fontSize: number,
+  maxWidth: number,
+): readonly string[] => {
+  const lines: string[] = [];
+  let current = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (estimatedTextWidth(candidate, fontSize) <= maxWidth || !current)
+      current = candidate;
+    else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [""];
+};
+
 /**
  * Bounds of a centered text block. The anchor is the block's center, so a
  * multiline label reserves the same clearance as its widest line.
