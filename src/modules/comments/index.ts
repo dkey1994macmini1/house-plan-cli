@@ -56,6 +56,15 @@ export {
   type WebhookConfig,
 } from "./model.js";
 export {
+  type DrawingSummary,
+  formatCommentMessage,
+  formatCommentThread,
+  formatListedThread,
+  summarizeDrawing,
+  summarizeProposal,
+  summarizeThread,
+} from "./projections.js";
+export {
   type AreaDrawingPayload,
   commentEventTypes,
   type DrawingPoint,

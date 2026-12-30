@@ -77,6 +77,8 @@ export type { ConnectingStairRun } from "./stair-runs.js";
 export { connectingStairRuns } from "./stair-runs.js";
 export type {
   PlanSurvey,
+  RoomFilteredSurvey,
+  RoomFilteredSurveyLevel,
   SurveyConnection,
   SurveyFace,
   SurveyLevel,
@@ -87,7 +89,7 @@ export type {
   SurveyStair,
   SurveyVoid,
 } from "./survey.js";
-export { surveyPlan } from "./survey.js";
+export { filterSurveyByRooms, surveyPlan } from "./survey.js";
 export type { DerivedFace } from "./topology.js";
 export {
   DerivedTopology,

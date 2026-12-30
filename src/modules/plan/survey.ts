@@ -131,6 +131,38 @@ export type PlanSurvey = Readonly<{
   levels: readonly SurveyLevel[];
 }>;
 
+/** Room-subset projection of a survey used by `survey --rooms` and `apply --rooms`. */
+export type RoomFilteredSurveyLevel = Readonly<{
+  name: string;
+  elevationCm: number;
+  order: number;
+  rooms: readonly SurveyRoom[];
+}>;
+
+export type RoomFilteredSurvey = Readonly<{
+  revision: number;
+  levels: readonly RoomFilteredSurveyLevel[];
+}>;
+
+/** Keep only rooms whose name is in `roomNames`, dropping levels left empty. */
+export const filterSurveyByRooms = (
+  survey: PlanSurvey,
+  roomNames: ReadonlySet<string> | undefined,
+): PlanSurvey | RoomFilteredSurvey => {
+  if (!roomNames) return survey;
+  return {
+    revision: survey.revision,
+    levels: survey.levels
+      .map((level) => ({
+        name: level.name,
+        elevationCm: level.elevationCm,
+        order: level.order,
+        rooms: level.rooms.filter((room) => roomNames.has(room.name)),
+      }))
+      .filter((level) => level.rooms.length > 0),
+  };
+};
+
 const emptyBounds: Bounds = { x: 0, y: 0, width: 0, height: 0 };
 
 const isRectangularFace = (face: DerivedFace): boolean =>
