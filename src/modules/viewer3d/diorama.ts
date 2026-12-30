@@ -38,7 +38,8 @@ import {
   defaultOpeningStyle,
   leafGeometryForStyle,
   type OpeningStyle,
-  openingStyleColors,
+  openingStyleColorsFor,
+  patioDoorCompositionForStyle,
   windowGeometryForStyle,
 } from "./opening-styles.js";
 
@@ -61,6 +62,8 @@ const palettes = {
     doorGlazedFrame: 0xb47d4f,
     doorSolidFrame: 0xb47d4f,
     doorPanel: 0xb47d4f,
+    doorExteriorFrame: 0xb47d4f,
+    doorExteriorPanel: 0xb47d4f,
     hardware: 0x3b342c,
     glass: 0xb8dce0,
     linen: 0xe9d9be,
@@ -93,6 +96,8 @@ const palettes = {
     doorGlazedFrame: 0xb47e4c,
     doorSolidFrame: 0xb47e4c,
     doorPanel: 0xb47e4c,
+    doorExteriorFrame: 0xb47e4c,
+    doorExteriorPanel: 0xb47e4c,
     hardware: 0x2b2622,
     glass: 0x8fbec7,
     linen: 0xceab8d,
@@ -124,6 +129,8 @@ type Finish =
   | "doorGlazedFrame"
   | "doorSolidFrame"
   | "doorPanel"
+  | "doorExteriorFrame"
+  | "doorExteriorPanel"
   | "hardware"
   | "glass"
   | "linen"
@@ -145,6 +152,8 @@ const finishes: readonly Finish[] = [
   "doorGlazedFrame",
   "doorSolidFrame",
   "doorPanel",
+  "doorExteriorFrame",
+  "doorExteriorPanel",
   "hardware",
   "glass",
   "linen",
@@ -567,6 +576,55 @@ export const createDiorama = (
     cutBoxIn(group, bounds, finish, segmentId, zeroOrigin, wall);
   };
 
+  const addStyledLeafBoxes = (
+    parent: Group,
+    styled: Readonly<{
+      panels: readonly AxisAlignedBox3d[];
+      frame: readonly AxisAlignedBox3d[];
+      glass: readonly AxisAlignedBox3d[];
+      hardware: readonly AxisAlignedBox3d[];
+    }>,
+    baseBounds: AxisAlignedBox3d,
+    origin: HorizontalPoint,
+    segmentId: string | null,
+    glazed: boolean,
+    exterior: boolean,
+  ): void => {
+    if (glazed) {
+      for (const member of styled.frame)
+        cutBoxIn(parent, member, "doorGlazedFrame", segmentId, origin);
+      for (const pane of styled.glass)
+        cutBoxIn(parent, pane, "glass", segmentId, origin);
+      for (const hardware of styled.hardware)
+        cutBoxIn(parent, hardware, "hardware", segmentId, origin);
+      return;
+    }
+    const frameFinish: Finish = exterior
+      ? "doorExteriorFrame"
+      : "doorSolidFrame";
+    const panelFinish: Finish = exterior ? "doorExteriorPanel" : "doorPanel";
+    if (styled.glass.length > 0) {
+      if (styled.panels.length > 0)
+        cutBoxIn(parent, baseBounds, panelFinish, segmentId, origin);
+      for (const member of styled.frame)
+        cutBoxIn(parent, member, frameFinish, segmentId, origin);
+      for (const pane of styled.glass)
+        cutBoxIn(parent, pane, "glass", segmentId, origin);
+      for (const panel of styled.panels)
+        cutBoxIn(parent, panel, panelFinish, segmentId, origin);
+      for (const hardware of styled.hardware)
+        cutBoxIn(parent, hardware, "hardware", segmentId, origin);
+      return;
+    }
+    cutBoxIn(parent, baseBounds, panelFinish, segmentId, origin);
+    for (const member of styled.frame)
+      cutBoxIn(parent, member, frameFinish, segmentId, origin);
+    for (const panel of styled.panels)
+      cutBoxIn(parent, panel, panelFinish, segmentId, origin);
+    for (const hardware of styled.hardware)
+      cutBoxIn(parent, hardware, "hardware", segmentId, origin);
+  };
+
   const addLeafPoseBoxes = (
     parent: Group,
     leaf: DoorLeaf3d,
@@ -574,6 +632,7 @@ export const createDiorama = (
     origin: HorizontalPoint,
     segmentId: string | null,
   ): void => {
+    const exterior = segmentId !== null;
     const styled = leafGeometryForStyle(
       {
         kind: leaf.kind,
@@ -581,6 +640,8 @@ export const createDiorama = (
         bounds: geometry.bounds,
         widthAxis: geometry.widthAxis,
         latchSide: geometry.latchSide,
+        isExterior: exterior,
+        exteriorSegmentId: segmentId,
       },
       currentOpeningStyle,
     );
@@ -593,31 +654,15 @@ export const createDiorama = (
         cutBoxIn(parent, pane, "glass", segmentId, origin);
       return;
     }
-    if (leaf.glazed) {
-      for (const member of styled.frame)
-        cutBoxIn(parent, member, "doorGlazedFrame", segmentId, origin);
-      for (const pane of styled.glass)
-        cutBoxIn(parent, pane, "glass", segmentId, origin);
-      for (const hardware of styled.hardware)
-        cutBoxIn(parent, hardware, "hardware", segmentId, origin);
-      return;
-    }
-    if (styled.glass.length > 0) {
-      for (const member of styled.frame)
-        cutBoxIn(parent, member, "doorSolidFrame", segmentId, origin);
-      for (const pane of styled.glass)
-        cutBoxIn(parent, pane, "glass", segmentId, origin);
-      for (const hardware of styled.hardware)
-        cutBoxIn(parent, hardware, "hardware", segmentId, origin);
-      return;
-    }
-    cutBoxIn(parent, geometry.bounds, "doorPanel", segmentId, origin);
-    for (const member of styled.frame)
-      cutBoxIn(parent, member, "doorSolidFrame", segmentId, origin);
-    for (const panel of styled.panels)
-      cutBoxIn(parent, panel, "doorSolidFrame", segmentId, origin);
-    for (const hardware of styled.hardware)
-      cutBoxIn(parent, hardware, "hardware", segmentId, origin);
+    addStyledLeafBoxes(
+      parent,
+      styled,
+      geometry.bounds,
+      origin,
+      segmentId,
+      leaf.glazed,
+      exterior,
+    );
   };
 
   const addDoorLeaf = (leaf: DoorLeaf3d, segmentId: string | null): void => {
@@ -664,6 +709,79 @@ export const createDiorama = (
       },
     });
   };
+
+  const addPatioDoor = (
+    door: Storey3dScene["doors"][number],
+    composition: NonNullable<ReturnType<typeof patioDoorCompositionForStyle>>,
+  ): void => {
+    const segmentId = door.exteriorSegmentId;
+    const hasFixedGeometry =
+      composition.fixedFrame.length > 0 ||
+      composition.fixedGlass.length > 0 ||
+      composition.fixedPanels.length > 0;
+    if (hasFixedGeometry) {
+      const fixedGroup = new Group();
+      fixedGroup.name = `door-fixed:${door.id}`;
+      group.add(fixedGroup);
+      for (const member of composition.fixedFrame)
+        cutBoxIn(fixedGroup, member, "doorGlazedFrame", segmentId, zeroOrigin);
+      for (const pane of composition.fixedGlass)
+        cutBoxIn(fixedGroup, pane, "glass", segmentId, zeroOrigin);
+      for (const panel of composition.fixedPanels)
+        cutBoxIn(fixedGroup, panel, "doorGlazedFrame", segmentId, zeroOrigin);
+    }
+    for (const leaf of composition.leaves) {
+      const leafGroup = new Group();
+      leafGroup.name = `door-leaf:${door.id}:${leaf.id}`;
+      group.add(leafGroup);
+      if (leaf.movement.kind === "hinge") {
+        const pivot = leaf.movement.pivot;
+        leafGroup.position.set(pivot.x, 0, pivot.z);
+        addStyledLeafBoxes(
+          leafGroup,
+          leaf.geometry,
+          leaf.bounds,
+          pivot,
+          segmentId,
+          true,
+          false,
+        );
+        const openRotationY = leaf.movement.openRotationY;
+        openingAnimators.push({
+          apply(progress) {
+            leafGroup.rotation.y = openRotationY * (1 - progress);
+          },
+        });
+        continue;
+      }
+      const closedOrigin = centeredHorizontal(leaf.bounds);
+      leafGroup.position.set(closedOrigin.x, 0, closedOrigin.z);
+      addStyledLeafBoxes(
+        leafGroup,
+        leaf.geometry,
+        leaf.bounds,
+        closedOrigin,
+        segmentId,
+        true,
+        false,
+      );
+      const move = leaf.movement.openTranslation;
+      if (move.x === 0 && move.z === 0) continue;
+      openingAnimators.push({
+        apply(progress) {
+          const openness = 1 - progress;
+          leafGroup.position.set(
+            closedOrigin.x + move.x * openness,
+            0,
+            closedOrigin.z + move.z * openness,
+          );
+        },
+      });
+    }
+  };
+
+  const widthAxisForBounds = (bounds: AxisAlignedBox3d): "x" | "z" =>
+    bounds.max.x - bounds.min.x >= bounds.max.z - bounds.min.z ? "x" : "z";
 
   const applyOpeningsProgress = (progress: number): void => {
     for (const animator of openingAnimators) animator.apply(progress);
@@ -812,14 +930,18 @@ export const createDiorama = (
       materials.get("doorGlazedFrame")?.color.setHex(palette.timber);
       materials.get("doorSolidFrame")?.color.setHex(palette.timber);
       materials.get("doorPanel")?.color.setHex(palette.timber);
+      materials.get("doorExteriorFrame")?.color.setHex(palette.timber);
+      materials.get("doorExteriorPanel")?.color.setHex(palette.timber);
       materials.get("hardware")?.color.setHex(palette.hardware);
       return;
     }
-    const colors = openingStyleColors[currentOpeningStyle];
+    const colors = openingStyleColorsFor(currentOpeningStyle, currentTheme);
     materials.get("windowFrame")?.color.setHex(colors.windowFrame);
     materials.get("doorGlazedFrame")?.color.setHex(colors.doorGlazedFrame);
     materials.get("doorSolidFrame")?.color.setHex(colors.doorSolidFrame);
     materials.get("doorPanel")?.color.setHex(colors.doorPanel);
+    materials.get("doorExteriorFrame")?.color.setHex(colors.doorExteriorFrame);
+    materials.get("doorExteriorPanel")?.color.setHex(colors.doorExteriorPanel);
     materials.get("hardware")?.color.setHex(colors.hardware);
   };
 
@@ -852,8 +974,25 @@ export const createDiorama = (
     addFloors(storey.floors);
     for (const wall of storey.wallPieces)
       cutBox(wall.bounds, wall.wallKind, wall.exteriorSegmentId, true);
-    for (const door of storey.doors)
+    for (const door of storey.doors) {
+      const composition = door.glazed
+        ? patioDoorCompositionForStyle(
+            {
+              openingBounds: door.openingBounds,
+              widthAxis: widthAxisForBounds(door.openingBounds),
+              widthCm: door.widthCm,
+              heightCm: door.heightCm,
+              variant: door.variant,
+            },
+            currentOpeningStyle,
+          )
+        : null;
+      if (composition) {
+        addPatioDoor(door, composition);
+        continue;
+      }
       for (const leaf of door.leaves) addDoorLeaf(leaf, door.exteriorSegmentId);
+    }
     for (const window of storey.windows) {
       const styled = windowGeometryForStyle(
         {

@@ -563,10 +563,9 @@ const runViewerScript = (
     "opening-style-close",
     "opening-style-original",
     "opening-style-farmhouse",
-    "opening-style-japandi",
     "opening-style-modern-barn",
+    "opening-style-japandi",
     "opening-style-mid-century",
-    "opening-style-soft-classic",
     "sun-mode-studio",
     "sun-mode-sun",
     "sun-location",
@@ -8878,7 +8877,7 @@ describe("3D viewer opening style switcher", () => {
     const popover = getElement("opening-style-popover");
     const original = getElement("opening-style-original");
     const farmhouse = getElement("opening-style-farmhouse");
-    const softClassic = getElement("opening-style-soft-classic");
+    const modernBarn = getElement("opening-style-modern-barn");
 
     expect(toggle.hidden).toBe(true);
     expect(popover.hidden).toBe(true);
@@ -8907,12 +8906,12 @@ describe("3D viewer opening style switcher", () => {
       "farmhouse",
     );
 
-    softClassic.dispatch("click");
-    expect(stub.calls.setOpeningStyle.at(-1)).toBe("soft-classic");
-    expect(softClassic.getAttribute("aria-pressed")).toBe("true");
+    modernBarn.dispatch("click");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("modern-barn");
+    expect(modernBarn.getAttribute("aria-pressed")).toBe("true");
     expect(farmhouse.getAttribute("aria-pressed")).toBe("false");
     expect(browser.storageValues["house-plan.viewer3d.openingStyle"]).toBe(
-      "soft-classic",
+      "modern-barn",
     );
 
     getElement("opening-style-close").dispatch("click");
@@ -8927,8 +8926,30 @@ describe("3D viewer opening style switcher", () => {
 
     getElement("view-3d").dispatch("click");
     expect(toggle.hidden).toBe(false);
-    expect(stub.calls.setOpeningStyle.at(-1)).toBe("soft-classic");
-    expect(softClassic.getAttribute("aria-pressed")).toBe("true");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("modern-barn");
+    expect(modernBarn.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("migrates the legacy soft-classic stored style to farmhouse", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+      storage: {
+        initial: { "house-plan.viewer3d.openingStyle": "soft-classic" },
+      },
+    });
+    browser.getElement("view-3d").dispatch("click");
+    expect(stub.calls.setOpeningStyle.at(-1)).toBe("farmhouse");
+    expect(
+      browser
+        .getElement("opening-style-farmhouse")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(browser.storageValues["house-plan.viewer3d.openingStyle"]).toBe(
+      "farmhouse",
+    );
   });
 
   it("restores the stored style on load and falls back to original when localStorage is blocked or invalid", () => {
@@ -8991,10 +9012,9 @@ describe("3D viewer opening style switcher", () => {
     for (const style of [
       "original",
       "farmhouse",
-      "japandi",
       "modern-barn",
+      "japandi",
       "mid-century",
-      "soft-classic",
     ]) {
       expect(html).toContain(`id="opening-style-${style}"`);
       expect(html).toContain(`data-opening-style="${style}"`);

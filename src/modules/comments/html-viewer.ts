@@ -90,7 +90,7 @@ export const escapeJsonForScript = (value: unknown): string =>
 const viewerCss = `
 :root{--bg:#F5F3EF;--ink:#2f3c40;--body:#465659;--muted:#6d7a7d;--subtle:#94a0a2;--line:rgba(110,116,112,0.16);--line-soft:rgba(110,116,112,0.10);--line-strong:rgba(110,116,112,0.28);--accent:#4c7480;--accent-hover:#3f626d;--active-ink:#2d4d56;--active-tint:#e7f0f2;--active-soft:#e7f0f2;--active-line:rgba(76,116,128,0.28);--hover-tint:rgba(76,116,128,0.06);--track:rgba(110,116,112,0.08);--scrollbar:rgba(110,116,112,0.24);--on-accent:#fbfdfd;--glass:#fbfaf6;--surface:#fbfaf6;--surface-2:#fcfbf8;--card:#fcfbf8;--field:#f1f0ea;--selection-fill:rgba(76,116,128,0.15);--selected:#426873;--text-selection:rgba(76,116,128,0.24);--focus-ring:rgba(76,116,128,0.18);--shadow:rgba(70,80,82,0.07);--shadow-lg:rgba(70,80,82,0.13);--scrim:rgba(36,44,46,0.24);--wait:#c08d5e;--open:#4c7480;--done:#7f968e;--agent-line:rgba(76,116,128,0.38);--error-bg:#f6eae6;--error-ink:#8c4a38;--error-line:rgba(150,74,54,0.22)}
 :root{--walk-drop-accent:#b77355;--walk-drop-tint:rgba(183,115,85,0.20);--walk-drop-line:rgba(183,115,85,0.46)}
-:root{--opening-swatch-original:linear-gradient(135deg,#8f5e38 0 50%,#b47d4f 50% 100%);--opening-swatch-farmhouse:#2e3236;--opening-swatch-japandi:#d6be9b;--opening-swatch-modern-barn:#2a2e33;--opening-swatch-mid-century:#9b5b36;--opening-swatch-soft-classic:#f4efe5}
+:root{--opening-swatch-original:linear-gradient(135deg,#8f5e38 0 50%,#b47d4f 50% 100%);--opening-swatch-farmhouse:linear-gradient(135deg,#f2ede3 0 55%,#c5a47e 55% 100%);--opening-swatch-japandi:#d6be9b;--opening-swatch-modern-barn:#2a2e33;--opening-swatch-mid-century:#9b5b36}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",sans-serif;-webkit-font-smoothing:antialiased;font-size:13px}
 .stage{position:relative;width:100%;height:100%;background-color:#F7F5F2;background-image:radial-gradient(circle,rgba(29,29,31,0.08) 0.9px,transparent 1px);background-size:22px 22px}
@@ -165,7 +165,6 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .opening-style-swatch[data-style="japandi"]{background:var(--opening-swatch-japandi)}
 .opening-style-swatch[data-style="modern-barn"]{background:var(--opening-swatch-modern-barn)}
 .opening-style-swatch[data-style="mid-century"]{background:var(--opening-swatch-mid-century)}
-.opening-style-swatch[data-style="soft-classic"]{background:var(--opening-swatch-soft-classic);border-color:var(--line-strong)}
 .opening-style-name{display:flex;flex-direction:column;gap:1px;min-width:0}
 .opening-style-name small{font-size:10.5px;font-weight:500;color:var(--muted)}
 .opening-style-note{font-size:11px;color:var(--muted)}
@@ -511,7 +510,7 @@ const darkChromeRules: readonly string[] = [
   ".minimap-person-pin{fill:#d99570;stroke:#241f1a}",
   ".minimap-person-core{fill:#241f1a}",
   ":root{--walk-drop-accent:#d99570;--walk-drop-tint:rgba(217,149,112,0.24);--walk-drop-line:rgba(217,149,112,0.55)}",
-  ":root{--opening-swatch-original:linear-gradient(135deg,#9a6842 0 50%,#c0885a 50% 100%);--opening-swatch-farmhouse:#3a3f44;--opening-swatch-japandi:#c9b08c;--opening-swatch-modern-barn:#383d43;--opening-swatch-mid-century:#ad6a42;--opening-swatch-soft-classic:#e7e1d6}",
+  ":root{--opening-swatch-original:linear-gradient(135deg,#9a6842 0 50%,#c0885a 50% 100%);--opening-swatch-farmhouse:linear-gradient(135deg,#dcd6ca 0 55%,#9a7d5c 55% 100%);--opening-swatch-japandi:#c9b08c;--opening-swatch-modern-barn:#383d43;--opening-swatch-mid-century:#ad6a42}",
 ];
 
 const scopedDarkChromeRule = (rule: string, scope: string): string => {
@@ -557,11 +556,10 @@ const openingStylePopoverMarkup = `<div id="opening-style-popover" class="openin
 <div class="opening-style-head"><strong>Opening style</strong><button id="opening-style-close" type="button" class="btn" aria-label="Close opening style panel">×</button></div>
 <div class="opening-style-list" role="group" aria-label="Window and door style">
 <button id="opening-style-original" type="button" class="opening-style-option active" data-opening-style="original" aria-pressed="true"><span class="opening-style-swatch" data-style="original" aria-hidden="true"></span><span class="opening-style-name">Original<small>Default light wood</small></span></button>
-<button id="opening-style-farmhouse" type="button" class="opening-style-option" data-opening-style="farmhouse" aria-pressed="false"><span class="opening-style-swatch" data-style="farmhouse" aria-hidden="true"></span><span class="opening-style-name">Modern Farmhouse<small>Charcoal frames · transom bar</small></span></button>
-<button id="opening-style-japandi" type="button" class="opening-style-option" data-opening-style="japandi" aria-pressed="false"><span class="opening-style-swatch" data-style="japandi" aria-hidden="true"></span><span class="opening-style-name">Japandi<small>Pale ash · clean glass</small></span></button>
+<button id="opening-style-farmhouse" type="button" class="opening-style-option" data-opening-style="farmhouse" aria-pressed="false"><span class="opening-style-swatch" data-style="farmhouse" aria-hidden="true"></span><span class="opening-style-name">Modern Farmhouse<small>Warm cream · French patio doors</small></span></button>
 <button id="opening-style-modern-barn" type="button" class="opening-style-option" data-opening-style="modern-barn" aria-pressed="false"><span class="opening-style-swatch" data-style="modern-barn" aria-hidden="true"></span><span class="opening-style-name">Modern Barn<small>Anthracite · panoramic glass</small></span></button>
+<button id="opening-style-japandi" type="button" class="opening-style-option" data-opening-style="japandi" aria-pressed="false"><span class="opening-style-swatch" data-style="japandi" aria-hidden="true"></span><span class="opening-style-name">Japandi<small>Pale ash · clean glass</small></span></button>
 <button id="opening-style-mid-century" type="button" class="opening-style-option" data-opening-style="mid-century" aria-pressed="false"><span class="opening-style-swatch" data-style="mid-century" aria-hidden="true"></span><span class="opening-style-name">Mid-Century<small>Teak · clerestory transom</small></span></button>
-<button id="opening-style-soft-classic" type="button" class="opening-style-option" data-opening-style="soft-classic" aria-pressed="false"><span class="opening-style-swatch" data-style="soft-classic" aria-hidden="true"></span><span class="opening-style-name">Soft Classic<small>Cream timber · French doors</small></span></button>
 </div>
 <div class="opening-style-note">Appearance only · saved on this device</div>
 </div>`;
@@ -3265,17 +3263,25 @@ const viewer3dScript = (
   });
   var OPENING_STYLE_STORAGE_KEY = "house-plan.viewer3d.openingStyle";
   var OPENING_STYLE_DEFAULT = "original";
-  var OPENING_STYLE_IDS = ["original", "farmhouse", "japandi", "modern-barn", "mid-century", "soft-classic"];
+  var OPENING_STYLE_IDS = ["original", "farmhouse", "modern-barn", "japandi", "mid-century"];
   var openingStylePopoverOpen = false;
 
   function isOpeningStyleId(value){
     return typeof value === "string" && OPENING_STYLE_IDS.indexOf(value) !== -1;
   }
 
+  function normalizeOpeningStyleId(value){
+    if (value === "soft-classic") return "farmhouse";
+    return isOpeningStyleId(value) ? value : null;
+  }
+
   function readStoredOpeningStyle(){
     try {
       var raw = window.localStorage.getItem(OPENING_STYLE_STORAGE_KEY);
-      return isOpeningStyleId(raw) ? raw : OPENING_STYLE_DEFAULT;
+      var normalized = normalizeOpeningStyleId(raw);
+      if (normalized === null) return OPENING_STYLE_DEFAULT;
+      if (normalized !== raw) writeStoredOpeningStyle(normalized);
+      return normalized;
     } catch (error) {
       warnIgnored("opening style storage read", error);
       return OPENING_STYLE_DEFAULT;
@@ -3323,7 +3329,8 @@ const viewer3dScript = (
   }
 
   function setOpeningStyle(style){
-    var next = isOpeningStyleId(style) ? style : OPENING_STYLE_DEFAULT;
+    var normalized = normalizeOpeningStyleId(style);
+    var next = normalized === null ? OPENING_STYLE_DEFAULT : normalized;
     app.openingStyle = next;
     writeStoredOpeningStyle(next);
     updateOpeningStyleControls();
