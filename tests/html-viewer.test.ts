@@ -460,6 +460,7 @@ const runViewerScript = (
     "walls-full",
     "orbit-quarter",
     "walk-person",
+    "walk-drag-ghost",
     "toggle-openings",
     "viewer-3d",
     "viewer-3d-notice",
@@ -563,6 +564,9 @@ const runViewerScript = (
   walkPersonElement?.setAttribute("class", "dock-btn walk-btn");
   walkPersonElement?.setAttribute("aria-pressed", "false");
   walkPersonElement?.setAttribute("hidden", "");
+  const walkDragGhostElement = elements.get("walk-drag-ghost");
+  walkDragGhostElement?.setAttribute("class", "walk-drag-ghost");
+  walkDragGhostElement?.setAttribute("hidden", "");
   const openingsToggleElement = elements.get("toggle-openings");
   openingsToggleElement?.setAttribute("class", "dock-btn openings-btn");
   openingsToggleElement?.setAttribute("aria-pressed", "false");
@@ -7393,13 +7397,18 @@ type Viewer3dStubCalls = {
   resetView: number;
   enterFirstPerson: unknown[];
   enterFirstPersonAtScreen: Array<{ clientX: number; clientY: number }>;
+  previewFirstPersonDropAtScreen: Array<{ clientX: number; clientY: number }>;
+  clearFirstPersonDropPreview: number;
   exitFirstPerson: number;
   onZoomChange?: (zoomPercent: number) => void;
   onFirstPersonChange?: (active: boolean, wallMode: string) => void;
 };
 
 const makeViewer3dStub = (
-  stubOptions: Readonly<{ placementResult?: boolean }> = {},
+  stubOptions: Readonly<{
+    placementResult?: boolean;
+    previewResult?: boolean | ((clientX: number, clientY: number) => boolean);
+  }> = {},
 ) => {
   const calls: Viewer3dStubCalls = {
     containers: [],
@@ -7412,6 +7421,8 @@ const makeViewer3dStub = (
     resetView: 0,
     enterFirstPerson: [],
     enterFirstPersonAtScreen: [],
+    previewFirstPersonDropAtScreen: [],
+    clearFirstPersonDropPreview: 0,
     exitFirstPerson: 0,
   };
   const factory = {
@@ -7455,6 +7466,15 @@ const makeViewer3dStub = (
         enterFirstPersonAtScreen(clientX: number, clientY: number) {
           calls.enterFirstPersonAtScreen.push({ clientX, clientY });
           return stubOptions.placementResult !== false;
+        },
+        previewFirstPersonDropAtScreen(clientX: number, clientY: number) {
+          calls.previewFirstPersonDropAtScreen.push({ clientX, clientY });
+          if (typeof stubOptions.previewResult === "function")
+            return stubOptions.previewResult(clientX, clientY);
+          return stubOptions.previewResult !== false;
+        },
+        clearFirstPersonDropPreview() {
+          calls.clearFirstPersonDropPreview += 1;
         },
         exitFirstPerson() {
           calls.exitFirstPerson += 1;
@@ -8115,5 +8135,197 @@ describe("3D viewer first-person walk drag edge cases", () => {
     while (scheduled.length > 0) scheduled.shift()?.();
     walk.dispatch("click");
     expect(stub.calls.enterFirstPerson).toHaveLength(1);
+  });
+});
+
+describe("3D viewer Pegman drag-and-drop ghost", () => {
+  it("shows the floating person ghost during mouse and touch drags, tracks the pointer and valid state, and hides it on drop", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub({
+      previewResult: (clientX) => clientX < 600,
+    });
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    const ghost = getElement("walk-drag-ghost");
+    getElement("view-3d").dispatch("click");
+    expect(ghost.hidden).toBe(true);
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 71,
+      pointerType: "mouse",
+    });
+    walk.dispatch("pointermove", {
+      clientX: 102,
+      clientY: 401,
+      pointerId: 71,
+      pointerType: "mouse",
+    });
+    expect(ghost.hidden).toBe(true);
+    expect(stub.calls.previewFirstPersonDropAtScreen).toHaveLength(0);
+
+    walk.dispatch("pointermove", {
+      clientX: 300,
+      clientY: 320,
+      pointerId: 71,
+      pointerType: "mouse",
+    });
+    expect(ghost.hidden).toBe(false);
+    expect(ghost.style.left).toBe("300px");
+    expect(ghost.style.top).toBe("320px");
+    expect(ghost.getAttribute("data-valid")).toBe("true");
+    expect(ghost.classList.contains("valid")).toBe(true);
+    expect(ghost.classList.contains("invalid")).toBe(false);
+    expect(walk.classList.contains("dragging")).toBe(true);
+    expect(stub.calls.previewFirstPersonDropAtScreen.at(-1)).toEqual({
+      clientX: 300,
+      clientY: 320,
+    });
+
+    walk.dispatch("pointermove", {
+      clientX: 850,
+      clientY: 320,
+      pointerId: 71,
+      pointerType: "touch",
+    });
+    expect(ghost.hidden).toBe(false);
+    expect(ghost.style.left).toBe("850px");
+    expect(ghost.style.top).toBe("320px");
+    expect(ghost.getAttribute("data-valid")).toBe("false");
+    expect(ghost.classList.contains("invalid")).toBe(true);
+    expect(ghost.classList.contains("valid")).toBe(false);
+
+    walk.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 71,
+      pointerType: "touch",
+    });
+    expect(ghost.getAttribute("data-valid")).toBe("true");
+
+    walk.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 71,
+      pointerType: "touch",
+    });
+    expect(ghost.hidden).toBe(true);
+    expect(ghost.getAttribute("data-valid")).toBeNull();
+    expect(ghost.classList.contains("valid")).toBe(false);
+    expect(ghost.classList.contains("invalid")).toBe(false);
+    expect(walk.classList.contains("dragging")).toBe(false);
+    expect(stub.calls.clearFirstPersonDropPreview).toBeGreaterThanOrEqual(1);
+    expect(stub.calls.enterFirstPersonAtScreen).toEqual([
+      { clientX: 500, clientY: 350 },
+    ]);
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+  });
+
+  it("cancels the ghost and preview on Escape and pointercancel without entering walk mode", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub({ placementResult: false });
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement, documentEvents } = browser;
+    const walk = getElement("walk-person");
+    const ghost = getElement("walk-drag-ghost");
+    getElement("view-3d").dispatch("click");
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 81,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 81,
+    });
+    expect(ghost.hidden).toBe(false);
+    documentEvents.dispatch("keydown", { key: "Escape" });
+    expect(ghost.hidden).toBe(true);
+    expect(walk.releasedPointers).toEqual([81]);
+    expect(stub.calls.clearFirstPersonDropPreview).toBeGreaterThanOrEqual(1);
+    expect(stub.calls.previewFirstPersonDropAtScreen.length).toBeGreaterThan(0);
+    walk.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 81,
+    });
+    expect(stub.calls.enterFirstPersonAtScreen).toHaveLength(0);
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+
+    const clearsAfterEscape = stub.calls.clearFirstPersonDropPreview;
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 82,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 82,
+    });
+    expect(ghost.hidden).toBe(false);
+    walk.dispatch("pointercancel", { pointerId: 82 });
+    expect(ghost.hidden).toBe(true);
+    expect(walk.releasedPointers).toEqual([81, 82]);
+    expect(stub.calls.clearFirstPersonDropPreview).toBeGreaterThan(
+      clearsAfterEscape,
+    );
+    expect(stub.calls.enterFirstPersonAtScreen).toHaveLength(0);
+    expect(stub.calls.enterFirstPerson).toHaveLength(0);
+  });
+
+  it("does not start a placement drag while already walking and lets a click exit walk mode", () => {
+    const plan = twoStoreyPlan();
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({ plan, viewer3dFactory: stub.factory });
+    const { getElement } = browser;
+    const walk = getElement("walk-person");
+    const ghost = getElement("walk-drag-ghost");
+    getElement("view-3d").dispatch("click");
+    walk.dispatch("click");
+    expect(stub.calls.enterFirstPerson).toHaveLength(1);
+    stub.calls.onFirstPersonChange?.(true, "full");
+    const previewsBefore = stub.calls.previewFirstPersonDropAtScreen.length;
+
+    walk.dispatch("pointerdown", {
+      clientX: 100,
+      clientY: 400,
+      pointerId: 91,
+    });
+    walk.dispatch("pointermove", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 91,
+    });
+    walk.dispatch("pointerup", {
+      clientX: 500,
+      clientY: 350,
+      pointerId: 91,
+    });
+    expect(ghost.hidden).toBe(true);
+    expect(stub.calls.previewFirstPersonDropAtScreen).toHaveLength(
+      previewsBefore,
+    );
+    expect(walk.capturedPointers).toEqual([]);
+    walk.dispatch("click");
+    expect(stub.calls.exitFirstPerson).toBe(1);
+    expect(stub.calls.enterFirstPersonAtScreen).toHaveLength(0);
+  });
+
+  it("ships the floating ghost markup, grab cursors, and light/dark drop tokens", () => {
+    const html = renderTwo();
+    expect(html).toContain('id="walk-drag-ghost"');
+    expect(html).toContain(".walk-drag-ghost{");
+    expect(html).toContain(".walk-drag-ghost.valid{");
+    expect(html).toContain(".walk-drag-ghost.invalid{");
+    expect(html).toContain(".walk-btn{cursor:grab}");
+    expect(html).toContain("Drag onto the 3D floor to place, or click to walk");
+    expect(html).toContain("--walk-drop-accent:#b77355");
+    expect(html).toContain("--walk-drop-accent:#d99570");
   });
 });
