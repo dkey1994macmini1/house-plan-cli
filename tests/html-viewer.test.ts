@@ -16,18 +16,25 @@ import {
   renderHtmlToFile,
 } from "../src/modules/comments/index.js";
 import {
-  type FreehandStrokeOptions,
-  perfectFreehandBrowserSource,
-  strokeToSvgPath,
-} from "../src/modules/comments/perfect-freehand.js";
-import {
   MessageIdSchema,
   ProposalIdSchema,
   ThreadIdSchema,
 } from "../src/modules/comments/schema.js";
+import { ArtifactSafetyError } from "../src/modules/filesystem/index.js";
 import type { HousePlan } from "../src/modules/plan/index.js";
-import { ArtifactSafetyError } from "../src/modules/render/artifact-fs.js";
 import { parseRenderSettings } from "../src/modules/render/render-options.js";
+import {
+  type FreehandStrokeOptions,
+  perfectFreehandBrowserSource,
+  strokeToSvgPath,
+} from "../src/modules/viewer/index.js";
+import {
+  computeSolarDaySummary,
+  computeSolarPosition,
+  isValidSolarDate,
+  resolveTimezoneOffsetMinutes,
+  solarDirectionVector3,
+} from "../src/modules/viewer3d/index.js";
 import { fixedClock, groundPlan, twoStoreyPlan } from "./comments-fixture.js";
 
 const expectOk = <T, E extends Readonly<{ message: string }>>(
@@ -8466,6 +8473,11 @@ const makeViewer3dStub = (
     exitFirstPerson: 0,
   };
   const factory = {
+    computeSolarDaySummary,
+    computeSolarPosition,
+    isValidSolarDate,
+    resolveTimezoneOffsetMinutes,
+    solarDirectionVector3,
     createViewer3dRuntime(options: {
       container: unknown;
       onZoomChange?: (zoomPercent: number) => void;
@@ -9799,6 +9811,28 @@ describe("3D viewer Sun panel and compass", () => {
     expect(sunPopover.hidden).toBe(true);
     expect(sunToggle.hidden).toBe(true);
     expect(getElement("sun-play").textContent).toBe("▶");
+  });
+
+  it("delegates Sun calculations to the bundled HousePlanViewer3d solar API", () => {
+    const stub = makeViewer3dStub();
+    const originalCompute = stub.factory.computeSolarPosition;
+    let positionCalls = 0;
+    stub.factory.computeSolarPosition = (
+      input: Parameters<typeof originalCompute>[0],
+    ) => {
+      positionCalls += 1;
+      return originalCompute(input);
+    };
+    const browser = runViewerScript({
+      plan: groundPlan(),
+      viewer3dFactory: stub.factory,
+    });
+    browser.getElement("view-3d").dispatch("click");
+    browser.getElement("sun-toggle").dispatch("click");
+    expect(positionCalls).toBeGreaterThan(0);
+    expect(browser.getElement("sun-location").textContent).toBe(
+      "Default · 52.0°N 19.5°E (set via CLI)",
+    );
   });
 
   it("shows the default Central Poland location when the plan has no site location", () => {

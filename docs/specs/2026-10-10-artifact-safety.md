@@ -13,7 +13,7 @@ Ryzyko z kodu (§4.3): all-levels zapisywał pliki kolejno + manifest na końcu 
 
 ## Decyzje
 
-- **Adapter bezpiecznych artefaktów** (`src/modules/render/artifact-fs.ts`), nie god-handler w `bin.ts`. Granica filesystem dla render module.
+- **Adapter bezpiecznych artefaktów** (`src/modules/filesystem/artifact-fs.ts`, eksportowany przez `src/modules/filesystem/index.ts`), nie god-handler w `bin.ts`. Granica filesystem dla operacji artefaktów.
 - **Alias detection** przez `resolve()` equality OR realpath equality OR `(dev, ino)` identity **na stat follow-symlinks**. `lstat` nie wykrywa symlink-out→plan (pisze przez link); `resolve()` sam nie wykrywa hardlink ani symlink.
 - **Polityka istniejących outputów (default odmowa):** nowy bundle/arteftakt → odmowa gdy target istnieje (albo dir nie-pusty); `--overwrite` = świadoma wymiana wygenerowanych artefaktów. **Chronione inputy pozostają chronione nawet z `--overwrite`.**
 - **Level name ≠ filename:** `safeLevelSlug` dekoduje separator-paths deterministycznie (`a\b` → `a--b`, `.` → `_`), **odmawia** całości-segment `..` (escape attempt nie jest cicho remapowany), neutralizuje control chars i Windows reserved names, rozwiązuje kolizje `-2`/`-3`. Plan zachowuje authored nazwę; manifest mapuje filename→real name.

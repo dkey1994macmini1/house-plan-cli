@@ -1,4 +1,4 @@
-import type { Diagnostic } from "../plan/model.js";
+import type { Diagnostic } from "../plan/index.js";
 
 export class PlanValidationError extends Error {
   constructor(readonly diagnostics: readonly Diagnostic[]) {

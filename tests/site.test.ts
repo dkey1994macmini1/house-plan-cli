@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { apply, emptyPlan, resolvePlan } from "../src/house-plan.js";
-import { renderPlanViewUpdate } from "../src/modules/comments/html-viewer.js";
 import {
   compassDirectionFor,
   decodeHousePlan,
@@ -14,6 +13,7 @@ import {
   validate,
 } from "../src/modules/plan/index.js";
 import { renderSvg } from "../src/modules/render/svg-renderer.js";
+import { renderPlanViewUpdate } from "../src/modules/viewer/index.js";
 import {
   buildPlan3dScene,
   type RoofShadowPanel3d,

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { ObjectClearance, ObjectDimension } from "../plan/schema.js";
+import { ObjectClearance, ObjectDimension } from "../plan/index.js";
 
 const PresetId = Schema.String.pipe(
   Schema.filter((id) => id.trim().length > 0 || "must be a nonblank preset ID"),

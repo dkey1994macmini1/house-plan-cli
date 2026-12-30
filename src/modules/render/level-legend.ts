@@ -1,14 +1,15 @@
-import { PlanObject, SiteFeature } from "../plan/domain-objects.js";
-import { boundsOverlap } from "../plan/geometry.js";
-import type {
-  Bounds,
-  Dimension,
-  HousePlan,
-  ObjectBox,
-  ResolvedStorey,
-  Storey,
-} from "../plan/model.js";
-import { resolvePlan } from "../plan/resolution.js";
+import {
+  type Bounds,
+  boundsOverlap,
+  type Dimension,
+  type HousePlan,
+  type ObjectBox,
+  PlanObject,
+  type ResolvedStorey,
+  resolvePlan,
+  SiteFeature,
+  type Storey,
+} from "../plan/index.js";
 import { estimatedTextWidth, wrapText } from "./label-placement.js";
 import { dimensionSegment, svgY } from "./plan-graphics.js";
 import { paperRect, unionBounds } from "./presentation-bounds.js";

@@ -40,13 +40,13 @@ import {
   existingAssetBytes,
   writeCommentAsset,
 } from "../src/modules/comments/store.js";
+import { ArtifactSafetyError } from "../src/modules/filesystem/index.js";
 import {
   apply,
   emptyPlan,
   type HousePlan,
   type Storey,
 } from "../src/modules/plan/index.js";
-import { ArtifactSafetyError } from "../src/modules/render/artifact-fs.js";
 import {
   cropBoundsFor,
   defaultCropWidth,

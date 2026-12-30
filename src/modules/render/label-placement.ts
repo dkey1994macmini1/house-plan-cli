@@ -1,8 +1,12 @@
-import { PlanObject } from "../plan/domain-objects.js";
-import { boundsOverlap } from "../plan/geometry.js";
-import type { Bounds, Point, Storey } from "../plan/model.js";
-import type { DerivedFace } from "../plan/topology.js";
-import { pointStrictlyInsideFace } from "../plan/topology.js";
+import {
+  type Bounds,
+  boundsOverlap,
+  type DerivedFace,
+  PlanObject,
+  type Point,
+  pointStrictlyInsideFace,
+  type Storey,
+} from "../plan/index.js";
 
 export const labelFontSize = 16;
 /** Deliberately generous average glyph advance, so estimated labels never undershoot rendered text. */

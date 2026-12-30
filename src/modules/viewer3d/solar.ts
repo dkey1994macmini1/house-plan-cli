@@ -24,6 +24,16 @@ const parseDateParts = (date: string): DateParts => {
   return { year, month, day };
 };
 
+export const isValidSolarDate = (date: unknown): boolean => {
+  if (typeof date !== "string") return false;
+  try {
+    parseDateParts(date);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const julianDayForLocal = (
   date: string,
   minutesOfDay: number,

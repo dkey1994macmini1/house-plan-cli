@@ -21,7 +21,7 @@ describe("built-in furniture catalog audit", () => {
       expect(preset.kind).toBeDefined();
       expect(preset.kind?.trim().length).toBeGreaterThan(0);
     }
-    const kinds = new Set(builtInPresets.map((preset) => preset.kind));
+    const kinds = new Set<string>(builtInPresets.map((preset) => preset.kind));
     expect(kinds.has("cabinet")).toBe(false);
     expect(kinds).toContain("kitchen_base");
     expect(kinds).toContain("pantry");

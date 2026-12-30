@@ -1,4 +1,7 @@
+import type { BuiltInFurnitureKind } from "../plan/index.js";
 import type { ResolvedPreset } from "./schema.js";
+
+type BuiltInPreset = ResolvedPreset & Readonly<{ kind: BuiltInFurnitureKind }>;
 
 const sofaErgonomics = [
   "Leave 45-60 cm between seat front and coffee table for legroom and passage.",
@@ -47,9 +50,9 @@ const builtIn = (
   width: number,
   depth: number,
   height: number,
-  kind: string,
+  kind: BuiltInFurnitureKind,
   ergonomics?: readonly string[],
-): ResolvedPreset => ({
+): BuiltInPreset => ({
   id,
   kind,
   label,
@@ -64,7 +67,7 @@ const builtIn = (
  * Standard built-in catalog aligned to modular European (IKEA) dimensions
  * in centimetres (width x depth x height).
  */
-export const builtInPresets: readonly ResolvedPreset[] = [
+export const builtInPresets: readonly BuiltInPreset[] = [
   // Living room & seating
   builtIn("sofa", "Sofa (3-seat)", 228, 95, 88, "sofa", sofaErgonomics),
   builtIn("sofa.2seat", "Sofa (2-seat)", 190, 95, 88, "sofa", sofaErgonomics),

@@ -1,4 +1,9 @@
 export {
+  type BuiltInFurnitureKind,
+  builtInFurnitureKinds,
+  isBuiltInFurnitureKind,
+} from "../../shared/furniture-kind.js";
+export {
   defaultPreviewWallHeightCm,
   OpeningConfiguration,
   type OpeningVerticalBounds,
@@ -11,6 +16,7 @@ export {
 export {
   boundsOverlap,
   canonicalCentimetre,
+  faceVertices,
   isGridCentimetre,
 } from "./geometry.js";
 export type {
@@ -45,9 +51,16 @@ export { apply } from "./mutation.js";
 export { resolvePlan } from "./resolution.js";
 export { emptyPlan, failure, success } from "./result.js";
 export {
+  type ApplyOperationList,
+  decodeApplyOperations,
   decodeHousePlan,
   decodeOperations,
+  ObjectClearance,
+  ObjectDimension,
   OperationSchema,
+  operationJsonSchema,
+  operationKinds,
+  type PresetObjectOperation,
   validateOpeningVariants,
 } from "./schema.js";
 export {
@@ -64,6 +77,8 @@ export type { ConnectingStairRun } from "./stair-runs.js";
 export { connectingStairRuns } from "./stair-runs.js";
 export type {
   PlanSurvey,
+  RoomFilteredSurvey,
+  RoomFilteredSurveyLevel,
   SurveyConnection,
   SurveyFace,
   SurveyLevel,
@@ -74,7 +89,8 @@ export type {
   SurveyStair,
   SurveyVoid,
 } from "./survey.js";
-export { surveyPlan } from "./survey.js";
+export { filterSurveyByRooms, surveyPlan } from "./survey.js";
+export type { DerivedFace } from "./topology.js";
 export {
   DerivedTopology,
   netFacePolygon,

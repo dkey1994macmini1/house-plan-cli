@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as Either from "effect/Either";
-import { ArtifactSafetyError, confinedJoin } from "../render/artifact-fs.js";
+import { ArtifactSafetyError, confinedJoin } from "../filesystem/index.js";
 import { VersionsError } from "./model.js";
 import {
   decodeVersionManifest,

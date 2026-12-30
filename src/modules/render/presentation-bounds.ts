@@ -1,5 +1,4 @@
-import { boundsOverlap } from "../plan/geometry.js";
-import type { Bounds } from "../plan/model.js";
+import { type Bounds, boundsOverlap } from "../plan/index.js";
 
 export type PaperBounds = Bounds;
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { apply, emptyPlan, surveyPlan } from "../src/house-plan.js";
+import {
+  apply,
+  emptyPlan,
+  filterSurveyByRooms,
+  surveyPlan,
+} from "../src/house-plan.js";
 import type { HousePlan, Operation } from "../src/modules/plan/model.js";
 
 const applied = (operations: readonly Operation[]): HousePlan => {
@@ -588,5 +593,101 @@ describe("plan survey", () => {
       footprintCm: { x: 10, y: 150, width: 50, height: 100 },
       gapsToRoomCm: { westCm: 0, eastCm: 530, southCm: 140, northCm: 140 },
     });
+  });
+});
+
+describe("plan survey room filter", () => {
+  const twoRoomPlan = () =>
+    applied([
+      level,
+      ...shell(600, 400),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "divider",
+          a: { x: 300, y: 0 },
+          b: { x: 300, y: 400 },
+          thickness: 12,
+          kind: "interior",
+        },
+      },
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 100, y: 200 } },
+      },
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "kitchen", type: "kitchen", seed: { x: 450, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "between",
+          wall: "divider",
+          type: "door",
+          variant: "single",
+          offset: 155,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "south",
+          type: "door",
+          variant: "single",
+          offset: 400,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+    ]);
+
+  it("returns the full survey unchanged without a room filter", () => {
+    const survey = surveyPlan(twoRoomPlan());
+    expect(filterSurveyByRooms(survey, undefined)).toBe(survey);
+  });
+
+  it("keeps only matching rooms and the identifying level fields", () => {
+    const filtered = filterSurveyByRooms(
+      surveyPlan(twoRoomPlan()),
+      new Set(["kitchen"]),
+    );
+
+    expect(filtered).toEqual({
+      revision: 1,
+      levels: [
+        {
+          name: "ground",
+          elevationCm: 0,
+          order: 0,
+          rooms: [
+            expect.objectContaining({
+              name: "kitchen",
+              type: "kitchen",
+              areaCm2: 120000,
+            }),
+          ],
+        },
+      ],
+    });
+  });
+
+  it("drops levels with no matching rooms", () => {
+    const filtered = filterSurveyByRooms(
+      surveyPlan(twoRoomPlan()),
+      new Set(["garage"]),
+    );
+
+    expect(filtered).toEqual({ revision: 1, levels: [] });
   });
 });

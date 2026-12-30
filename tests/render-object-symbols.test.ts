@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { renderObjectSymbol } from "../src/modules/render/objects-layer.js";
+import {
+  renderObjectSymbol,
+  renderObjectsLayer,
+} from "../src/modules/render/objects-layer.js";
 
 describe("renderObjectSymbol", () => {
   it("renders a straight sofa symbol spanning the full authored depth", () => {
@@ -95,6 +98,57 @@ describe("renderObjectSymbol", () => {
       expect(svg).not.toContain('class="object-fill"');
     },
   );
+
+  it.each([
+    ["bench", 120, 40, "symbol-bench"],
+    ["coffee_table", 110, 60, "symbol-coffee-table"],
+    ["dining_table", 160, 90, "symbol-dining-table"],
+    ["dresser", 120, 50, "symbol-dresser"],
+    ["kitchen_base", 60, 60, "symbol-kitchen-base"],
+    ["nightstand", 45, 40, "symbol-nightstand"],
+    ["pantry", 60, 60, "symbol-pantry"],
+    ["shelving", 80, 28, "symbol-shelving"],
+    ["sideboard", 120, 40, "symbol-sideboard"],
+    ["tall_cabinet", 40, 35, "symbol-tall-cabinet"],
+    ["tv_unit", 120, 40, "symbol-tv-unit"],
+  ])(
+    "renders %s with a dedicated architectural symbol instead of a generic crossed box",
+    (kind, width, depth, className) => {
+      const svg = renderObjectSymbol({
+        id: `obj_${kind}`,
+        name: kind,
+        label: "",
+        kind,
+        center: { x: 100, y: 100 },
+        width,
+        depth,
+        rotation: 0,
+      });
+      expect(svg).toBeDefined();
+      expect(svg).toContain(`class="${className}"`);
+      expect(svg).not.toContain('class="object-fill"');
+    },
+  );
+
+  it("falls back to the generic crossed box for an unknown custom kind", () => {
+    const svg = renderObjectsLayer([
+      {
+        id: "obj_custom",
+        name: "custom widget",
+        label: "",
+        kind: "custom_widget",
+        center: { x: 100, y: 100 },
+        width: 80,
+        depth: 40,
+        rotation: 0,
+      },
+    ]);
+    expect(svg).toContain(
+      '<rect x="60" y="-120" width="80" height="40" fill="none" stroke="#555"',
+    );
+    expect(svg).toContain('d="M60 -80 L140 -120 M60 -120 L140 -80"');
+    expect(svg).not.toContain("symbol-custom");
+  });
 
   it("renders kitchen_island with side-by-side non-overlapping sink and cooktop", () => {
     const svg = renderObjectSymbol({

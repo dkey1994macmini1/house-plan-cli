@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
-import { CommentsError, emptySidecar } from "../comments/model.js";
-import { loadPlan, savePlan } from "../filesystem/plan-file.js";
+import { CommentsError, emptySidecar } from "../comments/index.js";
+import { loadPlan, savePlan } from "../filesystem/index.js";
 import type { HousePlan } from "../plan/index.js";
 import type { ProjectPathSet } from "../projects/index.js";
 import {
@@ -245,12 +245,12 @@ const assertNoPendingOrApprovedProposals = async (
 ): Promise<void> => {
   let guard: Awaited<
     ReturnType<
-      typeof import("../comments/service.js").pendingOrApprovedProposalGuard
+      typeof import("../comments/index.js").pendingOrApprovedProposalGuard
     >
   >;
   try {
     const { pendingOrApprovedProposalGuard } = await import(
-      "../comments/service.js"
+      "../comments/index.js"
     );
     guard = await pendingOrApprovedProposalGuard(commentsPathsOf(paths));
   } catch (cause) {

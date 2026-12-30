@@ -2,56 +2,32 @@ import * as Option from "effect/Option";
 import type { Bounds, HousePlan, Storey } from "../plan/index.js";
 import {
   defaultCropWidth,
-  renderCroppedPresentationSvg,
-  type SvgRasterViewport,
-} from "../render/crop-renderer.js";
-import { svgY } from "../render/plan-graphics.js";
-import {
-  renderPng,
-  renderPngViewport,
-} from "../render/raster/resvg-adapter.js";
-import {
   fitRasterToWidth,
   maxPngHeight,
   maxPngWidth,
   minPngHeight,
   minPngWidth,
-} from "../render/render-options.js";
+  renderCroppedPresentationSvg,
+  renderPng,
+  renderPngViewport,
+  type SvgRasterViewport,
+  svgY,
+} from "../render/index.js";
+import {
+  areaStrokeAttributes,
+  areaStrokeColor,
+  areaStrokeOptionsForBounds,
+  type FreehandStrokeOptions,
+  strokeToSvgPath,
+} from "../viewer/index.js";
 import type { AreaDrawing } from "./area-drawing.js";
 import {
   type CommentsResult,
   commentFailure,
   commentSuccess,
 } from "./model.js";
-import {
-  type FreehandStrokeOptions,
-  strokeToSvgPath,
-} from "./perfect-freehand.js";
 
-export const areaStrokeColor = "#E67E22";
-
-/** Shared SVG path attributes for server markup and the inlined viewer. */
-export const areaStrokeAttributes = {
-  className: "area-stroke",
-  fill: areaStrokeColor,
-  fillRule: "nonzero",
-} as const;
-
-/** Shared per-area stroke options so preview and rasterized PNG match 1:1. */
-export function areaStrokeOptionsForBounds(bounds: {
-  width: number;
-  height: number;
-}): FreehandStrokeOptions {
-  const minSide = Math.min(bounds.width, bounds.height);
-  const size = Math.max(6, minSide * 0.025);
-  return {
-    size,
-    thinning: 0.5,
-    smoothing: 0.5,
-    streamline: 0.5,
-    last: true,
-  };
-}
+export { areaStrokeAttributes, areaStrokeColor, areaStrokeOptionsForBounds };
 
 type AnnotatedAreaPng = Readonly<{
   bytes: Buffer;

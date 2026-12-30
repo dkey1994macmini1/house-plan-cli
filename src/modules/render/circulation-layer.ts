@@ -1,5 +1,4 @@
-import { StairOccurrence } from "../plan/domain-objects.js";
-import type { Stair, Void } from "../plan/model.js";
+import { type Stair, StairOccurrence, type Void } from "../plan/index.js";
 import { themeRoleAttr } from "./dark-plan-theme.js";
 import { elementAttrs } from "./plan-graphics.js";
 

@@ -4,6 +4,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { buffer } from "node:stream/consumers";
 import * as Either from "effect/Either";
 import * as Option from "effect/Option";
+import { ArtifactSafetyError } from "../filesystem/index.js";
 import {
   type Bounds,
   type Diagnostic,
@@ -11,11 +12,15 @@ import {
   resolvePlan,
   validate,
 } from "../plan/index.js";
-import { ArtifactSafetyError } from "../render/artifact-fs.js";
-import { defaultCropWidth, renderCropPng } from "../render/crop-renderer.js";
-import { renderPng } from "../render/raster/resvg-adapter.js";
-import type { AreaMode, RenderStyle } from "../render/render-options.js";
-import { renderSvg } from "../render/svg-renderer.js";
+import {
+  type AreaMode,
+  defaultCropWidth,
+  type RenderStyle,
+  renderCropPng,
+  renderPng,
+  renderSvg,
+} from "../render/index.js";
+import { type RenderHtmlResult, renderHtmlToFile } from "../viewer/index.js";
 import { AreaDrawing } from "./area-drawing.js";
 import {
   type AreaNoteAssetPorts,
@@ -41,7 +46,6 @@ import {
   type ReplyInput,
   type ThreadStatusInput,
 } from "./domain.js";
-import { type RenderHtmlResult, renderHtmlToFile } from "./html-viewer.js";
 import {
   type CommentContext,
   type CommentEvent,

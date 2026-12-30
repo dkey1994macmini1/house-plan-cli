@@ -50,6 +50,15 @@ import type {
 } from "./model.js";
 import { defaultOpeningStyle, type OpeningStyle } from "./opening-styles.js";
 
+export { normalizeOpeningStyle } from "./opening-styles.js";
+export {
+  computeSolarDaySummary,
+  computeSolarPosition,
+  isValidSolarDate,
+  resolveTimezoneOffsetMinutes,
+  solarDirectionVector3,
+} from "./solar.js";
+
 export type { OpeningStyle, WallMode };
 
 export type Viewer3dRuntimeOptions = Readonly<{

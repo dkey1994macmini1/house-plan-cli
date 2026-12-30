@@ -10,12 +10,11 @@ import * as Either from "effect/Either";
 import * as Schema from "effect/Schema";
 import type { Diagnostic } from "../plan/index.js";
 import { failure, success } from "../plan/index.js";
-import type { ProjectIdentity, ProjectPathSet } from "../projects/index.js";
 import {
   type ProjectSwitcherEntry,
   renderHtmlDocument,
   renderPlanViewUpdate,
-} from "./html-viewer.js";
+} from "../viewer/index.js";
 import {
   type CommentAuthor,
   CommentsError,
@@ -23,6 +22,8 @@ import {
   type CommentsResult,
   commentFailure,
   commentSuccess,
+  type ProjectIdentity,
+  type ProjectPathSet,
   type WebhookConfig,
 } from "./model.js";
 import {

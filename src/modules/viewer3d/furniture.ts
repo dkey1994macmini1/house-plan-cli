@@ -1,3 +1,6 @@
+// Import the browser-safe shared primitive directly: the plan barrel re-exports
+// Node-only mutation code that must not enter the shipped 3D bundle.
+import { isBuiltInFurnitureKind } from "../../shared/furniture-kind.js";
 import type { Object3d } from "./model.js";
 
 export type FurnitureFinish =
@@ -950,6 +953,10 @@ export const furnitureParts = (
 ): readonly FurniturePartSpec[] => {
   const parts: FurniturePartSpec[] = [];
   const height = resolvedFurnitureHeightCm(object);
+  if (!isBuiltInFurnitureKind(object.kind)) {
+    renderBlock(object, height, parts);
+    return parts;
+  }
   switch (object.kind) {
     case "bed_single":
     case "bed_double":
@@ -1029,9 +1036,10 @@ export const furnitureParts = (
     case "car":
       renderCar(object, height, parts);
       break;
-    default:
-      renderBlock(object, height, parts);
-      break;
+    default: {
+      const exhaustive: never = object.kind;
+      return exhaustive;
+    }
   }
   return parts;
 };

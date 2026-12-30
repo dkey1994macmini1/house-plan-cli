@@ -1,8 +1,10 @@
 import { resolve } from "node:path";
 import * as Either from "effect/Either";
-import type { WebhookConfig } from "../comments/model.js";
-import { commentsPathsFor } from "../comments/store.js";
-import { validateWebhookUrl } from "../comments/webhook.js";
+import {
+  commentsPathsFor,
+  validateWebhookUrl,
+  type WebhookConfig,
+} from "../comments/index.js";
 import {
   type AddProjectInput,
   type ProjectChanges,

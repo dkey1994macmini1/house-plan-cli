@@ -1,4 +1,14 @@
 export {
+  type PlanLevelViewUpdate,
+  type PlanViewUpdate,
+  type RenderHtmlFileInput,
+  type RenderHtmlInput,
+  type RenderHtmlResult,
+  renderHtmlDocument,
+  renderHtmlToFile,
+  renderPlanViewUpdate,
+} from "../viewer/index.js";
+export {
   type ApplyProposalInput,
   appendReply,
   applyProposalChange,
@@ -19,16 +29,6 @@ export {
   type ThreadStatusInput,
 } from "./domain.js";
 export {
-  type PlanLevelViewUpdate,
-  type PlanViewUpdate,
-  type RenderHtmlFileInput,
-  type RenderHtmlInput,
-  type RenderHtmlResult,
-  renderHtmlDocument,
-  renderHtmlToFile,
-  renderPlanViewUpdate,
-} from "./html-viewer.js";
-export {
   type CommentAuthor,
   type CommentContext,
   type CommentEntityKind,
@@ -45,6 +45,8 @@ export {
   type EntityHit,
   emptySidecar,
   eventRingCapacity,
+  type ProjectIdentity,
+  type ProjectPathSet,
   type ResolvedElement,
   type ResolvedTarget,
   type ResolvedThread,
@@ -54,6 +56,15 @@ export {
   type WebhookConfig,
 } from "./model.js";
 export {
+  type DrawingSummary,
+  formatCommentMessage,
+  formatCommentThread,
+  formatListedThread,
+  summarizeDrawing,
+  summarizeProposal,
+  summarizeThread,
+} from "./projections.js";
+export {
   type AreaDrawingPayload,
   commentEventTypes,
   type DrawingPoint,
@@ -62,6 +73,7 @@ export {
   decodeImportedThreads,
   type ProposalId,
   type ThreadId,
+  ThreadStatusSchema,
   WebhookConfigSchema,
 } from "./schema.js";
 export {
@@ -122,6 +134,7 @@ export {
   resolveThread,
   resolveThreads,
 } from "./targeting.js";
+export { waitForWatchLog } from "./wait-log.js";
 export {
   type WatchOptions,
   type WatchResult,
