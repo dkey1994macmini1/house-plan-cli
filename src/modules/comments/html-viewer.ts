@@ -142,6 +142,7 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--bg);color:var(--
 .sun-play{width:30px;height:30px;flex:none;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--accent);font:inherit;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .sun-time-label{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
 .sun-arc{width:100%;height:56px;color:var(--accent);overflow:visible}
+.sun-arc circle[hidden]{display:none}
 .sun-footer{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);flex-wrap:wrap}
 .sun-roof-toggle{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);cursor:pointer}
 .sun-roof-toggle input{accent-color:var(--accent)}
@@ -3638,7 +3639,7 @@ const viewer3dScript = (
     var hourAngleDeg = solarDeg(Math.acos(solarClamp(cosHourAngle, -1, 1)));
     return { sunriseMinutes: solarNoon - 4 * hourAngleDeg, solarNoonMinutes: solarNoon, sunsetMinutes: solarNoon + 4 * hourAngleDeg, dayLengthMinutes: 8 * hourAngleDeg, polarState: "normal" };
   }
-  function solarResolveOffsetMinutes(timezone, date){
+  function solarResolveOffsetMinutes(timezone, date, lon, isDefault){
     function via(tz){
       try {
         var parts = solarParseDate(date);
@@ -3659,8 +3660,10 @@ const viewer3dScript = (
       var direct = via(timezone);
       if (direct !== null) return direct;
     }
+    if (!isDefault) return isFinite(lon) ? Math.round(lon / 15) * 60 : 0;
     var fallback = via("Europe/Warsaw");
-    return fallback === null ? 0 : fallback;
+    if (fallback !== null) return fallback;
+    return isFinite(lon) ? Math.round(lon / 15) * 60 : 0;
   }
   function solarDirectionVector(azimuthDeg, elevationDeg, topAzimuthDeg){
     var relative = solarRad(azimuthDeg - topAzimuthDeg);
@@ -3701,7 +3704,7 @@ const viewer3dScript = (
       lat: typeof location.lat === "number" && isFinite(location.lat) ? location.lat : 52.0,
       lon: typeof location.lon === "number" && isFinite(location.lon) ? location.lon : 19.5,
       label: typeof location.label === "string" && location.label.length > 0 ? location.label : null,
-      timezone: typeof location.timezone === "string" && location.timezone.length > 0 ? location.timezone : "Europe/Warsaw",
+      timezone: typeof location.timezone === "string" && location.timezone.length > 0 ? location.timezone : null,
       isDefault: location.isDefault === true
     };
   }
@@ -3717,7 +3720,7 @@ const viewer3dScript = (
   function sunRender(){
     if (!sunState.date || !solarParseDate(sunState.date)) sunState.date = solarToday();
     var site = sunSite();
-    var offset = solarResolveOffsetMinutes(site.timezone, sunState.date);
+    var offset = solarResolveOffsetMinutes(site.timezone, sunState.date, site.lon, site.isDefault);
     var summary = solarDaySummary(site.lat, site.lon, sunState.date, offset);
     var position = solarComputePosition(site.lat, site.lon, sunState.date, sunState.minutes, offset);
     var coordinates = sunCoordinatesLabel(site);
@@ -3748,8 +3751,10 @@ const viewer3dScript = (
         arcDot.setAttribute("cx", String(Math.round(dotX * 100) / 100));
         arcDot.setAttribute("cy", String(Math.round(dotY * 100) / 100));
         arcDot.removeAttribute("hidden");
+        arcDot.style.display = "";
       } else {
         arcDot.setAttribute("hidden", "");
+        arcDot.style.display = "none";
       }
     }
     var modeStudio = sunState.mode === "studio";
@@ -3787,7 +3792,7 @@ const viewer3dScript = (
     sunRuntimeKey = key;
     if (typeof runtime.setSiteOrientation === "function") runtime.setSiteOrientation(site.topAzimuthDeg);
     if (sunState.mode === "sun") {
-      var offset = solarResolveOffsetMinutes(site.timezone, sunState.date);
+      var offset = solarResolveOffsetMinutes(site.timezone, sunState.date, site.lon, site.isDefault);
       var position = solarComputePosition(site.lat, site.lon, sunState.date, sunState.minutes, offset);
       var vector = solarDirectionVector(position.azimuthDeg, position.elevationDeg, site.topAzimuthDeg);
       if (typeof runtime.setLightingMode === "function") runtime.setLightingMode("sun");

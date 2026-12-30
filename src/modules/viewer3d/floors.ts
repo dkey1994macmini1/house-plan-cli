@@ -228,3 +228,25 @@ export const deriveFloorRectangles = (
         });
     },
   });
+
+/**
+ * Full closed storey footprint including stair and void openings, used to close
+ * the roof-shadow caster over interior shafts.
+ */
+export const deriveStoreyFootprint = (
+  storey: ResolvedStorey,
+): readonly PlanRect[] =>
+  Option.match(floorRegionFor(storey), {
+    onNone: () => [],
+    onSome: (region) => {
+      const { xs, ys } = gridCoordinates(storey, region);
+      return gridCells(xs, ys)
+        .filter((cell) => insideRegion(region, cellCenter(cell)))
+        .map((cell) => ({
+          xMin: roundCm(cell.xMin),
+          xMax: roundCm(cell.xMax),
+          yMin: roundCm(cell.yMin),
+          yMax: roundCm(cell.yMax),
+        }));
+    },
+  });

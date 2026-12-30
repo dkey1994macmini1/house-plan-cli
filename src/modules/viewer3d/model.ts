@@ -193,7 +193,8 @@ export type SiteLocation3d = Readonly<{
   lat: number;
   lon: number;
   label: string | null;
-  timezone: string;
+  /** IANA zone, or null when an explicit custom location has no timezone. */
+  timezone: string | null;
   isDefault: boolean;
 }>;
 

@@ -9304,6 +9304,7 @@ describe("3D viewer Sun panel and compass", () => {
     expect(html).toContain('id="sun-roof-shadow"');
     expect(html).toContain("Roof shadow");
     expect(html).toContain(".sun-popover{");
+    expect(html).toContain(".sun-arc circle[hidden]{display:none}");
     expect(html).toContain("backdrop-filter:blur(18px)");
 
     const state = stateOf(html);
@@ -9509,5 +9510,68 @@ describe("3D viewer Sun panel and compass", () => {
     );
     expect(browser.getElement("sun-top").textContent).toBe("Top: N (0°)");
     expect(stub.calls.setSiteOrientation).toContain(0);
+  });
+
+  it("derives a longitude offset for a custom location without a timezone", () => {
+    const plan: HousePlan = {
+      ...groundPlan(),
+      site: {
+        location: { lat: 40.7, lon: -74, label: "New York" },
+      },
+    };
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+    });
+    browser.getElement("view-3d").dispatch("click");
+    browser.getElement("sun-toggle").dispatch("click");
+    const dateInput = browser.getElement("sun-date");
+    dateInput.value = "2025-06-21";
+    dateInput.dispatch("change");
+    const noonHour = Number(
+      browser.getElement("sun-noon").textContent.split(":")[0],
+    );
+    expect(noonHour).toBeGreaterThanOrEqual(11);
+    expect(noonHour).toBeLessThanOrEqual(13);
+    const sunrise = browser.getElement("sun-sunrise").textContent;
+    expect(Number(sunrise.split(":")[0])).toBeLessThan(6);
+  });
+
+  it("hides the sun-arc dot during polar day and polar night", () => {
+    const plan: HousePlan = {
+      ...groundPlan(),
+      site: {
+        location: { lat: 80, lon: 15, label: "Svalbard" },
+      },
+    };
+    const stub = makeViewer3dStub();
+    const browser = runViewerScript({
+      plan,
+      viewer3dFactory: stub.factory,
+    });
+    browser.getElement("view-3d").dispatch("click");
+    browser.getElement("sun-toggle").dispatch("click");
+    const dateInput = browser.getElement("sun-date");
+    const polarStates: readonly (readonly [string, string])[] = [
+      ["2025-06-21", "Polar day"],
+      ["2025-12-21", "Polar night"],
+    ];
+    for (const [date, label] of polarStates) {
+      dateInput.value = date;
+      dateInput.dispatch("change");
+      expect(browser.getElement("sun-polar-state").textContent).toBe(label);
+      expect(browser.getElement("sun-arc-path").getAttribute("d")).toBe(
+        "M 10 54 L 250 54",
+      );
+      const dot = browser.getElement("sun-arc-dot");
+      expect(dot.getAttribute("hidden")).toBe("");
+      expect(dot.style.display).toBe("none");
+    }
+    dateInput.value = "2025-03-20";
+    dateInput.dispatch("change");
+    const visibleDot = browser.getElement("sun-arc-dot");
+    expect(visibleDot.getAttribute("hidden")).toBeNull();
+    expect(visibleDot.style.display).toBe("");
   });
 });

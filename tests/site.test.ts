@@ -5,6 +5,7 @@ import {
   compassDirectionFor,
   decodeHousePlan,
   decodeOperations,
+  defaultPreviewWallHeightCm,
   type HousePlan,
   normalizeTopAzimuthDeg,
   type Operation,
@@ -13,8 +14,17 @@ import {
   validate,
 } from "../src/modules/plan/index.js";
 import { renderSvg } from "../src/modules/render/svg-renderer.js";
-import { buildPlan3dScene } from "../src/modules/viewer3d/index.js";
-import { groundPlan } from "./comments-fixture.js";
+import {
+  buildPlan3dScene,
+  type RoofShadowPanel3d,
+  resolveTimezoneOffsetMinutes,
+} from "../src/modules/viewer3d/index.js";
+import {
+  groundOperations,
+  groundPlan,
+  planFromOperations,
+  twoStoreyPlan,
+} from "./comments-fixture.js";
 
 const applied = (
   plan: HousePlan,
@@ -296,6 +306,33 @@ describe("2D SVG north arrow rotation", () => {
 });
 
 describe("3D scene site metadata and roof shadow footprint", () => {
+  const panelsCoverPlanPoint = (
+    panels: readonly RoofShadowPanel3d[],
+    point: Readonly<{ x: number; y: number }>,
+  ): boolean =>
+    panels.some(
+      (panel) =>
+        point.x >= panel.x &&
+        point.x <= panel.x + panel.width &&
+        point.y >= -(panel.z + panel.depth) &&
+        point.y <= -panel.z,
+    );
+
+  const expectFullCoverage = (
+    panels: readonly RoofShadowPanel3d[],
+    bounds: Readonly<{ x: number; y: number; width: number; height: number }>,
+  ): void => {
+    for (let dx = 5; dx < bounds.width; dx += 10) {
+      for (let dy = 5; dy < bounds.height; dy += 10) {
+        const point = { x: bounds.x + dx, y: bounds.y + dy };
+        expect(
+          panelsCoverPlanPoint(panels, point),
+          `uncovered point (${point.x}, ${point.y})`,
+        ).toBe(true);
+      }
+    }
+  };
+
   it("exposes default Central Poland location and north-up orientation when unset", () => {
     const scene = buildPlan3dScene(resolvePlan(groundPlan()));
     expect(scene.siteOrientation).toEqual({
@@ -317,10 +354,99 @@ describe("3D scene site metadata and roof shadow footprint", () => {
             panel.width > 0 &&
             panel.depth > 0 &&
             Number.isFinite(panel.y) &&
-            panel.y === storey.framing.max.y,
+            panel.y === defaultPreviewWallHeightCm,
         ),
       ).toBe(true);
     }
+  });
+
+  it("closes roof-shadow panels over stair voids and full-height openings", () => {
+    const plan = planFromOperations([
+      ...groundOperations(),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "full-height",
+          wall: "floor-north",
+          type: "door",
+          variant: "single",
+          offset: 200,
+          width: 100,
+          heightCm: defaultPreviewWallHeightCm,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+    ]);
+    const ground = buildPlan3dScene(resolvePlan(plan)).storeys.find(
+      (storey) => storey.levelName === "ground",
+    );
+    if (ground === undefined) throw new Error("Expected ground storey");
+    const fullHeightOpening = { x: 200, y: 390, width: 100, height: 20 };
+    expectFullCoverage(ground.roofShadow, fullHeightOpening);
+    expect(
+      ground.roofShadow.some((panel) =>
+        panelsCoverPlanPoint([panel], { x: 250, y: 400 }),
+      ),
+    ).toBe(true);
+
+    const upper = buildPlan3dScene(resolvePlan(twoStoreyPlan())).storeys.find(
+      (storey) => storey.levelName === "upper",
+    );
+    if (upper === undefined) throw new Error("Expected upper storey");
+    expect(upper.hasVoids).toBe(true);
+    expectFullCoverage(upper.roofShadow, {
+      x: 480,
+      y: 40,
+      width: 90,
+      height: 260,
+    });
+  });
+
+  it("keeps roof-shadow panels at wall height when a tall object exceeds it", () => {
+    const plan = planFromOperations([
+      ...groundOperations(),
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "tall-shelf",
+          label: "Tall shelf",
+          center: { x: 300, y: 200 },
+          width: 60,
+          depth: 40,
+          height: 420,
+          rotation: 0,
+        },
+      },
+    ]);
+    const ground = buildPlan3dScene(resolvePlan(plan)).storeys[0];
+    if (ground === undefined) throw new Error("Expected ground storey");
+    expect(ground.framing.max.y).toBeGreaterThan(defaultPreviewWallHeightCm);
+    expect(
+      ground.roofShadow.every(
+        (panel) => panel.y === defaultPreviewWallHeightCm,
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves timezone unset for custom locations without one", () => {
+    const plan = planWithSite(undefined, { lat: 40.7, lon: -74 });
+    const scene = buildPlan3dScene(resolvePlan(plan));
+    expect(scene.siteLocation).toEqual({
+      lat: 40.7,
+      lon: -74,
+      label: null,
+      timezone: null,
+      isDefault: false,
+    });
+    expect(
+      resolveTimezoneOffsetMinutes(scene.siteLocation.timezone, "2025-06-21", {
+        lon: scene.siteLocation.lon,
+        isDefault: scene.siteLocation.isDefault,
+      }),
+    ).toBe(-300);
   });
 
   it("includes site metadata in live plan view updates", () => {

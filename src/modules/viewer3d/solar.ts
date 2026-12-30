@@ -237,20 +237,37 @@ const offsetMinutesFromFormatter = (
   }
 };
 
+/** Standard (non-DST) UTC offset derived from longitude, rounded to the nearest hour. */
+export const longitudeStandardOffsetMinutes = (longitudeDeg: number): number =>
+  Number.isFinite(longitudeDeg) ? Math.round(longitudeDeg / 15) * 60 : 0;
+
 /**
  * Resolves the UTC offset (minutes east of UTC) for a date in an IANA timezone.
- * Falls back to Europe/Warsaw (CET/CEST), then UTC if the runtime lacks the zone.
+ * When no valid timezone is available, an explicit custom location uses its
+ * longitude-derived standard offset; the default Central Poland location falls
+ * back to Europe/Warsaw (CET/CEST).
  */
 export const resolveTimezoneOffsetMinutes = (
-  timezone: string | undefined,
+  timezone: string | null | undefined,
   date: string,
+  location?: Readonly<{ lon: number; isDefault: boolean }>,
 ): number => {
-  if (timezone !== undefined && timezone.trim().length > 0) {
+  if (
+    timezone !== undefined &&
+    timezone !== null &&
+    timezone.trim().length > 0
+  ) {
     const direct = offsetMinutesFromFormatter(timezone, date);
     if (direct !== undefined) return direct;
   }
+  if (location !== undefined && !location.isDefault) {
+    return longitudeStandardOffsetMinutes(location.lon);
+  }
   const fallback = offsetMinutesFromFormatter("Europe/Warsaw", date);
-  return fallback ?? 0;
+  if (fallback !== undefined) return fallback;
+  return location !== undefined
+    ? longitudeStandardOffsetMinutes(location.lon)
+    : 0;
 };
 
 export type SolarDirectionVector3 = Readonly<{

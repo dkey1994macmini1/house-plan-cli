@@ -48,7 +48,7 @@ house-plan site set --plan plan.houseplan.json --expected-revision 1 --top-azimu
 house-plan site set --plan plan.houseplan.json --expected-revision 2 --lat 52.2297 --lon 21.0122 --location Warsaw --timezone Europe/Warsaw
 \`\`\`
 - \`--top-azimuth\` accepts degrees in \`[0, 360]\` or \`N, NE, E, SE, S, SW, W, NW\` and is stored normalised in \`[0, 360)\` as \`site.topAzimuthDeg\` (clockwise from geographic North to the plan top / \`+Y\`; default \`0\`). The same change is available in \`apply\` as \`site.orientation.set\` and \`site.location.set\` (\`lat\` in \`[-90, 90]\`, \`lon\` in \`[-180, 180]\`, optional non-empty \`label\` and IANA \`timezone\`).
-- 2D presentation rendering rotates the North arrow by \`-topAzimuthDeg\` (N stays upright) and static exports show \`Góra: <direction> (<deg>°)\` once orientation is explicit. When unset, the 3D Sun panel uses the default Central Poland location (52.0°N 19.5°E, Europe/Warsaw).
+- 2D presentation rendering rotates the North arrow by \`-topAzimuthDeg\` (N stays upright) and static exports show \`Góra: <direction> (<deg>°)\` once orientation is explicit. When unset, the 3D Sun panel uses the default Central Poland location (52.0°N 19.5°E, Europe/Warsaw). An explicit custom location without \`--timezone\` uses the longitude-derived standard offset.
 
 ### 3. Browse and place furniture presets
 \`\`\`sh

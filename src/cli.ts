@@ -689,8 +689,10 @@ const siteSetHandler = ({
       return;
     }
     if (hasLat && hasLon) {
-      const parsedLat = Number(lat.value);
-      const parsedLon = Number(lon.value);
+      const parsedLat =
+        lat.value.trim().length === 0 ? Number.NaN : Number(lat.value);
+      const parsedLon =
+        lon.value.trim().length === 0 ? Number.NaN : Number(lon.value);
       if (!Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90) {
         yield* fail(
           new CommandError({

@@ -1659,6 +1659,9 @@ describe("site set CLI", () => {
       ["--expected-revision", "2", "--top-azimuth", "NWX"],
       ["--expected-revision", "2", "--top-azimuth", "361"],
       ["--expected-revision", "2", "--lat", "52"],
+      ["--expected-revision", "2", "--lat", "", "--lon", ""],
+      ["--expected-revision", "2", "--lat", "   ", "--lon", "   "],
+      ["--expected-revision", "2", "--lat", "52", "--lon", "  "],
       [
         "--expected-revision",
         "2",

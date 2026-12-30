@@ -143,6 +143,29 @@ describe("solar astronomy", () => {
     expect(resolveTimezoneOffsetMinutes("Not/AZone", "2025-06-21")).toBe(120);
     expect(resolveTimezoneOffsetMinutes(undefined, "2025-12-21")).toBe(60);
   });
+
+  it("derives longitude offsets for custom locations without a timezone", () => {
+    expect(
+      resolveTimezoneOffsetMinutes(undefined, "2025-06-21", {
+        lon: -74,
+        isDefault: false,
+      }),
+    ).toBe(-300);
+    expect(
+      resolveTimezoneOffsetMinutes(undefined, "2025-06-21", {
+        lon: 19.5,
+        isDefault: true,
+      }),
+    ).toBe(120);
+    const newYorkNoon = computeSolarDaySummary({
+      lat: 40.7,
+      lon: -74,
+      date: "2025-06-21",
+      timezoneOffsetMinutes: -300,
+    });
+    expect(newYorkNoon.solarNoonMinutes).toBeGreaterThan(700);
+    expect(newYorkNoon.solarNoonMinutes).toBeLessThan(740);
+  });
 });
 
 describe("solarDirectionVector3", () => {

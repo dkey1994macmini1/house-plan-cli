@@ -12,7 +12,7 @@ import {
   roomLabels,
 } from "./diorama-content.js";
 import { deriveExteriorSegments } from "./exterior.js";
-import { deriveFloorRectangles } from "./floors.js";
+import { deriveFloorRectangles, deriveStoreyFootprint } from "./floors.js";
 import type {
   Plan3dScene,
   RoofShadowPanel3d,
@@ -20,7 +20,40 @@ import type {
   Storey3dScene,
 } from "./model.js";
 import { deriveDoors, deriveWindows } from "./openings.js";
-import { deriveSolidWallPieces } from "./walls.js";
+import { deriveSolidWallPieces, deriveWallFootprints } from "./walls.js";
+
+/** Effective storey wall-top elevation, independent of object tops and stair rise. */
+const effectiveWallHeightCm = (
+  levelWallHeightCm: number | undefined,
+): number =>
+  levelWallHeightCm !== undefined &&
+  Number.isFinite(levelWallHeightCm) &&
+  levelWallHeightCm > 0
+    ? levelWallHeightCm
+    : defaultPreviewWallHeightCm;
+
+const roofShadowPanelsFor = (
+  storey: ResolvedStorey,
+  levelWallHeightCm: number | undefined,
+): readonly RoofShadowPanel3d[] => {
+  const wallTopCm = roundCm(effectiveWallHeightCm(levelWallHeightCm));
+  const panelFromRect = (rect: {
+    xMin: number;
+    xMax: number;
+    yMin: number;
+    yMax: number;
+  }): RoofShadowPanel3d => ({
+    x: roundCm(rect.xMin),
+    z: roundCm(-rect.yMax),
+    width: roundCm(rect.xMax - rect.xMin),
+    depth: roundCm(rect.yMax - rect.yMin),
+    y: wallTopCm,
+  });
+  return [
+    ...deriveStoreyFootprint(storey).map(panelFromRect),
+    ...deriveWallFootprints(storey.walls).map(panelFromRect),
+  ].filter((panel) => panel.width > 0 && panel.depth > 0);
+};
 
 const storeyFraming = (
   storey: ResolvedStorey,
@@ -29,12 +62,7 @@ const storeyFraming = (
   objects: Storey3dScene["objects"],
   stairs: Storey3dScene["stairs"],
 ): SceneFraming3d => {
-  const framingHeightCm =
-    levelWallHeightCm !== undefined &&
-    Number.isFinite(levelWallHeightCm) &&
-    levelWallHeightCm > 0
-      ? levelWallHeightCm
-      : defaultPreviewWallHeightCm;
+  const framingHeightCm = effectiveWallHeightCm(levelWallHeightCm);
   const pieceBounds = wallPieces.flatMap((piece) => [
     piece.bounds.min,
     piece.bounds.max,
@@ -135,22 +163,7 @@ const buildStorey3dScene = (
     objects,
     stairs,
   );
-  const roofShadow: readonly RoofShadowPanel3d[] = [
-    ...floors.map((floor) => ({
-      x: floor.x,
-      z: floor.z,
-      width: floor.width,
-      depth: floor.depth,
-      y: framing.max.y,
-    })),
-    ...wallPieces.map((piece) => ({
-      x: piece.bounds.min.x,
-      z: piece.bounds.min.z,
-      width: piece.bounds.max.x - piece.bounds.min.x,
-      depth: piece.bounds.max.z - piece.bounds.min.z,
-      y: framing.max.y,
-    })),
-  ].filter((panel) => panel.width > 0 && panel.depth > 0);
+  const roofShadow = roofShadowPanelsFor(storey, levelWallHeightCm);
   const hasGeometry =
     wallPieces.length > 0 ||
     doors.length > 0 ||
@@ -192,7 +205,10 @@ const siteLocation3dFor = (plan: ResolvedPlan) => {
     lat: location?.lat ?? defaultSiteLocation.lat,
     lon: location?.lon ?? defaultSiteLocation.lon,
     label: location?.label ?? null,
-    timezone: location?.timezone ?? defaultSiteLocation.timezone,
+    timezone:
+      location === undefined
+        ? defaultSiteLocation.timezone
+        : (location.timezone ?? null),
     isDefault: location === undefined,
   };
 };
