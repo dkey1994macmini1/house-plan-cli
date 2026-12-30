@@ -1543,12 +1543,21 @@ const viewerCoreScript = `
       if (isTouchPointer(event) || touchTracker.get(event.pointerId)) return;
       cancelMatchingDrag(event);
     });
-    document.addEventListener("keydown", function(event){
+    function handleKeydown(event){
       if (event.key === "Escape") {
         cancelDrag();
         if (touchMode !== "idle" || touchTracker.count() > 0) cancelTouchGesture();
       }
-    });
+    }
+    document.addEventListener("keydown", handleKeydown);
+    st.cleanup = function(){
+      if (st.cleaned) return;
+      st.cleaned = true;
+      if (typeof document.removeEventListener === "function") document.removeEventListener("keydown", handleKeydown);
+      var index = responsiveCancelers.indexOf(cancelTouchGesture);
+      if (index >= 0) responsiveCancelers.splice(index, 1);
+      cancelTouchGesture();
+    };
 
     svg.addEventListener("click", function(event){
       if (app.viewMode === "3d") return;
@@ -2135,9 +2144,8 @@ const viewerThreadScript = `  var decisionInFlight = false;
   function applyThreadState(data, force){
     if (!data) return;
     if (typeof data.planRevision === "number") {
-      app.planRevision = data.planRevision;
-      state.planRevision = data.planRevision;
-      updateLevelSummary();
+      app.planRevision = Math.max(app.planRevision || 0, data.planRevision);
+      state.planRevision = Math.max(state.planRevision || 0, data.planRevision);
       if (data.planRevision > app.renderedPlanRevision) requestPlanRefresh();
     }
     if (typeof data.watcherConnected === "boolean") showWatcherPresence(data.watcherConnected);
@@ -2809,6 +2817,7 @@ const viewerPlanRefreshScript = `  var planRefreshInFlight = false;
     var nextSvg = adoptPlanSvgNode(root);
     var previousState = svgStates[levelId] || null;
     if (!replacePlanSvg(currentSvg, nextSvg, levelView)) return false;
+    if (previousState && typeof previousState.cleanup === "function") previousState.cleanup();
     nextSvg.setAttribute("data-initial-viewbox", String(nextSvg.getAttribute("viewBox") || ""));
     setupSvg(nextSvg, levelId);
     var nextState = svgStates[levelId];
@@ -2838,9 +2847,28 @@ const viewerPlanRefreshScript = `  var planRefreshInFlight = false;
     storeyScenesByLevel = nextScenes;
     state.scene3d = scene3d;
   }
+  function levelStructureMatches(levels){
+    var current = state.levels || [];
+    if (levels.length !== current.length) return false;
+    for (var i = 0; i < levels.length; i++) {
+      var next = levels[i];
+      var existing = current[i];
+      if (!next || !existing) return false;
+      if (next.id !== existing.id || next.name !== existing.name || next.order !== existing.order) return false;
+    }
+    return true;
+  }
+  function reloadForLevelStructureChange(payload){
+    state.planRevision = Math.max(state.planRevision || 0, payload.planRevision);
+    app.planRevision = Math.max(app.planRevision || 0, payload.planRevision);
+    app.renderedPlanRevision = payload.planRevision;
+    if (window.location && typeof window.location.reload === "function") window.location.reload();
+    return true;
+  }
   function applyPlanViewPayload(payload){
     if (!payload || typeof payload.planRevision !== "number" || !Array.isArray(payload.levels)) return false;
     if (payload.planRevision <= app.renderedPlanRevision) return false;
+    if (!levelStructureMatches(payload.levels)) return reloadForLevelStructureChange(payload);
     var levelViews = document.querySelectorAll(".level-view");
     var levelsById = {};
     payload.levels.forEach(function(level){ if (level && level.id) levelsById[level.id] = level; });
@@ -2854,7 +2882,7 @@ const viewerPlanRefreshScript = `  var planRefreshInFlight = false;
     if (updated === 0) return false;
     updateEntityLookup(payload.entities);
     updateStoreyScenes(payload.scene3d);
-    state.planRevision = payload.planRevision;
+    state.planRevision = Math.max(state.planRevision || 0, payload.planRevision);
     app.planRevision = Math.max(app.planRevision || 0, payload.planRevision);
     app.renderedPlanRevision = payload.planRevision;
     updateLevelSummary();
@@ -2893,7 +2921,7 @@ const viewerInitScript = `  function updateLevelSummary(){
     if (!summary) return;
     var active = null;
     (state.levels || []).forEach(function(level){ if (level.id === app.activeLevelId) active = level; });
-    summary.textContent = (active ? active.name : "") + " · rev " + state.planRevision;
+    summary.textContent = (active ? active.name : "") + " · rev " + app.renderedPlanRevision;
   }
   function wireLevels(){
     updateLevelSummary();
