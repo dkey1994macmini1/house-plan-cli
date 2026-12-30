@@ -46,6 +46,8 @@ export type RenderHtmlInput = Readonly<{
   apiBase?: string;
   /** Project-scoped versions API endpoint when served (`/api/versions` by default). */
   versionsApi?: string;
+  /** Project-scoped plan view API endpoint when served (`/api/plan` by default). */
+  planApi?: string;
   /** Active project identity; omitted in offline export. */
   project?: ProjectIdentity;
   /** Registered projects; absent outside registry mode. */
@@ -517,8 +519,6 @@ const viewerCoreScript = `
     renderedPlanRevision: state.planRevision || 0,
     dirty: false
   };
-  var planRefreshPending = false;
-  var planRefreshTriggered = false;
   var svgStates = {};
   var pendingTarget = null;
   var MOBILE_MEDIA_QUERY = "(max-width: 767px), (max-height: 500px)";
@@ -1220,7 +1220,8 @@ const viewerCoreScript = `
 
   function setupSvg(svg, levelId){
     var initial = parseViewBox(svg.getAttribute("viewBox"));
-    var st = { baseWidth: initial.width, box: initial, overlay: null, highlight: null };
+    var initialBox = { x: initial.x, y: initial.y, width: initial.width, height: initial.height };
+    var st = { baseWidth: initial.width, initial: initialBox, box: { x: initial.x, y: initial.y, width: initial.width, height: initial.height }, overlay: null, highlight: null };
     svgStates[levelId] = st;
     var overlay = document.createElementNS("http://www.w3.org/2000/svg", "g");
     overlay.setAttribute("class", "selection-overlay");
@@ -2011,7 +2012,6 @@ const viewerPopoverScript = `  var popover = document.getElementById("note-popov
     noteOpen = false;
     pendingTarget = null;
     resetAreaComposer();
-    maybeRefreshPlan();
     if (typeof popover.hidePopover === "function") {
       try { popover.hidePopover(); } catch (error) { warnIgnored("popover hide", error); popover.removeAttribute("open"); }
     } else {
@@ -2132,29 +2132,13 @@ const viewerThreadScript = `  var decisionInFlight = false;
     clearErrorBanner();
     return data;
   }
-  function planRefreshBlocked(){
-    if (noteOpen || noteInFlight || replyInFlight || decisionInFlight || versionSaving || versionReverting) return true;
-    if (popoverText && popoverText.value && popoverText.value.trim().length > 0) return true;
-    var reply = document.getElementById("reply-input");
-    if (reply && reply.value && reply.value.trim().length > 0) return true;
-    return false;
-  }
-  function maybeRefreshPlan(){
-    if (!planRefreshPending || planRefreshTriggered) return;
-    if (planRefreshBlocked()) return;
-    planRefreshTriggered = true;
-    if (window.location && typeof window.location.reload === "function") window.location.reload();
-  }
   function applyThreadState(data, force){
     if (!data) return;
     if (typeof data.planRevision === "number") {
       app.planRevision = data.planRevision;
       state.planRevision = data.planRevision;
       updateLevelSummary();
-      if (data.planRevision > app.renderedPlanRevision) {
-        planRefreshPending = true;
-        maybeRefreshPlan();
-      }
+      if (data.planRevision > app.renderedPlanRevision) requestPlanRefresh();
     }
     if (typeof data.watcherConnected === "boolean") showWatcherPresence(data.watcherConnected);
     var deliveryBefore = deliveryText();
@@ -2763,6 +2747,147 @@ const viewerDrawerScript = `  function showCreatedThread(threadId){
   }
 
 `;
+const viewerPlanRefreshScript = `  var planRefreshInFlight = false;
+  var planRefreshQueued = false;
+
+  function planApiUrl(){
+    return state.planApi || "/api/plan";
+  }
+  function parsePlanSvgMarkup(markup){
+    if (typeof DOMParser !== "function") return null;
+    try {
+      var parsed = new DOMParser().parseFromString(String(markup || ""), "image/svg+xml");
+      if (!parsed || !parsed.documentElement) return null;
+      if (typeof parsed.getElementsByTagName === "function" && parsed.getElementsByTagName("parsererror").length > 0) return null;
+      var root = parsed.documentElement;
+      var tag = String(root.localName || root.tagName || "").toLowerCase();
+      if (tag !== "svg") return null;
+      return root;
+    } catch (error) {
+      warnIgnored("plan svg parse", error);
+      return null;
+    }
+  }
+  function adoptPlanSvgNode(node){
+    if (typeof document.importNode === "function") return document.importNode(node, true);
+    return node;
+  }
+  function replacePlanSvg(svg, nextSvg, levelView){
+    if (svg && svg.parentNode && typeof svg.parentNode.replaceChild === "function") {
+      svg.parentNode.replaceChild(nextSvg, svg);
+      return true;
+    }
+    if (svg && typeof levelView.removeChild === "function" && typeof levelView.appendChild === "function") {
+      levelView.removeChild(svg);
+      levelView.appendChild(nextSvg);
+      return true;
+    }
+    return false;
+  }
+  function preservedViewBox(previous, nextState){
+    var nextInitial = nextState.initial;
+    var freshBox = { x: nextInitial.x, y: nextInitial.y, width: nextInitial.width, height: nextInitial.height };
+    if (!previous) return freshBox;
+    var oldInitial = previous.initial || previous.box;
+    var untouched = previous.box.x === oldInitial.x && previous.box.y === oldInitial.y && previous.box.width === oldInitial.width && previous.box.height === oldInitial.height;
+    if (untouched) return freshBox;
+    var zoom = oldInitial.width / previous.box.width;
+    if (!isFinite(zoom) || zoom <= 0) return freshBox;
+    var centerX = previous.box.x + previous.box.width / 2;
+    var centerY = previous.box.y + previous.box.height / 2;
+    var width = nextInitial.width / zoom;
+    var height = width * (nextInitial.height / nextInitial.width);
+    return { x: centerX - width / 2, y: centerY - height / 2, width: width, height: height };
+  }
+  function refreshLevelViewSvg(levelView, levelPayload){
+    if (!levelView || !levelPayload) return false;
+    var levelId = typeof levelView.getAttribute === "function" ? levelView.getAttribute("data-level-id") : null;
+    if (!levelId) return false;
+    var currentSvg = typeof levelView.querySelector === "function" ? levelView.querySelector("svg.plan-svg") : null;
+    var root = parsePlanSvgMarkup(levelPayload.svg);
+    if (!root) return false;
+    var nextSvg = adoptPlanSvgNode(root);
+    var previousState = svgStates[levelId] || null;
+    if (!replacePlanSvg(currentSvg, nextSvg, levelView)) return false;
+    nextSvg.setAttribute("data-initial-viewbox", String(nextSvg.getAttribute("viewBox") || ""));
+    setupSvg(nextSvg, levelId);
+    var nextState = svgStates[levelId];
+    var restored = preservedViewBox(previousState, nextState);
+    nextState.box.x = restored.x;
+    nextState.box.y = restored.y;
+    nextState.box.width = restored.width;
+    nextState.box.height = restored.height;
+    applyViewBox(nextSvg, nextState);
+    return true;
+  }
+  function updateEntityLookup(entities){
+    entitiesByLevel = entities && typeof entities === "object" ? entities : {};
+    lookup = {};
+    Object.keys(entitiesByLevel).forEach(function(levelId){
+      (entitiesByLevel[levelId] || []).forEach(function(entity){
+        lookup[lookupKey(levelId, entity.kind, entity.id)] = entity;
+      });
+    });
+  }
+  function updateStoreyScenes(scene3d){
+    if (!scene3d || !Array.isArray(scene3d.storeys)) return;
+    var nextScenes = {};
+    scene3d.storeys.forEach(function(storey){
+      if (storey && storey.levelId) nextScenes[storey.levelId] = storey;
+    });
+    storeyScenesByLevel = nextScenes;
+    state.scene3d = scene3d;
+  }
+  function applyPlanViewPayload(payload){
+    if (!payload || typeof payload.planRevision !== "number" || !Array.isArray(payload.levels)) return false;
+    if (payload.planRevision <= app.renderedPlanRevision) return false;
+    var levelViews = document.querySelectorAll(".level-view");
+    var levelsById = {};
+    payload.levels.forEach(function(level){ if (level && level.id) levelsById[level.id] = level; });
+    var updated = 0;
+    for (var i = 0; i < levelViews.length; i++) {
+      var view = levelViews[i];
+      var levelId = view && typeof view.getAttribute === "function" ? view.getAttribute("data-level-id") : null;
+      var levelPayload = levelId ? levelsById[levelId] : null;
+      if (levelPayload && refreshLevelViewSvg(view, levelPayload)) updated += 1;
+    }
+    if (updated === 0) return false;
+    updateEntityLookup(payload.entities);
+    updateStoreyScenes(payload.scene3d);
+    state.planRevision = payload.planRevision;
+    app.planRevision = Math.max(app.planRevision || 0, payload.planRevision);
+    app.renderedPlanRevision = payload.planRevision;
+    updateLevelSummary();
+    if (app.viewMode === "3d") {
+      Array.prototype.forEach.call(document.querySelectorAll(".level-view"), function(view){ view.hidden = true; });
+      applyViewer3dStorey();
+    } else {
+      showActiveLevelViews();
+    }
+    renderDrawer();
+    updateZoomReadout();
+    return true;
+  }
+  async function requestPlanRefresh(){
+    if (state.served !== true) return;
+    if (planRefreshInFlight) { planRefreshQueued = true; return; }
+    planRefreshInFlight = true;
+    try {
+      var response = await fetch(planApiUrl(), { signal: AbortSignal.timeout(2500) });
+      var body = await response.json();
+      if (!response.ok || !body || body.ok !== true) throw new Error("Cannot read plan view");
+      applyPlanViewPayload(body.data);
+    } catch (error) {
+      warnIgnored("plan refresh", error);
+    } finally {
+      planRefreshInFlight = false;
+      if (planRefreshQueued) {
+        planRefreshQueued = false;
+        if (state.planRevision > app.renderedPlanRevision) requestPlanRefresh();
+      }
+    }
+  }
+`;
 const viewerInitScript = `  function updateLevelSummary(){
     var summary = document.getElementById("level-summary");
     if (!summary) return;
@@ -3287,6 +3412,7 @@ const viewerScriptFor = (bundleSource: string): string =>
     viewerVersionsScript,
     viewerDrawerScript,
     viewer3dScript(bundleSource),
+    viewerPlanRefreshScript,
     viewerInitScript,
   ].join("\n");
 
@@ -3304,6 +3430,92 @@ const derivedVersionsApi = (input: RenderHtmlInput): string | null => {
   return apiBase.endsWith("/comments")
     ? `${apiBase.slice(0, -"/comments".length)}/versions`
     : "/api/versions";
+};
+
+const derivedPlanApi = (input: RenderHtmlInput): string => {
+  if (input.planApi !== undefined) return input.planApi;
+  const apiBase = input.apiBase ?? "/api/comments";
+  return apiBase.endsWith("/comments")
+    ? `${apiBase.slice(0, -"/comments".length)}/plan`
+    : "/api/plan";
+};
+
+const orderedPlanLevels = (plan: HousePlan) =>
+  plan.levels.toSorted(
+    (left, right) =>
+      left.order - right.order ||
+      left.id.localeCompare(right.id) ||
+      left.name.localeCompare(right.name),
+  );
+
+const renderPlanLevelSvg = (
+  plan: HousePlan,
+  level: { id: string; name: string },
+  index: number,
+  style: RenderStyle,
+  areaMode: AreaMode | undefined,
+): string => {
+  const storey = plan.storeys.find(
+    (candidate) => candidate.levelId === level.id,
+  );
+  if (!storey) throw new UnknownLevelError(level.name);
+  return scopeSvgIds(
+    renderSvg(plan, storey, style, areaMode ?? "axis", { interactive: true }),
+    `lv${index}`,
+  ).replace(/^<svg\s/, '<svg class="plan-svg" ');
+};
+
+const scene3dForLevels = (
+  plan: HousePlan,
+  levels: readonly { id: string }[],
+): Plan3dScene => {
+  const wholeScene3d = buildPlan3dScene(resolvePlan(plan));
+  return {
+    units: wholeScene3d.units,
+    storeys: levels.flatMap((level) => {
+      const storeyScene = wholeScene3d.storeys.find(
+        (candidate) => candidate.levelId === level.id,
+      );
+      return storeyScene === undefined ? [] : [storeyScene];
+    }),
+  };
+};
+
+export type PlanLevelViewUpdate = Readonly<{
+  id: string;
+  name: string;
+  order: number;
+  svg: string;
+}>;
+
+export type PlanViewUpdate = Readonly<{
+  planRevision: number;
+  levels: readonly PlanLevelViewUpdate[];
+  entities: Readonly<Record<string, unknown>>;
+  scene3d: Plan3dScene;
+}>;
+
+export const renderPlanViewUpdate = (plan: HousePlan): PlanViewUpdate => {
+  const includedLevels = orderedPlanLevels(plan);
+  const entityIndex = buildEntityIndex(plan);
+  const entities: Record<string, unknown> = {};
+  const levels = includedLevels.map((level, index) => {
+    const svg = renderPlanLevelSvg(
+      plan,
+      level,
+      index,
+      "presentation",
+      undefined,
+    );
+    entities[level.id] = entityIndex[level.id] ?? [];
+    return { id: level.id, name: level.name, order: level.order, svg };
+  });
+  return {
+    planRevision: plan.revision,
+    levels,
+    entities,
+    scene3d: scene3dForLevels(plan, includedLevels),
+  };
 };
 
 const projectTitleMarkup = (input: RenderHtmlInput): string => {
@@ -3343,12 +3555,7 @@ const switcherEntryFor = (
 });
 
 export const renderHtmlDocument = (input: RenderHtmlInput): string => {
-  const orderedLevels = input.plan.levels.toSorted(
-    (left, right) =>
-      left.order - right.order ||
-      left.id.localeCompare(right.id) ||
-      left.name.localeCompare(right.name),
-  );
+  const orderedLevels = orderedPlanLevels(input.plan);
   const includedLevels =
     input.levelName !== undefined
       ? orderedLevels.filter((level) => level.name === input.levelName)
@@ -3360,36 +3567,25 @@ export const renderHtmlDocument = (input: RenderHtmlInput): string => {
   const views: string[] = [];
   const levelState: { id: string; name: string; order: number }[] = [];
   includedLevels.forEach((level, index) => {
-    const storey = input.plan.storeys.find(
-      (candidate) => candidate.levelId === level.id,
+    const svg = renderPlanLevelSvg(
+      input.plan,
+      level,
+      index,
+      input.style,
+      input.areaMode,
     );
-    if (!storey) throw new UnknownLevelError(level.name);
-    const svg = scopeSvgIds(
-      renderSvg(input.plan, storey, input.style, input.areaMode ?? "axis", {
-        interactive: true,
-      }),
-      `lv${index}`,
-    ).replace(/^<svg\s/, '<svg class="plan-svg" ');
     views.push(renderLevelView(level, svg, index === 0));
     levelState.push({ id: level.id, name: level.name, order: level.order });
     filteredEntityIndex[level.id] = entityIndex[level.id] ?? [];
   });
-  const wholeScene3d = buildPlan3dScene(resolvePlan(input.plan));
-  const scene3d: Plan3dScene = {
-    units: wholeScene3d.units,
-    storeys: includedLevels.flatMap((level) => {
-      const storeyScene = wholeScene3d.storeys.find(
-        (candidate) => candidate.levelId === level.id,
-      );
-      return storeyScene === undefined ? [] : [storeyScene];
-    }),
-  };
+  const scene3d: Plan3dScene = scene3dForLevels(input.plan, includedLevels);
   const state = {
     planRevision: input.plan.revision,
     served: input.served,
     assetsBase: input.assetsBase,
     apiBase: input.apiBase ?? "/api/comments",
     versionsApi: derivedVersionsApi(input),
+    planApi: derivedPlanApi(input),
     project:
       input.project === undefined ? null : projectStateFor(input.project),
     projects: (input.projects ?? []).map(switcherEntryFor),

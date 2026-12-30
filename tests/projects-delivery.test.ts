@@ -128,10 +128,58 @@ describe("registry-aware comments serve", () => {
       expect(page.body).toContain(
         '"versionsApi":"/api/projects/cabin/versions"',
       );
+      expect(page.body).toContain('"planApi":"/api/projects/cabin/plan"');
       expect(page.body).toContain('data-filter="history"');
 
       const domPage = await send(server.port, "/p/dom/");
       expect(domPage.status).toBe(200);
+      expect(domPage.body).toContain('"planApi":"/api/projects/dom/plan"');
+
+      const cabinPlan = await send(server.port, "/api/projects/cabin/plan");
+      expect(cabinPlan.status).toBe(200);
+      const cabinPlanBody = JSON.parse(cabinPlan.body) as {
+        ok: boolean;
+        type: string;
+        data: {
+          planRevision: number;
+          levels: Array<{ id: string; name: string; svg: string }>;
+          scene3d: { storeys: Array<{ levelId: string }> };
+        };
+      };
+      expect(cabinPlanBody.ok).toBe(true);
+      expect(cabinPlanBody.type).toBe("plan.view");
+      expect(cabinPlanBody.data.levels.map((level) => level.name)).toEqual([
+        "ground",
+        "upper",
+      ]);
+      expect(cabinPlanBody.data.scene3d.storeys).toHaveLength(2);
+
+      const domPlanBefore = JSON.parse(
+        (await send(server.port, "/api/projects/dom/plan")).body,
+      ) as {
+        data: {
+          planRevision: number;
+          levels: Array<{ svg: string }>;
+        };
+      };
+      const domPlan = groundPlan();
+      await savePlan(fixture.domPath, {
+        ...domPlan,
+        revision: domPlan.revision + 1,
+      });
+      const domPlanAfter = JSON.parse(
+        (await send(server.port, "/api/projects/dom/plan")).body,
+      ) as {
+        data: {
+          planRevision: number;
+          levels: Array<{ svg: string }>;
+        };
+      };
+      expect(domPlanAfter.data.planRevision).toBe(domPlan.revision + 1);
+      expect(domPlanBefore.data.planRevision).toBe(domPlan.revision);
+      expect(domPlanAfter.data.levels[0]?.svg).toBeTruthy();
+      const missing = await send(server.port, "/api/projects/missing/plan");
+      expect(missing.status).toBe(404);
       expect(domPage.body).toContain("living");
       expect(domPage.body).not.toContain("landing");
       expect(domPage.body).toContain('href="/p/cabin/"');
