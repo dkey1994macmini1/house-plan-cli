@@ -691,3 +691,83 @@ describe("plan survey room filter", () => {
     expect(filtered).toEqual({ revision: 1, levels: [] });
   });
 });
+
+describe("plan survey arbitrary furniture rotation", () => {
+  const planWithRotation = (rotation: number, center = { x: 300, y: 200 }) =>
+    applied([
+      level,
+      ...shell(600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "south",
+          type: "door",
+          variant: "single",
+          offset: 400,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "armchair",
+          label: "Armchair",
+          center,
+          width: 90,
+          depth: 90,
+          rotation,
+        },
+      },
+    ]);
+
+  it("reports the exact rotation and enclosing AABB footprint and gaps for an angled object", () => {
+    const room = surveyPlan(planWithRotation(45)).levels[0]?.rooms[0];
+    expect(room?.objects[0]).toEqual({
+      name: "armchair",
+      label: "Armchair",
+      widthCm: 90,
+      depthCm: 90,
+      rotation: 45,
+      footprintCm: { x: 236.4, y: 136.4, width: 127.3, height: 127.3 },
+      gapsToRoomCm: {
+        westCm: 226.4,
+        eastCm: 226.3,
+        southCm: 126.4,
+        northCm: 126.3,
+      },
+    });
+  });
+
+  it("keeps cardinal rotation survey readings bit-for-bit unchanged", () => {
+    const readings = [0, 90, 180, 270].map(
+      (rotation) => surveyPlan(planWithRotation(rotation)).levels[0],
+    );
+    expect(readings[0]?.rooms[0]?.objects[0]).toMatchObject({
+      rotation: 0,
+      footprintCm: { x: 255, y: 155, width: 90, height: 90 },
+      gapsToRoomCm: { westCm: 245, eastCm: 245, southCm: 145, northCm: 145 },
+    });
+    expect(readings[1]?.rooms[0]?.objects[0]).toMatchObject({
+      rotation: 90,
+      footprintCm: { x: 255, y: 155, width: 90, height: 90 },
+    });
+    expect(readings[2]?.rooms[0]?.objects[0]).toMatchObject({
+      rotation: 180,
+      footprintCm: { x: 255, y: 155, width: 90, height: 90 },
+    });
+    expect(readings[3]?.rooms[0]?.objects[0]).toMatchObject({
+      rotation: 270,
+      footprintCm: { x: 255, y: 155, width: 90, height: 90 },
+    });
+  });
+});

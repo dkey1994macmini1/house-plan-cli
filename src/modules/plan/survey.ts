@@ -1,5 +1,5 @@
 import { StoreyCirculation } from "./circulation.js";
-import { SiteFeature, StairOccurrence } from "./domain-objects.js";
+import { PlanObject, SiteFeature, StairOccurrence } from "./domain-objects.js";
 import type {
   Bounds,
   HousePlan,
@@ -48,7 +48,7 @@ export type SurveyObject = Readonly<{
   widthCm: number;
   depthCm: number;
   heightCm?: number;
-  rotation: 0 | 90 | 180 | 270;
+  rotation: number;
   /** Axis-aligned footprint after rotation. */
   footprintCm?: Bounds;
   /** Distance from the footprint to each net (wall-face) edge of a rectangular room; 0 means flush. */
@@ -200,14 +200,12 @@ const objectReading = (object: ObjectBox): SurveyObject => ({
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 
 const footprintOf = (object: ObjectBox): Bounds => {
-  const swapped = object.rotation === 90 || object.rotation === 270;
-  const width = swapped ? object.depth : object.width;
-  const depth = swapped ? object.width : object.depth;
+  const bounds = new PlanObject(object).bounds;
   return {
-    x: round1(object.center.x - width / 2),
-    y: round1(object.center.y - depth / 2),
-    width,
-    height: depth,
+    x: round1(bounds.x),
+    y: round1(bounds.y),
+    width: round1(bounds.width),
+    height: round1(bounds.height),
   };
 };
 

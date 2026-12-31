@@ -102,7 +102,7 @@ house-plan apply --plan my-house.json --input changes.json --expected-revision 1
 house-plan furniture remove --id guest-bed --catalog furniture.json
 ```
 
-Put the preset ID in `object.upsert.entity.preset`. Supply the object's name, centre and rotation. Each explicit `width`, `depth`, `height`, `kind`, `label` or `clearance` replaces its inherited value. Clearance is a single value with `front`, `left`, `right` and `back` distances. Saved objects contain the resolved fields (including optional `height`), so the resulting plan is portable across machines and catalog changes. Built-in presets carry audited IKEA-based `height` (cm) and a consistent `kind` that drives 3D silhouettes together with `height`.
+Put the preset ID in `object.upsert.entity.preset`. Supply the object's name, centre and rotation. `rotation` accepts any finite angle in `[0, 360)` on the `0.1°` grid without silent normalization (negative, out-of-range, non-finite or finer values fail schema validation with exit `2`): it is counter-clockwise around `center`, with `0` back facing north (`+Y`), `90` west (`-X`), `180` south (`-Y`) and `270` east (`+X`); arbitrary angles such as `45` or `22.5` are valid. Each explicit `width`, `depth`, `height`, `kind`, `label` or `clearance` replaces its inherited value. Clearance is a single value with `front`, `left`, `right` and `back` distances. Saved objects contain the resolved fields (including optional `height`), so the resulting plan is portable across machines and catalog changes. Built-in presets carry audited IKEA-based `height` (cm) and a consistent `kind` that drives 3D silhouettes together with `height`.
 
 ```json
 [

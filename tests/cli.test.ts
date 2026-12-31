@@ -1758,3 +1758,269 @@ describe("site set CLI", () => {
     expect(schema.stdout).toContain("site.location.set");
   });
 });
+
+describe("CLI arbitrary furniture rotation", () => {
+  const roomOps = (objects: readonly Record<string, unknown>[]) => [
+    { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "south",
+        a: { x: 0, y: 0 },
+        b: { x: 600, y: 0 },
+        thickness: 20,
+        kind: "exterior",
+      },
+    },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "east",
+        a: { x: 600, y: 0 },
+        b: { x: 600, y: 400 },
+        thickness: 20,
+        kind: "exterior",
+      },
+    },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "north",
+        a: { x: 600, y: 400 },
+        b: { x: 0, y: 400 },
+        thickness: 20,
+        kind: "exterior",
+      },
+    },
+    {
+      kind: "wall.upsert",
+      level: "ground",
+      entity: {
+        name: "west",
+        a: { x: 0, y: 400 },
+        b: { x: 0, y: 0 },
+        thickness: 20,
+        kind: "exterior",
+      },
+    },
+    {
+      kind: "room.upsert",
+      level: "ground",
+      entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+    },
+    {
+      kind: "opening.upsert",
+      level: "ground",
+      entity: {
+        name: "entry",
+        wall: "south",
+        type: "door",
+        variant: "single",
+        offset: 450,
+        width: 90,
+        hinge: "left",
+        swing: "in",
+      },
+    },
+    ...objects.map((object) => ({
+      kind: "object.upsert",
+      level: "ground",
+      entity: object,
+    })),
+  ];
+
+  it("applies and persists arbitrary rotations 45 and 22.5", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "house-plan-angles-"));
+    const planPath = join(directory, "plan.json");
+    const opsPath = join(directory, "ops.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+    await writeFile(
+      opsPath,
+      JSON.stringify(
+        roomOps([
+          {
+            name: "armchair",
+            label: "Armchair",
+            center: { x: 200, y: 200 },
+            width: 90,
+            depth: 90,
+            rotation: 45,
+          },
+          {
+            name: "bench",
+            label: "Bench",
+            center: { x: 400, y: 200 },
+            width: 160,
+            depth: 45,
+            rotation: 22.5,
+          },
+        ]),
+      ),
+      "utf8",
+    );
+    const applied = await runCli(
+      "apply",
+      "--plan",
+      planPath,
+      "--input",
+      opsPath,
+      "--expected-revision",
+      "0",
+      "--summary",
+    );
+    expect(applied).toMatchObject({ status: 0, stderr: "" });
+    const stored = JSON.parse(await readFile(planPath, "utf8")) as {
+      storeys: readonly {
+        objects: readonly { name: string; rotation: number }[];
+      }[];
+    };
+    expect(
+      stored.storeys[0]?.objects.map((object) => [
+        object.name,
+        object.rotation,
+      ]),
+    ).toEqual([
+      ["armchair", 45],
+      ["bench", 22.5],
+    ]);
+  });
+
+  it("rejects negative, out-of-range and sub-grid rotations with exit 2", async () => {
+    for (const rotation of [-45, 360, 45.25]) {
+      const directory = await mkdtemp(join(tmpdir(), "house-plan-bad-angle-"));
+      const planPath = join(directory, "plan.json");
+      const opsPath = join(directory, "ops.json");
+      expect((await runCli("init", "--out", planPath)).status).toBe(0);
+      await writeFile(
+        opsPath,
+        JSON.stringify(
+          roomOps([
+            {
+              name: "armchair",
+              label: "Armchair",
+              center: { x: 200, y: 200 },
+              width: 90,
+              depth: 90,
+              rotation,
+            },
+          ]),
+        ),
+        "utf8",
+      );
+      const result = await runCli(
+        "apply",
+        "--plan",
+        planPath,
+        "--input",
+        opsPath,
+        "--expected-revision",
+        "0",
+      );
+      expect(result, `rotation=${rotation}`).toMatchObject({
+        status: 2,
+        stdout: "",
+      });
+      expect(JSON.parse(result.stderr), `rotation=${rotation}`).toMatchObject({
+        ok: false,
+        error: { type: "invalid_input" },
+      });
+      expect(
+        JSON.parse(await readFile(planPath, "utf8")),
+        `rotation=${rotation}`,
+      ).toMatchObject({ revision: 0 });
+    }
+  });
+
+  it("emits a numeric rotation range without a cardinal enum in house-plan schema", async () => {
+    const result = await runCli("schema");
+    expect(result).toMatchObject({ status: 0, stderr: "" });
+    const envelope = JSON.parse(result.stdout) as {
+      data: {
+        $defs: {
+          HousePlanApplyOperationList: {
+            items: {
+              anyOf: readonly {
+                properties: {
+                  kind: { enum: readonly string[] };
+                  entity?: {
+                    properties: Record<string, Record<string, unknown>>;
+                  };
+                };
+              }[];
+            };
+          };
+        };
+      };
+    };
+    const objectVariants =
+      envelope.data.$defs.HousePlanApplyOperationList.items.anyOf.filter(
+        (variant) => variant.properties.kind.enum.includes("object.upsert"),
+      );
+    expect(objectVariants.length).toBeGreaterThan(0);
+    for (const variant of objectVariants) {
+      const rotation = variant.properties.entity?.properties.rotation;
+      expect(rotation).toMatchObject({
+        type: "number",
+        minimum: 0,
+        exclusiveMaximum: 360,
+      });
+      expect(rotation).not.toHaveProperty("enum");
+    }
+  });
+
+  it("transforms rotation 45 to 315 with transform --mode rotate-90", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "house-plan-angle-xf-"));
+    const planPath = join(directory, "plan.json");
+    const opsPath = join(directory, "ops.json");
+    const transformedPath = join(directory, "transformed.json");
+    expect((await runCli("init", "--out", planPath)).status).toBe(0);
+    await writeFile(
+      opsPath,
+      JSON.stringify(
+        roomOps([
+          {
+            name: "armchair",
+            label: "Armchair",
+            center: { x: 300, y: 200 },
+            width: 90,
+            depth: 90,
+            rotation: 45,
+          },
+        ]),
+      ),
+      "utf8",
+    );
+    expect(
+      (
+        await runCli(
+          "apply",
+          "--plan",
+          planPath,
+          "--input",
+          opsPath,
+          "--expected-revision",
+          "0",
+        )
+      ).status,
+    ).toBe(0);
+    const transformed = await runCli(
+      "transform",
+      "--plan",
+      planPath,
+      "--expected-revision",
+      "1",
+      "--mode",
+      "rotate-90",
+      "--out",
+      transformedPath,
+    );
+    expect(transformed).toMatchObject({ status: 0, stderr: "" });
+    const stored = JSON.parse(await readFile(transformedPath, "utf8")) as {
+      storeys: readonly { objects: readonly { rotation: number }[] }[];
+    };
+    expect(stored.storeys[0]?.objects[0]?.rotation).toBe(315);
+  });
+});

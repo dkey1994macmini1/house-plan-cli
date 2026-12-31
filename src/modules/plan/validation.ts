@@ -470,11 +470,12 @@ const validateObjects = (storey: Storey): readonly Diagnostic[] =>
     const ownDiagnostics =
       !subject.hasValidBounds ||
       !subject.hasValidHeight ||
+      !subject.hasValidRotation ||
       !subject.hasValidClearance
         ? [
             error(
               "OBJECT_INVALID",
-              `Object '${object.name}' has invalid bounds, height or clearance`,
+              `Object '${object.name}' has invalid bounds, height, rotation or clearance`,
               { object: object.name },
             ),
           ]
@@ -494,8 +495,8 @@ const validateObjects = (storey: Storey): readonly Diagnostic[] =>
                 },
               ]
             : []),
-          ...(subject.clearanceOverlaps(counterpart.bounds) ||
-          counterpart.clearanceOverlaps(subject.bounds)
+          ...(subject.clearanceOverlapsObject(counterpart) ||
+          counterpart.clearanceOverlapsObject(subject)
             ? [
                 {
                   code: "CLEARANCE_OBJECT_COLLISION",
@@ -510,7 +511,7 @@ const validateObjects = (storey: Storey): readonly Diagnostic[] =>
     const wallDiagnostics = storey.walls.flatMap((wall) => {
       const host = new WallSegment(wall);
       return [
-        ...(host.intersects(subject.bounds)
+        ...(host.intersectsOriented(subject.orientedFootprint)
           ? [
               error(
                 "OBJECT_WALL_COLLISION",
@@ -520,7 +521,8 @@ const validateObjects = (storey: Storey): readonly Diagnostic[] =>
               ),
             ]
           : []),
-        ...(subject.clearanceBounds && host.intersects(subject.clearanceBounds)
+        ...(subject.orientedClearance !== undefined &&
+        host.intersectsOriented(subject.orientedClearance)
           ? [
               {
                 code: "CLEARANCE_WALL_COLLISION",
@@ -546,7 +548,7 @@ const validateDoorSwingCollisions = (storey: Storey): readonly Diagnostic[] => {
     storey.objects.flatMap((object) => {
       const subject = new PlanObject(object);
       return [
-        ...(boundsOverlap(swing, subject.bounds)
+        ...(subject.intersectsBounds(swing)
           ? [
               error(
                 "DOOR_SWING_OBJECT_COLLISION",

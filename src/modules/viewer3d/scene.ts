@@ -2,6 +2,7 @@ import {
   defaultPreviewWallHeightCm,
   defaultSiteLocation,
   defaultSiteTopAzimuthDeg,
+  orientedRectBounds,
   type ResolvedPlan,
   type ResolvedStorey,
 } from "../plan/index.js";
@@ -55,6 +56,26 @@ const roofShadowPanelsFor = (
   ].filter((panel) => panel.width > 0 && panel.depth > 0);
 };
 
+const objectFramingPoints = (
+  object: Storey3dScene["objects"][number],
+): readonly Readonly<{ x: number; y: number; z: number }>[] => {
+  const bounds = orientedRectBounds({
+    center: { x: object.x, y: -object.z },
+    width: object.width,
+    height: object.depth,
+    rotationDeg: object.rotation,
+  });
+  const top = object.height ?? 0;
+  const minZ = -(bounds.y + bounds.height);
+  const maxZ = -bounds.y;
+  return [
+    { x: bounds.x, y: 0, z: minZ },
+    { x: bounds.x, y: top, z: minZ },
+    { x: bounds.x + bounds.width, y: 0, z: maxZ },
+    { x: bounds.x + bounds.width, y: top, z: maxZ },
+  ];
+};
+
 const storeyFraming = (
   storey: ResolvedStorey,
   levelWallHeightCm: number | undefined,
@@ -87,18 +108,7 @@ const storeyFraming = (
         z: stair.z + stair.depth,
       },
     ]),
-    ...objects.flatMap((object) => {
-      const sideways = object.rotation % 180 !== 0;
-      const halfWidth = (sideways ? object.depth : object.width) / 2;
-      const halfDepth = (sideways ? object.width : object.depth) / 2;
-      const top = object.height ?? 0;
-      return [
-        { x: object.x - halfWidth, y: 0, z: object.z - halfDepth },
-        { x: object.x - halfWidth, y: top, z: object.z - halfDepth },
-        { x: object.x + halfWidth, y: 0, z: object.z + halfDepth },
-        { x: object.x + halfWidth, y: top, z: object.z + halfDepth },
-      ];
-    }),
+    ...objects.flatMap(objectFramingPoints),
   ].filter(
     (point) =>
       Number.isFinite(point.x) &&

@@ -182,3 +182,21 @@ describe("renderObjectSymbol", () => {
     expect(sink.x + sink.w).toBeLessThan(stove.x);
   });
 });
+
+describe("renderObjectsLayer arbitrary rotation", () => {
+  it("rotates a 45 degree object continuously around its centre", () => {
+    const svg = renderObjectsLayer([
+      {
+        id: "obj_angled",
+        name: "angled-sofa",
+        label: "Angled sofa",
+        kind: "sofa",
+        center: { x: 100, y: 200 },
+        width: 120,
+        depth: 60,
+        rotation: 45,
+      },
+    ]);
+    expect(svg).toContain('transform="rotate(-45 100 -200)"');
+  });
+});

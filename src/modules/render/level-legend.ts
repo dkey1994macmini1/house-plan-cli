@@ -4,6 +4,8 @@ import {
   type Dimension,
   type HousePlan,
   type ObjectBox,
+  orientedRectContainsBounds,
+  orientedRectHorizontalChordWidth,
   PlanObject,
   type ResolvedStorey,
   resolvePlan,
@@ -37,6 +39,38 @@ export type FurnitureLabelLayout = Readonly<{
   lines: readonly string[];
 }>;
 
+const widestLine = (lines: readonly string[]): number =>
+  lines.reduce(
+    (widest, line) =>
+      Math.max(widest, estimatedTextWidth(line, furnitureLabelFontSize)),
+    0,
+  );
+
+const furnitureLabelBounds = (
+  object: ObjectBox,
+  lines: readonly string[],
+): Bounds => {
+  const maxLineWidth = widestLine(lines);
+  const labelHeight = lines.length * furnitureLabelFontSize * 1.25 + 10;
+  return {
+    x: object.center.x - (maxLineWidth + 10) / 2,
+    y: object.center.y - labelHeight / 2,
+    width: maxLineWidth + 10,
+    height: labelHeight,
+  };
+};
+
+const furnitureLabelFitsFootprint = (
+  object: ObjectBox,
+  lines: readonly string[],
+): boolean => {
+  const footprint = new PlanObject(object).orientedFootprint;
+  return orientedRectContainsBounds(
+    footprint,
+    furnitureLabelBounds(object, lines),
+  );
+};
+
 /** One label layout per authored object, matching the furniture layer's rendering rules. */
 export const furnitureLabelLayouts = (
   storey: Storey,
@@ -48,18 +82,14 @@ export const furnitureLabelLayouts = (
       (object.kind && object.label.trim() === "")
     )
       return { object, key, shapeOnly: true, fits: true, lines: [] };
-    const bounds = new PlanObject(object).bounds;
+    const footprint = new PlanObject(object).orientedFootprint;
+    const chordWidth = orientedRectHorizontalChordWidth(footprint);
     const lines = wrapText(
       object.label,
       furnitureLabelFontSize,
-      Math.max(12, bounds.width - 12),
+      Math.max(12, chordWidth - 12),
     );
-    const fits =
-      lines.length * furnitureLabelFontSize * 1.25 <= bounds.height - 10 &&
-      lines.every(
-        (line) =>
-          estimatedTextWidth(line, furnitureLabelFontSize) <= bounds.width - 10,
-      );
+    const fits = furnitureLabelFitsFootprint(object, lines);
     return { object, key, shapeOnly: false, fits, lines };
   });
 

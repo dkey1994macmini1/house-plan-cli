@@ -1836,3 +1836,154 @@ describe("openings open and closed poses", () => {
     expect(Math.abs(slidingMotion.openTranslation.z)).toBeGreaterThan(0);
   });
 });
+
+describe("3D framing and room label obstacles for angled furniture", () => {
+  it("frames a 45 degree object using its enclosing rotated bounds", () => {
+    const plan: ResolvedPlan = {
+      schemaVersion: 1,
+      revision: 1,
+      levels: [
+        { id: "level-ground", name: "ground", elevationCm: 0, order: 0 },
+      ],
+      storeys: [
+        {
+          id: "storey-ground",
+          levelId: "level-ground",
+          bounds: { x: 0, y: 0, width: 0, height: 0 },
+          walls: [],
+          rooms: [],
+          openings: [],
+          objects: [
+            {
+              id: "obj-angled",
+              name: "angled",
+              label: "Angled",
+              center: { x: 300, y: 300 },
+              width: 200,
+              depth: 40,
+              rotation: 45,
+            },
+          ],
+          stairs: [],
+          voids: [],
+          annotations: [],
+          dimensions: [],
+        },
+      ],
+    };
+    const storey = storey3d(buildPlan3dScene(plan), "ground");
+    expect(storey.framing.min.x).toBeCloseTo(215.1, 5);
+    expect(storey.framing.max.x).toBeCloseTo(384.9, 5);
+    expect(storey.framing.min.z).toBeCloseTo(-384.9, 5);
+    expect(storey.framing.max.z).toBeCloseTo(-215.1, 5);
+  });
+
+  it("places a room label clear of the true enclosing bounds of a 45 degree object", () => {
+    const plan = appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "south",
+          a: { x: 0, y: 0 },
+          b: { x: 600, y: 0 },
+          thickness: 20,
+          kind: "exterior",
+        },
+      },
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "east",
+          a: { x: 600, y: 0 },
+          b: { x: 600, y: 600 },
+          thickness: 20,
+          kind: "exterior",
+        },
+      },
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "north",
+          a: { x: 600, y: 600 },
+          b: { x: 0, y: 600 },
+          thickness: 20,
+          kind: "exterior",
+        },
+      },
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "west",
+          a: { x: 0, y: 600 },
+          b: { x: 0, y: 0 },
+          thickness: 20,
+          kind: "exterior",
+        },
+      },
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 300 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "south",
+          type: "door",
+          variant: "single",
+          offset: 250,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "long-bench",
+          label: "Bench",
+          center: { x: 300, y: 300 },
+          width: 300,
+          depth: 20,
+          rotation: 45,
+        },
+      },
+    ]);
+    const storey = storey3d(buildPlan3dScene(plan), "ground");
+    const label = storey.roomLabels.find(
+      (candidate) => candidate.name === "living",
+    );
+    expect(label).toBeDefined();
+    if (!label) throw new Error("missing fixture");
+    const objectBounds = {
+      x: 300 - 160 / Math.SQRT2,
+      y: 300 - 160 / Math.SQRT2,
+      width: (2 * 160) / Math.SQRT2,
+      height: (2 * 160) / Math.SQRT2,
+    };
+    const height = label.width * 0.36;
+    const labelBounds = {
+      x: label.x - label.width / 2,
+      y: -label.z - height / 2,
+      width: label.width,
+      height,
+    };
+    const overlaps = (
+      left: Readonly<{ x: number; y: number; width: number; height: number }>,
+      right: Readonly<{ x: number; y: number; width: number; height: number }>,
+    ): boolean =>
+      Math.min(left.x + left.width, right.x + right.width) >
+        Math.max(left.x, right.x) &&
+      Math.min(left.y + left.height, right.y + right.height) >
+        Math.max(left.y, right.y);
+    expect(overlaps(labelBounds, objectBounds)).toBe(false);
+  });
+});

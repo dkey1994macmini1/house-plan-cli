@@ -1,11 +1,16 @@
 import * as Option from "effect/Option";
 import {
-  boundsFromCenter,
   boundsOverlap,
   canonicalCentimetre,
   containsBounds,
   containsPoint,
+  isGridAngle,
   isGridCentimetre,
+  type OrientedRect,
+  orientedRectBounds,
+  orientedRectOverlapsBounds,
+  orientedRectsOverlap,
+  rotatePointAround,
   sameBounds,
   wallLength,
 } from "./geometry.js";
@@ -265,6 +270,11 @@ export class WallSegment {
   intersects(bounds: Bounds): boolean {
     return !this.isVirtual && boundsOverlap(this.occupiedBounds, bounds);
   }
+  intersectsOriented(rect: OrientedRect): boolean {
+    return (
+      !this.isVirtual && orientedRectOverlapsBounds(rect, this.occupiedBounds)
+    );
+  }
   get isOrthogonal(): boolean {
     return (
       this.value.a.x === this.value.b.x || this.value.a.y === this.value.b.y
@@ -369,13 +379,19 @@ export class WallSegment {
 export class PlanObject {
   constructor(readonly value: ObjectBox) {}
 
+  get hasValidRotation(): boolean {
+    return isGridAngle(this.value.rotation);
+  }
+  get orientedFootprint(): OrientedRect {
+    return {
+      center: this.value.center,
+      width: this.value.width,
+      height: this.value.depth,
+      rotationDeg: this.value.rotation,
+    };
+  }
   get bounds(): Bounds {
-    const rotated = this.value.rotation === 90 || this.value.rotation === 270;
-    return boundsFromCenter(
-      this.value.center,
-      rotated ? this.value.depth : this.value.width,
-      rotated ? this.value.width : this.value.depth,
-    );
+    return orientedRectBounds(this.orientedFootprint);
   }
   get hasValidBounds(): boolean {
     const { center, width, depth } = this.value;
@@ -389,27 +405,30 @@ export class PlanObject {
     const { height } = this.value;
     return height === undefined || (isGridCentimetre(height) && height > 0);
   }
-  get clearanceBounds(): Bounds | undefined {
+  get orientedClearance(): OrientedRect | undefined {
     const clearance = this.value.clearance;
     if (!clearance) return undefined;
     const { front, back, left, right } = clearance;
     const localX = (right - left) / 2;
     const localY = (front - back) / 2;
-    const width = this.value.width + left + right;
-    const height = this.value.depth + front + back;
-    const { x, y } = this.value.center;
-    const centers: Record<ObjectBox["rotation"], Point> = {
-      0: { x: x + localX, y: y + localY },
-      90: { x: x - localY, y: y + localX },
-      180: { x: x - localX, y: y - localY },
-      270: { x: x + localY, y: y - localX },
-    };
-    const rotated = this.value.rotation === 90 || this.value.rotation === 270;
-    return boundsFromCenter(
-      centers[this.value.rotation],
-      rotated ? height : width,
-      rotated ? width : height,
+    const center = rotatePointAround(
+      {
+        x: this.value.center.x + localX,
+        y: this.value.center.y + localY,
+      },
+      this.value.center,
+      this.value.rotation,
     );
+    return {
+      center,
+      width: this.value.width + left + right,
+      height: this.value.depth + front + back,
+      rotationDeg: this.value.rotation,
+    };
+  }
+  get clearanceBounds(): Bounds | undefined {
+    const clearance = this.orientedClearance;
+    return clearance === undefined ? undefined : orientedRectBounds(clearance);
   }
   get hasValidClearance(): boolean {
     const clearance = this.value.clearance;
@@ -420,12 +439,27 @@ export class PlanObject {
       )
     );
   }
+  intersectsBounds(bounds: Bounds): boolean {
+    return orientedRectOverlapsBounds(this.orientedFootprint, bounds);
+  }
   clearanceOverlaps(bounds: Bounds): boolean {
-    const clearance = this.clearanceBounds;
-    return clearance !== undefined && boundsOverlap(clearance, bounds);
+    const clearance = this.orientedClearance;
+    return (
+      clearance !== undefined && orientedRectOverlapsBounds(clearance, bounds)
+    );
+  }
+  clearanceOverlapsObject(other: PlanObject): boolean {
+    const clearance = this.orientedClearance;
+    return (
+      clearance !== undefined &&
+      orientedRectsOverlap(clearance, other.orientedFootprint)
+    );
   }
   collidesWith(other: PlanObject): boolean {
-    return boundsOverlap(this.bounds, other.bounds);
+    return orientedRectsOverlap(
+      this.orientedFootprint,
+      other.orientedFootprint,
+    );
   }
 }
 

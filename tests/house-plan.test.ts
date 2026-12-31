@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   apply,
   emptyPlan,
+  PlanObject,
   renderSvg,
   resolvePlan,
   surveyPlan,
@@ -10,8 +11,14 @@ import {
   validate,
   WallSegment,
 } from "../src/house-plan.js";
-import type { Opening, Operation, Wall } from "../src/modules/plan/model.js";
+import type {
+  HousePlan,
+  Opening,
+  Operation,
+  Wall,
+} from "../src/modules/plan/model.js";
 import {
+  decodeApplyOperations,
   decodeHousePlan,
   decodeOperations,
   operationJsonSchema,
@@ -2393,5 +2400,852 @@ describe("vertical geometry", () => {
             opening.sillHeightCm === undefined,
         ),
     ).toBe(true);
+  });
+});
+
+describe("arbitrary furniture rotation angles", () => {
+  const objectOperation = (
+    rotation: number,
+    overrides: Readonly<Record<string, unknown>> = {},
+  ) => ({
+    kind: "object.upsert",
+    level: "ground",
+    entity: {
+      name: "angled-object",
+      label: "Angled",
+      center: { x: 300, y: 200 },
+      width: 120,
+      depth: 40,
+      rotation,
+      ...overrides,
+    },
+  });
+
+  const furnishedRoom = (
+    object: Extract<Operation, { kind: "object.upsert" }>["entity"],
+  ) =>
+    applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: object,
+      },
+    ]);
+
+  it("accepts finite rotations on the 0.1 degree grid in [0, 360)", () => {
+    for (const rotation of [0, 45, 22.5, 90, 135, 180, 270, 315.5, 359.9]) {
+      expect(
+        decodeApplyOperations([objectOperation(rotation)])._tag,
+        `operation rotation=${rotation}`,
+      ).toBe("Right");
+      const plan = decodeHousePlan({
+        schemaVersion: 1,
+        revision: 0,
+        levels: [{ id: "level-1", name: "ground", elevationCm: 0, order: 0 }],
+        storeys: [
+          {
+            id: "storey-1",
+            levelId: "level-1",
+            walls: [],
+            rooms: [],
+            openings: [],
+            objects: [
+              {
+                id: "obj-1",
+                name: "angled-object",
+                label: "Angled",
+                center: { x: 300, y: 200 },
+                width: 120,
+                depth: 40,
+                rotation,
+              },
+            ],
+            stairs: [],
+            voids: [],
+            annotations: [],
+            dimensions: [],
+          },
+        ],
+      });
+      expect(
+        plan.storeys[0]?.objects[0]?.rotation,
+        `plan rotation=${rotation}`,
+      ).toBe(rotation);
+    }
+  });
+
+  it("rejects negative, out-of-range, non-finite and sub-grid rotations", () => {
+    for (const rotation of [
+      -45,
+      360,
+      405,
+      45.25,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      expect(
+        decodeApplyOperations([objectOperation(rotation)])._tag,
+        `operation rotation=${rotation}`,
+      ).toBe("Left");
+      expect(
+        () =>
+          decodeHousePlan({
+            schemaVersion: 1,
+            revision: 0,
+            levels: [
+              { id: "level-1", name: "ground", elevationCm: 0, order: 0 },
+            ],
+            storeys: [
+              {
+                id: "storey-1",
+                levelId: "level-1",
+                walls: [],
+                rooms: [],
+                openings: [],
+                objects: [
+                  {
+                    id: "obj-1",
+                    name: "angled-object",
+                    label: "Angled",
+                    center: { x: 300, y: 200 },
+                    width: 120,
+                    depth: 40,
+                    rotation,
+                  },
+                ],
+                stairs: [],
+                voids: [],
+                annotations: [],
+                dimensions: [],
+              },
+            ],
+          }),
+        `plan rotation=${rotation}`,
+      ).toThrow();
+    }
+  });
+
+  it("clears a wall when the rotated OBB clears it even though the AABB overlaps the wall end", () => {
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "stub",
+          a: { x: 100, y: 0 },
+          b: { x: 100, y: 100 },
+          thickness: 20,
+          kind: "interior",
+        },
+      },
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "armchair",
+          label: "Armchair",
+          center: { x: 165, y: 160 },
+          width: 120,
+          depth: 40,
+          rotation: 45,
+        },
+      },
+    ]);
+    const object = plan.storeys[0]?.objects[0];
+    const stub = plan.storeys[0]?.walls.find((wall) => wall.name === "stub");
+    if (!object || !stub) throw new Error("missing fixture");
+    const aabb = new PlanObject(object).bounds;
+    const wall = new WallSegment(stub).occupiedBounds;
+    expect(aabb.x).toBeLessThan(wall.x + wall.width);
+    expect(aabb.y).toBeLessThan(wall.y + wall.height);
+    expect(
+      validate(plan).filter(
+        (diagnostic) => diagnostic.code === "OBJECT_WALL_COLLISION",
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects a rotated object whose OBB intersects a wall and ignores virtual walls", () => {
+    const intersecting = apply(
+      applied([
+        { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+        ...rectangle("ground", "shell", 0, 0, 600, 400),
+        {
+          kind: "wall.upsert",
+          level: "ground",
+          entity: {
+            name: "stub",
+            a: { x: 100, y: 0 },
+            b: { x: 100, y: 100 },
+            thickness: 20,
+            kind: "interior",
+          },
+        },
+        {
+          kind: "room.upsert",
+          level: "ground",
+          entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+        },
+        {
+          kind: "opening.upsert",
+          level: "ground",
+          entity: {
+            name: "entry",
+            wall: "shell-south",
+            type: "door",
+            variant: "single",
+            offset: 450,
+            width: 90,
+            hinge: "left",
+            swing: "in",
+          },
+        },
+      ]),
+      1,
+      [
+        {
+          kind: "object.upsert",
+          level: "ground",
+          entity: {
+            name: "armchair",
+            label: "Armchair",
+            center: { x: 150, y: 150 },
+            width: 120,
+            depth: 40,
+            rotation: 45,
+          },
+        },
+      ],
+    );
+    expect(intersecting).toMatchObject({
+      ok: false,
+      error: {
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({
+            code: "OBJECT_WALL_COLLISION",
+            severity: "error",
+            location: { object: "armchair", wall: "stub" },
+          }),
+        ]),
+      },
+    });
+
+    const withVirtualWall = applied([
+      {
+        kind: "level.upsert",
+        name: "ground",
+        elevationCm: 0,
+        order: 0,
+      },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "wall.upsert",
+        level: "ground",
+        entity: {
+          name: "zone-divider",
+          a: { x: 250, y: 200 },
+          b: { x: 350, y: 200 },
+          thickness: 0,
+          kind: "virtual",
+        },
+      },
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 300 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "diagonal-settee",
+          label: "Settee",
+          center: { x: 300, y: 200 },
+          width: 120,
+          depth: 40,
+          rotation: 45,
+        },
+      },
+    ]);
+    expect(withVirtualWall.storeys[0]?.objects[0]?.rotation).toBe(45);
+    expect(
+      validate(withVirtualWall).filter(
+        (diagnostic) => diagnostic.code === "OBJECT_WALL_COLLISION",
+      ),
+    ).toEqual([]);
+  });
+
+  it("keeps 0 cm flush contact valid for rotated cardinal footprints", () => {
+    const plan = furnishedRoom({
+      name: "rotated-cabinet",
+      label: "Cabinet",
+      center: { x: 40, y: 200 },
+      width: 30,
+      depth: 60,
+      rotation: 90,
+    });
+    expect(plan.storeys[0]?.objects[0]?.rotation).toBe(90);
+    expect(
+      validate(plan).filter(
+        (diagnostic) => diagnostic.code === "OBJECT_WALL_COLLISION",
+      ),
+    ).toEqual([]);
+  });
+
+  it("uses OBB and SAT for rotated object-object collisions", () => {
+    const withClearPartner = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "long-bench",
+          label: "Bench",
+          center: { x: 200, y: 200 },
+          width: 120,
+          depth: 40,
+          rotation: 45,
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "corner-stool",
+          label: "Stool",
+          center: { x: 148, y: 148 },
+          width: 10,
+          depth: 10,
+          rotation: 0,
+        },
+      },
+    ]);
+    expect(
+      validate(withClearPartner).filter(
+        (diagnostic) => diagnostic.code === "OBJECT_COLLIDES",
+      ),
+    ).toEqual([]);
+
+    const overlapping = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "long-bench",
+          label: "Bench",
+          center: { x: 200, y: 200 },
+          width: 120,
+          depth: 40,
+          rotation: 45,
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "second-bench",
+          label: "Second",
+          center: { x: 200, y: 220 },
+          width: 40,
+          depth: 40,
+          rotation: 45,
+        },
+      },
+    ]);
+    expect(validate(overlapping)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "OBJECT_COLLIDES",
+          severity: "warning",
+        }),
+      ]),
+    );
+  });
+
+  it("checks rotated clearance OBBs against walls and other objects", () => {
+    const wallClearance = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-cabinet",
+          label: "Cabinet",
+          center: { x: 60, y: 200 },
+          width: 100,
+          depth: 20,
+          rotation: 45,
+          clearance: { front: 40, back: 0, left: 0, right: 0 },
+        },
+      },
+    ]);
+    expect(validate(wallClearance)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "CLEARANCE_WALL_COLLISION",
+          severity: "warning",
+          location: { object: "angled-cabinet", wall: "shell-west" },
+        }),
+      ]),
+    );
+    expect(
+      validate(wallClearance).filter(
+        (diagnostic) => diagnostic.code === "OBJECT_WALL_COLLISION",
+      ),
+    ).toEqual([]);
+
+    const objectClearance = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-table",
+          label: "Table",
+          center: { x: 200, y: 200 },
+          width: 100,
+          depth: 20,
+          rotation: 45,
+          clearance: { front: 40, back: 0, left: 0, right: 0 },
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-chair",
+          label: "Chair",
+          center: { x: 185, y: 215 },
+          width: 10,
+          depth: 10,
+          rotation: 0,
+        },
+      },
+    ]);
+    const diagnostics = validate(objectClearance);
+    expect(diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "CLEARANCE_OBJECT_COLLISION",
+          severity: "warning",
+        }),
+      ]),
+    );
+    expect(
+      diagnostics.filter((diagnostic) => diagnostic.code === "OBJECT_COLLIDES"),
+    ).toEqual([]);
+  });
+
+  it("checks rotated object and clearance OBBs against door swings", () => {
+    const base = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 250,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+    ]);
+    const swingCollision = apply(base, 1, [
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-bench",
+          label: "Bench",
+          center: { x: 295, y: 80 },
+          width: 120,
+          depth: 40,
+          rotation: 45,
+        },
+      },
+    ]);
+    expect(swingCollision).toMatchObject({
+      ok: false,
+      error: {
+        diagnostics: expect.arrayContaining([
+          expect.objectContaining({
+            code: "DOOR_SWING_OBJECT_COLLISION",
+            severity: "error",
+            location: { opening: "entry", object: "angled-bench" },
+          }),
+        ]),
+      },
+    });
+
+    const clearancePlan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 250,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-cabinet",
+          label: "Cabinet",
+          center: { x: 360, y: 160 },
+          width: 120,
+          depth: 40,
+          rotation: 135,
+          clearance: { front: 60, back: 0, left: 0, right: 0 },
+        },
+      },
+    ]);
+    const diagnostics = validate(clearancePlan);
+    expect(diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "DOOR_SWING_CLEARANCE_COLLISION",
+          severity: "warning",
+          location: { opening: "entry", object: "angled-cabinet" },
+        }),
+      ]),
+    );
+    expect(
+      diagnostics.filter(
+        (diagnostic) => diagnostic.code === "DOOR_SWING_OBJECT_COLLISION",
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports OBJECT_INVALID when a programmatic object carries an invalid rotation", () => {
+    const plan = furnishedRoom({
+      name: "angled-object",
+      label: "Angled",
+      center: { x: 300, y: 200 },
+      width: 120,
+      depth: 40,
+      rotation: 45,
+    });
+    const invalid: HousePlan = {
+      ...plan,
+      storeys: plan.storeys.map((storey) => ({
+        ...storey,
+        objects: storey.objects.map((object) => ({
+          ...object,
+          rotation: -45,
+        })),
+      })),
+    };
+    expect(validate(invalid)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "OBJECT_INVALID",
+          severity: "error",
+          message: expect.stringContaining("rotation"),
+        }),
+      ]),
+    );
+  });
+
+  it("transforms arbitrary angles continuously across all seven modes", () => {
+    const expected: Readonly<Record<string, Readonly<Record<number, number>>>> =
+      {
+        translate: { 45: 45, 22.5: 22.5, 135: 135, 315.5: 315.5 },
+        "rotate-90": { 45: 315, 22.5: 292.5, 135: 45, 315.5: 225.5 },
+        "rotate-180": { 45: 225, 22.5: 202.5, 135: 315, 315.5: 135.5 },
+        "rotate-270": { 45: 135, 22.5: 112.5, 135: 225, 315.5: 45.5 },
+        "reflect-x": { 45: 315, 22.5: 337.5, 135: 225, 315.5: 44.5 },
+        "reflect-y": { 45: 135, 22.5: 157.5, 135: 45, 315.5: 224.5 },
+        "reflect-diagonal": { 45: 45, 22.5: 67.5, 135: 315, 315.5: 134.5 },
+      };
+    for (const mode of [
+      "translate",
+      "rotate-90",
+      "rotate-180",
+      "rotate-270",
+      "reflect-x",
+      "reflect-y",
+      "reflect-diagonal",
+    ] as const) {
+      for (const rotation of [45, 22.5, 135, 315.5]) {
+        const plan = applied([
+          { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+          ...rectangle("ground", "shell", 0, 0, 600, 400),
+          {
+            kind: "room.upsert",
+            level: "ground",
+            entity: {
+              name: "living",
+              type: "living",
+              seed: { x: 300, y: 200 },
+            },
+          },
+          {
+            kind: "opening.upsert",
+            level: "ground",
+            entity: {
+              name: "entry",
+              wall: "shell-south",
+              type: "door",
+              variant: "single",
+              offset: 450,
+              width: 90,
+              hinge: "left",
+              swing: "in",
+            },
+          },
+          {
+            kind: "object.upsert",
+            level: "ground",
+            entity: {
+              name: "angled",
+              label: "Angled",
+              center: { x: 300, y: 200 },
+              width: 120,
+              depth: 40,
+              rotation,
+            },
+          },
+        ]);
+        const transformed = transformPlan(plan, 1, { mode });
+        expect(transformed).not.toHaveProperty("ok");
+        if ("ok" in transformed) continue;
+        expect(
+          transformed.storeys[0]?.objects[0]?.rotation,
+          `${mode} ${rotation}`,
+        ).toBe(expected[mode]?.[rotation]);
+        expect(
+          validate(transformed).filter(
+            (diagnostic) => diagnostic.code === "OBJECT_WALL_COLLISION",
+          ),
+          `${mode} ${rotation}`,
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it("satisfies rotation round-trip identities for arbitrary angles", () => {
+    const plan = applied([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangle("ground", "shell", 0, 0, 600, 400),
+      {
+        kind: "room.upsert",
+        level: "ground",
+        entity: { name: "living", type: "living", seed: { x: 300, y: 200 } },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "entry",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 450,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled",
+          label: "Angled",
+          center: { x: 300, y: 200 },
+          width: 120,
+          depth: 40,
+          rotation: 22.5,
+        },
+      },
+    ]);
+    const rotate = (
+      source: HousePlan,
+      mode: "rotate-90" | "rotate-270" | "reflect-x" | "reflect-y",
+    ) => {
+      const result = transformPlan(source, source.revision, { mode });
+      if ("ok" in result) throw new Error(result.error.message);
+      return result;
+    };
+    let current = plan;
+    for (let index = 0; index < 4; index += 1)
+      current = rotate(current, "rotate-90");
+    expect(current.storeys[0]?.objects[0]?.rotation).toBe(22.5);
+    expect(rotate(plan, "rotate-90").storeys[0]?.objects[0]?.rotation).toBe(
+      292.5,
+    );
+    expect(
+      rotate(rotate(plan, "rotate-90"), "rotate-270").storeys[0]?.objects[0]
+        ?.rotation,
+    ).toBe(22.5);
+    expect(
+      rotate(rotate(plan, "reflect-x"), "reflect-x").storeys[0]?.objects[0]
+        ?.rotation,
+    ).toBe(22.5);
+    expect(
+      rotate(rotate(plan, "reflect-y"), "reflect-y").storeys[0]?.objects[0]
+        ?.rotation,
+    ).toBe(22.5);
   });
 });

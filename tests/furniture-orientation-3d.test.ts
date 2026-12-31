@@ -262,7 +262,7 @@ describe("deterministic 3D furniture orientation without aspect-ratio heuristics
     }
   });
 
-  it("matches 2D plan rotation direction with the 3D Y rotation for all cardinal angles", () => {
+  it("matches 2D plan rotation direction with the 3D Y rotation for cardinal and arbitrary angles", () => {
     const rotatePlanPoint = (
       rotationDegrees: number,
       point: readonly [number, number],
@@ -284,7 +284,7 @@ describe("deterministic 3D furniture orientation without aspect-ratio heuristics
         -x * Math.sin(rotationYRadians) + z * Math.cos(rotationYRadians),
       ];
     };
-    for (const rotation of [0, 90, 180, 270]) {
+    for (const rotation of [0, 22.5, 45, 90, 135, 180, 270, 315]) {
       const radians = objectRotationYRadians(rotation);
       for (const localPlan of [
         [0, 1],

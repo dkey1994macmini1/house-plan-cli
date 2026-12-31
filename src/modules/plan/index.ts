@@ -15,9 +15,15 @@ export {
 } from "./domain-objects.js";
 export {
   boundsOverlap,
+  canonicalAngle,
   canonicalCentimetre,
   faceVertices,
+  isGridAngle,
   isGridCentimetre,
+  type OrientedRect,
+  orientedRectBounds,
+  orientedRectContainsBounds,
+  orientedRectHorizontalChordWidth,
 } from "./geometry.js";
 export type {
   Annotation,
@@ -57,6 +63,7 @@ export {
   decodeOperations,
   ObjectClearance,
   ObjectDimension,
+  ObjectRotation,
   OperationSchema,
   operationJsonSchema,
   operationKinds,

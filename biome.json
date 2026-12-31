@@ -7,7 +7,7 @@
       "!**/out",
       "!**/coverage",
       "!**/.scratch",
-      "!**/.claude",
+      "!**/.claude/worktrees/**",
       "!**/viewer-3d.bundle.js"
     ]
   },
@@ -16,7 +16,12 @@
     "indentStyle": "space"
   },
   "linter": {
-    "enabled": true
+    "enabled": true,
+    "rules": {
+      "suspicious": {
+        "useBiomeIgnoreFolder": "off"
+      }
+    }
   },
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

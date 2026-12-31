@@ -1,5 +1,5 @@
 import { OpeningConfiguration, WallSegment } from "./domain-objects.js";
-import { canonicalCentimetre } from "./geometry.js";
+import { canonicalAngle, canonicalCentimetre } from "./geometry.js";
 import type {
   Bounds,
   Failure,
@@ -115,19 +115,22 @@ const transformRotation = (
   rotation: ObjectBox["rotation"],
   mode: TransformMode,
 ): ObjectBox["rotation"] => {
-  const table: Record<
-    TransformMode,
-    Record<ObjectBox["rotation"], ObjectBox["rotation"]>
-  > = {
-    translate: { 0: 0, 90: 90, 180: 180, 270: 270 },
-    "reflect-x": { 0: 0, 90: 270, 180: 180, 270: 90 },
-    "reflect-y": { 0: 180, 90: 90, 180: 0, 270: 270 },
-    "reflect-diagonal": { 0: 90, 90: 0, 180: 270, 270: 180 },
-    "rotate-90": { 0: 270, 90: 0, 180: 90, 270: 180 },
-    "rotate-180": { 0: 180, 90: 270, 180: 0, 270: 90 },
-    "rotate-270": { 0: 90, 90: 180, 180: 270, 270: 0 },
-  };
-  return table[mode][rotation];
+  switch (mode) {
+    case "translate":
+      return canonicalAngle(rotation);
+    case "rotate-90":
+      return canonicalAngle(rotation - 90);
+    case "rotate-180":
+      return canonicalAngle(rotation + 180);
+    case "rotate-270":
+      return canonicalAngle(rotation + 90);
+    case "reflect-x":
+      return canonicalAngle(-rotation);
+    case "reflect-y":
+      return canonicalAngle(180 - rotation);
+    case "reflect-diagonal":
+      return canonicalAngle(90 - rotation);
+  }
 };
 
 const transformDirection = (

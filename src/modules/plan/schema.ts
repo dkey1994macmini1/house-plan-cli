@@ -2,6 +2,7 @@ import * as Either from "effect/Either";
 import * as JSONSchema from "effect/JSONSchema";
 import * as Schema from "effect/Schema";
 import { OpeningConfiguration } from "./domain-objects.js";
+import { isGridAngle } from "./geometry.js";
 import type { HousePlan, Opening } from "./model.js";
 import { isValidIanaTimezone } from "./site.js";
 
@@ -15,6 +16,15 @@ const GridCentimetre = Schema.Number.pipe(
   ),
 );
 const PositiveGridCentimetre = GridCentimetre.pipe(Schema.greaterThan(0));
+export const ObjectRotation = Schema.Number.pipe(
+  Schema.greaterThanOrEqualTo(0),
+  Schema.lessThan(360),
+  Schema.filter((value) =>
+    isGridAngle(value)
+      ? undefined
+      : "must be a finite angle in [0, 360) with at most one decimal place",
+  ),
+);
 const OptionalPositiveHeightCm = Schema.optionalWith(PositiveGridCentimetre, {
   exact: true,
 });
@@ -182,7 +192,7 @@ export const ObjectClearance = Schema.Struct({
 const ObjectPlacement = {
   ...Named.fields,
   center: Point,
-  rotation: Schema.Literal(0, 90, 180, 270),
+  rotation: ObjectRotation,
   kind: Schema.optionalWith(Schema.String, { exact: true }),
   height: Schema.optionalWith(ObjectDimension, { exact: true }),
   clearance: Schema.optionalWith(ObjectClearance, { exact: true }),
@@ -405,7 +415,7 @@ const PersistedObject = Schema.extend(
     width: GridCentimetre.pipe(Schema.greaterThan(0)),
     depth: GridCentimetre.pipe(Schema.greaterThan(0)),
     height: Schema.optionalWith(ObjectDimension, { exact: true }),
-    rotation: Schema.Literal(0, 90, 180, 270),
+    rotation: ObjectRotation,
     clearance: Schema.optionalWith(
       Schema.Struct({
         front: GridCentimetre.pipe(Schema.greaterThanOrEqualTo(0)),

@@ -83,9 +83,22 @@ export class PlanEntityCatalog {
   }
 
   intersecting(bounds: Bounds): readonly EntityHit[] {
-    return this.entities.filter((entity) =>
-      boundsOverlap(entity.bounds, bounds),
+    const storeyOption = this.storey();
+    const objects = new Map(
+      Option.isSome(storeyOption)
+        ? storeyOption.value.objects.map((object) => [
+            object.id,
+            new PlanObject(object),
+          ])
+        : [],
     );
+    return this.entities.filter((entity) => {
+      if (entity.kind === "object") {
+        const object = Option.fromNullable(objects.get(entity.id));
+        if (Option.isSome(object)) return object.value.intersectsBounds(bounds);
+      }
+      return boundsOverlap(entity.bounds, bounds);
+    });
   }
 
   boundsOf(kind: EntityKind, id: string): Option.Option<Bounds> {

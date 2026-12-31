@@ -51,7 +51,7 @@ export type ObjectBox = Named &
     width: number;
     depth: number;
     height?: number;
-    rotation: 0 | 90 | 180 | 270;
+    rotation: number;
     clearance?: Readonly<{
       front: number;
       left: number;

@@ -637,3 +637,77 @@ describe("presentation SVG rendering", () => {
     expect(svg).toContain("NIEPOPRAWNY SZKIC");
   });
 });
+
+describe("presentation rendering arbitrary furniture rotation", () => {
+  it("emits a continuous rotate(-45 cx cy) group for a 45 degree object", () => {
+    const plan = presentationPlan([
+      ...shell("angled", 700, 400),
+      room("living", "living", 350, 200),
+      hingedDoor("entry", "angled-south", "left", "in", 40),
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-sofa",
+          label: "Sofa",
+          center: { x: 350, y: 200 },
+          width: 200,
+          depth: 80,
+          rotation: 45,
+        },
+      },
+    ]);
+    const svg = renderSvg(plan, groundStorey(plan), "presentation");
+    expect(svg).toContain('transform="rotate(-45 350 -200)"');
+    expect(svg).toContain('class="furniture-label"');
+  });
+
+  it("wraps a 200x80 sofa label at 45 degrees to the inscribed horizontal chord", () => {
+    const plan = presentationPlan([
+      ...shell("wrap", 700, 400),
+      room("living", "living", 350, 200),
+      hingedDoor("entry", "wrap-south", "left", "in", 40),
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-sofa",
+          label: "Lounge daybeds",
+          center: { x: 350, y: 200 },
+          width: 200,
+          depth: 80,
+          rotation: 45,
+        },
+      },
+    ]);
+    const svg = renderSvg(plan, groundStorey(plan), "presentation");
+    expect(svg).toContain('class="furniture-label"');
+    expect(svg).toContain(">Lounge</text>");
+    expect(svg).toContain(">daybeds</text>");
+    expect(svg).not.toContain(">Lounge daybeds</text>");
+  });
+
+  it("falls back to an O# legend key when a narrow rotated label does not fit", () => {
+    const plan = presentationPlan([
+      ...shell("narrow", 700, 400),
+      room("living", "living", 350, 200),
+      hingedDoor("entry", "narrow-south", "left", "in", 40),
+      {
+        kind: "object.upsert",
+        level: "ground",
+        entity: {
+          name: "angled-bench",
+          label: "Bench",
+          center: { x: 350, y: 200 },
+          width: 200,
+          depth: 35,
+          rotation: 45,
+        },
+      },
+    ]);
+    const svg = renderSvg(plan, groundStorey(plan), "presentation");
+    expect(svg).toContain('class="furniture-key"');
+    expect(svg).toContain("O1:");
+    expect(svg).not.toContain(">Bench</text>");
+  });
+});

@@ -25,6 +25,7 @@ import type { HousePlan } from "../src/modules/plan/index.js";
 import { parseRenderSettings } from "../src/modules/render/render-options.js";
 import {
   type FreehandStrokeOptions,
+  PlanEntityCatalog,
   perfectFreehandBrowserSource,
   strokeToSvgPath,
 } from "../src/modules/viewer/index.js";
@@ -10647,5 +10648,37 @@ describe("collapsible 2D legend", () => {
     expect(browser.getElement("legend-count").textContent).toBe("2");
     expect(collectText(body)).toContain("Krzesło");
     expect(collectText(body)).not.toContain("Nowa notatka");
+  });
+});
+
+describe("2D entity index rotated object hit-testing", () => {
+  it("does not false-hit the empty AABB corner of a 45 degree object", () => {
+    const base = groundPlan();
+    const plan: HousePlan = {
+      ...base,
+      storeys: base.storeys.map((storey) => ({
+        ...storey,
+        objects: storey.objects.map((object) => ({
+          ...object,
+          center: { x: 300, y: 200 },
+          width: 200,
+          depth: 40,
+          rotation: 45,
+        })),
+      })),
+    };
+    const levelId = plan.levels[0]?.id ?? "";
+    const catalog = new PlanEntityCatalog(plan, levelId);
+    const objectsIn = (bounds: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }) =>
+      catalog.intersecting(bounds).filter((entity) => entity.kind === "object");
+    expect(objectsIn({ x: 215, y: 275, width: 10, height: 10 })).toEqual([]);
+    expect(objectsIn({ x: 295, y: 195, width: 10, height: 10 })).toHaveLength(
+      1,
+    );
   });
 });

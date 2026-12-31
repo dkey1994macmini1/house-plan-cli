@@ -2,6 +2,7 @@ import {
   type Bounds,
   connectingStairRuns,
   defaultPreviewWallHeightCm,
+  PlanObject,
   pointStrictlyInsideFace,
   type ResolvedPlan,
   type ResolvedRoom,
@@ -72,17 +73,7 @@ export const dioramaStairs = (
 const labelObstacles = (storey: ResolvedStorey): readonly Bounds[] => [
   ...storey.voids.map(({ bounds }) => bounds),
   ...storey.stairs.map(({ bounds }) => bounds),
-  ...storey.objects.map((object) => {
-    const sideways = object.rotation % 180 !== 0;
-    const width = sideways ? object.depth : object.width;
-    const height = sideways ? object.width : object.depth;
-    return {
-      x: object.center.x - width / 2,
-      y: object.center.y - height / 2,
-      width,
-      height,
-    };
-  }),
+  ...storey.objects.map((object) => new PlanObject(object).bounds),
 ];
 
 const overlaps = (a: Bounds, b: Bounds): boolean =>
