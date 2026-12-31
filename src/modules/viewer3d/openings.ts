@@ -198,6 +198,32 @@ const shiftedOffWall = (
     ? { x: point.x, y: point.y + side * offset }
     : { x: point.x + side * offset, y: point.y };
 
+const translatedPoint = (
+  point: Point,
+  delta: Readonly<{ x: number; y: number }>,
+): Point => ({ x: point.x + delta.x, y: point.y + delta.y });
+
+const slidingPanelOpenShift = (
+  start: Point,
+  end: Point,
+): Readonly<{ x: number; y: number }> => ({
+  x: (end.x - start.x) * (1 - slidingPanelShare),
+  y: (end.y - start.y) * (1 - slidingPanelShare),
+});
+
+const slidingLeafOpenSpan = (
+  closedFrom: Point,
+  closedTo: Point,
+  openShift: Readonly<{ x: number; y: number }>,
+  leafIndex: number,
+): Readonly<{ from: Point; to: Point }> =>
+  leafIndex === 0
+    ? {
+        from: translatedPoint(closedFrom, openShift),
+        to: translatedPoint(closedTo, openShift),
+      }
+    : { from: closedFrom, to: closedTo };
+
 const slidingLeaves = (
   wall: Wall,
   segment: WallSegment,
@@ -207,6 +233,7 @@ const slidingLeaves = (
 ): readonly DoorLeaf3d[] => {
   const { start, end } = segment.openingEndpoints(opening);
   const offset = wall.thickness / 4;
+  const openShift = slidingPanelOpenShift(start, end);
   const panels: readonly (readonly [Point, Point])[] = [
     [
       shiftedOffWall(wall, start, 1, offset),
@@ -228,8 +255,14 @@ const slidingLeaves = (
     ],
   ];
   return panels.map(([from, to], index) => {
-    const bounds = planRectToBox3d(
+    const closedBounds = planRectToBox3d(
       leafPlanRect(from, to, doorLeafThicknessCm),
+      0,
+      heightCm,
+    );
+    const openSpan = slidingLeafOpenSpan(from, to, openShift, index);
+    const openBounds = planRectToBox3d(
+      leafPlanRect(openSpan.from, openSpan.to, doorLeafThicknessCm),
       0,
       heightCm,
     );
@@ -239,9 +272,9 @@ const slidingLeaves = (
       `${opening.id}:leaf:${index + 1}`,
       "sliding",
       glazed,
-      bounds,
+      openBounds,
       axis,
-      leafGeometryFor("sliding", glazed, bounds, axis, latchSide),
+      leafGeometryFor("sliding", glazed, closedBounds, axis, latchSide),
       {
         hingeSide: null,
         hinge: null,

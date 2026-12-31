@@ -505,6 +505,7 @@ describe("3D scene derivation", () => {
         hinge: leaf.hinge,
         openEnd: leaf.openEnd,
         bounds: leaf.bounds,
+        closedBounds: leaf.closed.bounds,
       })),
     ).toEqual([
       {
@@ -513,6 +514,10 @@ describe("3D scene derivation", () => {
         hinge: null,
         openEnd: null,
         bounds: {
+          min: { x: 351, y: 0, z: -930 },
+          max: { x: 355, y: 210, z: -886 },
+        },
+        closedBounds: {
           min: { x: 351, y: 0, z: -894 },
           max: { x: 355, y: 210, z: -850 },
         },
@@ -523,6 +528,10 @@ describe("3D scene derivation", () => {
         hinge: null,
         openEnd: null,
         bounds: {
+          min: { x: 345, y: 0, z: -930 },
+          max: { x: 349, y: 210, z: -886 },
+        },
+        closedBounds: {
           min: { x: 345, y: 0, z: -930 },
           max: { x: 349, y: 210, z: -886 },
         },
@@ -1777,20 +1786,41 @@ describe("openings open and closed poses", () => {
     expect(leftLeaf.closed.bounds.min.x).toBe(rightLeaf.closed.bounds.max.x);
   });
 
-  it("derives sealed closed poses for sliding and overhead doors without changing open leaves", () => {
+  it("derives flush closed poses for sliding doors with an animated open leaf and keeps overhead leaves static", () => {
     const ground = storey3d(buildPlan3dScene(openingsPlan()), "ground");
     const slider = doorByName(ground, "slider-glazed");
     expect(slider.leaves).toHaveLength(2);
     for (const leaf of slider.leaves) {
       expect(leaf.kind).toBe("sliding");
       expect(leaf.closedEnd).toBeNull();
-      expect(leaf.closed.bounds).toEqual(leaf.bounds);
       expect(leaf.closed.frame).toHaveLength(4);
       expect(leaf.closed.glass).toHaveLength(1);
     }
-    const sliderBounds = slider.leaves.map((leaf) => leaf.closed.bounds);
-    expect(Math.min(...sliderBounds.map((bounds) => bounds.min.z))).toBe(-160);
-    expect(Math.max(...sliderBounds.map((bounds) => bounds.max.z))).toBe(-60);
+    const sliderClosedBounds = slider.leaves.map((leaf) => leaf.closed.bounds);
+    expect(sliderClosedBounds).toEqual([
+      {
+        min: { x: 603, y: 0, z: -115 },
+        max: { x: 607, y: 210, z: -60 },
+      },
+      {
+        min: { x: 593, y: 0, z: -160 },
+        max: { x: 597, y: 210, z: -105 },
+      },
+    ]);
+    expect(slider.leaves[0]?.bounds).toEqual({
+      min: { x: 603, y: 0, z: -160 },
+      max: { x: 607, y: 210, z: -105 },
+    });
+    expect(slider.leaves[0]?.bounds).not.toEqual(
+      slider.leaves[0]?.closed.bounds,
+    );
+    expect(slider.leaves[1]?.bounds).toEqual(slider.leaves[1]?.closed.bounds);
+    expect(Math.min(...sliderClosedBounds.map((bounds) => bounds.min.z))).toBe(
+      -160,
+    );
+    expect(Math.max(...sliderClosedBounds.map((bounds) => bounds.max.z))).toBe(
+      -60,
+    );
 
     const overhead = doorByName(ground, "overhead-glazed");
     const overheadLeaf = overhead.leaves[0];
@@ -1834,6 +1864,274 @@ describe("openings open and closed poses", () => {
     if (!slidingMotion) throw new Error("Expected sliding sash motion");
     expect(slidingMotion.openRotationYRadians).toBe(0);
     expect(Math.abs(slidingMotion.openTranslation.z)).toBeGreaterThan(0);
+  });
+});
+
+describe("sliding door leaf poses", () => {
+  const slidingPosePlan = (): ResolvedPlan =>
+    appliedPlan([
+      { kind: "level.upsert", name: "ground", elevationCm: 0, order: 0 },
+      ...rectangleOperations("ground", 0, 0, 600, 400),
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "slide-south",
+          wall: "shell-south",
+          type: "door",
+          variant: "sliding",
+          offset: 100,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "slide-north",
+          wall: "shell-north",
+          type: "door",
+          variant: "sliding",
+          offset: 100,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "slide-east-glazed",
+          wall: "shell-east",
+          type: "door",
+          variant: "sliding",
+          offset: 80,
+          width: 100,
+          glazed: true,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "slide-west",
+          wall: "shell-west",
+          type: "door",
+          variant: "sliding",
+          offset: 80,
+          width: 100,
+        },
+      },
+      {
+        kind: "opening.upsert",
+        level: "ground",
+        entity: {
+          name: "hinged-south",
+          wall: "shell-south",
+          type: "door",
+          variant: "single",
+          offset: 350,
+          width: 90,
+          hinge: "left",
+          swing: "in",
+        },
+      },
+    ]);
+
+  type Box3d = Readonly<{
+    min: Readonly<{ x: number; y: number; z: number }>;
+    max: Readonly<{ x: number; y: number; z: number }>;
+  }>;
+
+  const centerOf = (bounds: Box3d) => ({
+    x: (bounds.min.x + bounds.max.x) / 2,
+    z: (bounds.min.z + bounds.max.z) / 2,
+  });
+
+  const translationOf = (
+    leaf: Readonly<{ bounds: Box3d; closed: Readonly<{ bounds: Box3d }> }>,
+  ) => {
+    const open = centerOf(leaf.bounds);
+    const closed = centerOf(leaf.closed.bounds);
+    return { x: open.x - closed.x, z: open.z - closed.z };
+  };
+
+  it("keeps sliding closed bounds as the bypass pair and slides one leaf along a horizontal wall", () => {
+    const ground = storey3d(buildPlan3dScene(slidingPosePlan()), "ground");
+    const south = doorByName(ground, "slide-south");
+    expect(south.leaves).toHaveLength(2);
+    const [firstLeaf, secondLeaf] = south.leaves;
+    if (!firstLeaf || !secondLeaf)
+      throw new Error("Expected both sliding leaves");
+    expect(firstLeaf.kind).toBe("sliding");
+    expect(secondLeaf.kind).toBe("sliding");
+    expect(firstLeaf.closed.bounds).toEqual({
+      min: { x: 100, y: 0, z: -7 },
+      max: { x: 155, y: 210, z: -3 },
+    });
+    expect(secondLeaf.closed.bounds).toEqual({
+      min: { x: 145, y: 0, z: 3 },
+      max: { x: 200, y: 210, z: 7 },
+    });
+    expect(firstLeaf.bounds).toEqual({
+      min: { x: 145, y: 0, z: -7 },
+      max: { x: 200, y: 210, z: -3 },
+    });
+    expect(firstLeaf.bounds).not.toEqual(firstLeaf.closed.bounds);
+    expect(secondLeaf.bounds).toEqual(secondLeaf.closed.bounds);
+    expect(translationOf(firstLeaf)).toEqual({ x: 45, z: 0 });
+    expect(translationOf(secondLeaf)).toEqual({ x: 0, z: 0 });
+    expect(translationOf(firstLeaf).x).toBeCloseTo(0.45 * south.widthCm, 5);
+    expect(translationOf(firstLeaf).z).toBe(0);
+    expect([firstLeaf.bounds.min.z, firstLeaf.bounds.max.z]).toEqual([
+      firstLeaf.closed.bounds.min.z,
+      firstLeaf.closed.bounds.max.z,
+    ]);
+  });
+
+  it("translates sliding leaves along the wall axis on horizontal, vertical, and reversed walls", () => {
+    const ground = storey3d(buildPlan3dScene(slidingPosePlan()), "ground");
+    const cases = [
+      {
+        name: "slide-south",
+        glazed: false,
+        shift: { x: 45, z: 0 },
+        closed: [
+          {
+            min: { x: 100, y: 0, z: -7 },
+            max: { x: 155, y: 210, z: -3 },
+          },
+          {
+            min: { x: 145, y: 0, z: 3 },
+            max: { x: 200, y: 210, z: 7 },
+          },
+        ],
+      },
+      {
+        name: "slide-north",
+        glazed: false,
+        shift: { x: -45, z: 0 },
+        closed: [
+          {
+            min: { x: 445, y: 0, z: -407 },
+            max: { x: 500, y: 210, z: -403 },
+          },
+          {
+            min: { x: 400, y: 0, z: -397 },
+            max: { x: 455, y: 210, z: -393 },
+          },
+        ],
+      },
+      {
+        name: "slide-east-glazed",
+        glazed: true,
+        shift: { x: 0, z: -45 },
+        closed: [
+          {
+            min: { x: 603, y: 0, z: -135 },
+            max: { x: 607, y: 210, z: -80 },
+          },
+          {
+            min: { x: 593, y: 0, z: -180 },
+            max: { x: 597, y: 210, z: -125 },
+          },
+        ],
+      },
+      {
+        name: "slide-west",
+        glazed: false,
+        shift: { x: 0, z: 45 },
+        closed: [
+          {
+            min: { x: 3, y: 0, z: -320 },
+            max: { x: 7, y: 210, z: -265 },
+          },
+          {
+            min: { x: -7, y: 0, z: -275 },
+            max: { x: -3, y: 210, z: -220 },
+          },
+        ],
+      },
+    ] as const;
+    for (const testCase of cases) {
+      const door = doorByName(ground, testCase.name);
+      expect(door.glazed).toBe(testCase.glazed);
+      expect(door.leaves).toHaveLength(2);
+      const [firstLeaf, secondLeaf] = door.leaves;
+      if (!firstLeaf || !secondLeaf)
+        throw new Error(`Expected both sliding leaves for ${testCase.name}`);
+      expect(firstLeaf.closed.bounds).toEqual(testCase.closed[0]);
+      expect(secondLeaf.closed.bounds).toEqual(testCase.closed[1]);
+      expect(firstLeaf.bounds).not.toEqual(firstLeaf.closed.bounds);
+      expect(translationOf(firstLeaf)).toEqual(testCase.shift);
+      expect(translationOf(secondLeaf)).toEqual({ x: 0, z: 0 });
+      const horizontal = testCase.shift.x !== 0;
+      const widthAxis = horizontal ? "x" : "z";
+      const thicknessAxis = horizontal ? "z" : "x";
+      for (const [index, leaf] of door.leaves.entries()) {
+        const closedBounds = testCase.closed[index];
+        if (!closedBounds) throw new Error("Expected closed bounds");
+        expect([
+          leaf.bounds.min[thicknessAxis],
+          leaf.bounds.max[thicknessAxis],
+        ]).toEqual([
+          closedBounds.min[thicknessAxis],
+          closedBounds.max[thicknessAxis],
+        ]);
+        if (testCase.glazed) {
+          expect(leaf.closed.frame).toHaveLength(4);
+          expect(leaf.closed.glass).toHaveLength(1);
+          expect(leaf.frame).toHaveLength(4);
+          expect(leaf.glass).toHaveLength(1);
+          const pane = leaf.glass[0];
+          if (!pane) throw new Error("Expected a glazed sliding pane");
+          expect(pane.min[widthAxis]).toBeGreaterThan(
+            leaf.bounds.min[widthAxis],
+          );
+          expect(pane.max[widthAxis]).toBeLessThan(leaf.bounds.max[widthAxis]);
+        } else {
+          expect(leaf.closed.frame).toEqual([]);
+          expect(leaf.closed.glass).toEqual([]);
+          expect(leaf.frame).toEqual([]);
+          expect(leaf.glass).toEqual([]);
+        }
+      }
+      const openSpans = door.leaves.map((leaf) => [
+        leaf.bounds.min[widthAxis],
+        leaf.bounds.max[widthAxis],
+      ]);
+      const openMin = Math.min(...openSpans.map((span) => span[0] ?? 0));
+      const openMax = Math.max(...openSpans.map((span) => span[1] ?? 0));
+      const openingMin = door.openingBounds.min[widthAxis];
+      const openingMax = door.openingBounds.max[widthAxis];
+      expect(openMin).toBeGreaterThanOrEqual(openingMin);
+      expect(openMax).toBeLessThanOrEqual(openingMax);
+      const covered = openMax - openMin;
+      expect(covered).toBeCloseTo(0.55 * door.widthCm, 5);
+      expect(door.widthCm - covered).toBeGreaterThanOrEqual(
+        0.45 * door.widthCm - 1e-6,
+      );
+    }
+  });
+
+  it("keeps hinged leaf open and closed poses unchanged", () => {
+    const ground = storey3d(buildPlan3dScene(slidingPosePlan()), "ground");
+    const hinged = doorByName(ground, "hinged-south");
+    expect(hinged.leaves).toHaveLength(1);
+    const leaf = hinged.leaves[0];
+    if (!leaf) throw new Error("Expected the hinged leaf");
+    expect(leaf.kind).toBe("hinged");
+    expect(leaf.hinge).toEqual({ x: 350, z: 0 });
+    expect(leaf.openEnd).toEqual({ x: 350, z: -90 });
+    expect(leaf.closedEnd).toEqual({ x: 440, z: 0 });
+    expect(leaf.bounds).toEqual({
+      min: { x: 348, y: 0, z: -90 },
+      max: { x: 352, y: 210, z: 0 },
+    });
+    expect(leaf.closed.bounds).toEqual({
+      min: { x: 350, y: 0, z: -2 },
+      max: { x: 440, y: 210, z: 2 },
+    });
+    expect(leaf.bounds).not.toEqual(leaf.closed.bounds);
   });
 });
 
