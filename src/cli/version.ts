@@ -1,1 +1,1 @@
-export const cliVersion = "0.20.0";
+export const cliVersion = "0.21.0";
