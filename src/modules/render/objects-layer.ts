@@ -1,3 +1,4 @@
+import { cornerSofaShape } from "../../shared/corner-sofa.js";
 import { isBuiltInFurnitureKind, type ObjectBox } from "../plan/index.js";
 import { themeRoleAttr } from "./dark-plan-theme.js";
 import { elementAttrs } from "./plan-graphics.js";
@@ -89,8 +90,7 @@ export const renderObjectSymbol = (
       return `<g class="symbol-armchair"><rect x="${x0}" y="${y0}" width="${w}" height="${h}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="2"/><rect x="${seatX}" y="${seatY}" width="${seatW}" height="${seatH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/><rect x="${x0}" y="${y0}" width="${w}" height="${backT}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/><rect x="${x0}" y="${y0}" width="${armW}" height="${armH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/><rect x="${x0 + w - armW}" y="${y0}" width="${armW}" height="${armH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1.6"/></g>`;
     }
     case "sofa_corner": {
-      const armD = Math.min(w, h) * 0.42;
-      const backT = Math.min(w, h) * 0.1;
+      const { bandDepth: armD, backThickness: backT } = cornerSofaShape(w, h);
       return `<g class="symbol-sofa-corner"><polygon points="${x0},${y0} ${x0 + w},${y0} ${x0 + w},${y0 + armD} ${x0 + armD},${y0 + armD} ${x0 + armD},${y0 + h} ${x0},${y0 + h}" fill="${fill}" stroke="${stroke}" stroke-width="2"/><line x1="${x0 + backT}" y1="${y0 + backT}" x2="${x0 + w}" y2="${y0 + backT}" stroke="${stroke}" stroke-width="1.4"/><line x1="${x0 + backT}" y1="${y0 + backT}" x2="${x0 + backT}" y2="${y0 + h}" stroke="${stroke}" stroke-width="1.4"/><line x1="${x0 + armD}" y1="${y0}" x2="${x0 + armD}" y2="${y0 + armD}" stroke="${stroke}" stroke-width="1.3"/><line x1="${x0}" y1="${y0 + armD}" x2="${x0 + armD}" y2="${y0 + armD}" stroke="${stroke}" stroke-width="1.3"/><line x1="${x0}" y1="${y0 + armD + (h - armD) / 2}" x2="${x0 + armD}" y2="${y0 + armD + (h - armD) / 2}" stroke="${stroke}" stroke-width="1.3"/></g>`;
     }
     case "dining_set": {

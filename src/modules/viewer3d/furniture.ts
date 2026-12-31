@@ -1,5 +1,6 @@
 // Import the browser-safe shared primitive directly: the plan barrel re-exports
 // Node-only mutation code that must not enter the shipped 3D bundle.
+import { cornerSofaShape } from "../../shared/corner-sofa.js";
 import { isBuiltInFurnitureKind } from "../../shared/furniture-kind.js";
 import type { Object3d } from "./model.js";
 
@@ -169,14 +170,18 @@ const renderCornerSeating = (
   parts: FurniturePartSpec[],
 ): void => {
   const { width, depth } = object;
-  const thickness = Math.min(20, Math.min(width, depth) * 0.28);
+  const { bandDepth, wingWidth, wingDepth, backThickness } = cornerSofaShape(
+    width,
+    depth,
+  );
+  const thickness = backThickness;
   const baseHeight = height * 0.16;
   const seatHeight = height * 0.34;
   const seatTop = baseHeight + seatHeight;
   const backHeight = height - seatTop;
-  const mainRunDepth = depth * 0.4;
-  const frontDepth = depth - mainRunDepth;
-  const returnWidth = width * 0.4;
+  const mainRunDepth = bandDepth;
+  const frontDepth = wingDepth;
+  const returnWidth = wingWidth;
   const mainZ = -(depth - mainRunDepth) / 2;
   const returnZ = mainRunDepth / 2;
   const returnX = -(width - returnWidth) / 2;
@@ -663,7 +668,7 @@ const renderTallCabinet = (
     finish: "frame",
     width: width * 0.02,
     height: doorHeight * 0.18,
-    depth: depth * 0.03,
+    depth: depth * 0.02,
     x: -width * 0.04,
     bottom: plinth + bodyHeight * 0.45,
     z: depth * 0.49,
